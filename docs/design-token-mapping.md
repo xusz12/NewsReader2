@@ -35,6 +35,7 @@
 - 收起期间有已完成的未读回复时，顶栏入口复用 `.agent-notifications-btn / .agent-notifications-dot`。抽屉展开时隐藏角标，最新完成的回复正文进入前台视野后确认已读。
 - 输入器复用 `resizeAutoFields`，新增可选 `data-auto-min-rows/max-rows`，既有调用默认仍为 2–7 行。个人助手默认一行，按面板可用高度增长至最多五行，键盘缩小视口时保留发送按钮与消息空间；手机打开面板不自动唤起键盘。
 - 设置「个人助手」复用分类卡片、`.settings-sheet / .settings-section-card / .section-stack`、表单和共享 SelectControls。`.form-fieldset` 仅重置原生 fieldset 边距／边框用于成组禁用。身份与记忆各自保存，保留导航草稿，不修改原模型配置。
+- 定时汇报与排队预览沿用 `.agent-msg / .agent-caption / .agent-bubble` 和共享引文卡。`#personalReminderSettings` 使用 `.settings-section-card / .section-card-title / .section-stack`，列表项和折叠历史使用 `.settings-section-card--compact / .settings-disclosure`。刷新、暂停、恢复、删除和历史中的「彻底删除」按钮使用 `.reader-tool-btn / .reader-action-btn--meta`，删除复用 `confirmAction`。可见时每 10 秒仅刷新提醒列表，并保留草稿、焦点及历史展开状态。
 - 助手名字选填。默认标题与对话身份均为「个人助手」，空态复用 `.agent-empty-caption`，允许直接发言。输入框上方与历史气泡复用研读想法的 `.thought-quote / .draft-quote` 及来源文案，草稿保留独立移除按钮。生成期间输入和递引文均可用。
 - `.agent-chat-stream` 首次及向上翻页各取最多 30 条。生成中的 `.agent-bubble` 固定显示「正在整理资料…」，阶段变化只更新 `#personalAssistantStatus` 的文字。完成时按消息 ID 将全文填入原气泡，失败或停止时显示「本轮没有生成回复」。切回前台时沿用已载入的消息与滚动位置，跨过一页的增量可回到最近 30 条。
 - 明暗／系统明暗／墨水屏沿用现有 Token。墨水屏及减少动态效果模式即时展开。错误和停止用共享状态文字，收起抽屉恢复入口焦点，旧通知定位具体回复，提供「返回主对话」按钮。
@@ -46,6 +47,7 @@
 | `--header-height` | `.topbar` | 桌面52px，≤920px为50px |
 | `--sidebar-width` | `.left-nav` | 固定 248px，新闻工作区可用宽度低于 1280px 时通过抽屉打开 |
 | `--feed-width` | `.feed-column`（新闻流、重要新闻、主题追踪等列表） | 双栏／三栏固定 430px，最小 360px；单栏宽 100%；设置导航另用280px |
+| 工作区断点 | `.single-pane / .drawer-navigation` | 由工作区实测宽度驱动，使用顶层 CSS 选择器以兼容较早的平板浏览器。窄屏网格为固定底栏和安全区预留最后一行，返回按钮随单栏阅读状态显隐。 |
 | 阅读列上限 | `.detail-content` | 最大 760px 居中；外层 `.detail-scroll-area` 占满右栏，隐藏滚动条外观，保留独立滚动 |
 | 主标题 | `.article-title` | `--font-display`、`--fs-h1`、700／1.25 |
 | 卡片标题与摘要 | `.news-card-title`、`.news-card-snippet` | 衬线桌面14.5px／600／1.38、手机15px／600／1.4；摘要12.5px／1.45、来源11px、时间10.5px，普通摘要两行截断；v0.0.14起已抓取新闻的精读结论完整显示 |

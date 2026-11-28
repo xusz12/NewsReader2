@@ -8,6 +8,7 @@ DELETE /api/news/<item_id>/highlights/<int:highlight_id>/annotation api_news_hig
 DELETE /api/news/<item_id>/market-tag api_news_market_tag_delete
 DELETE /api/news/<item_id>/notes/<note_id> api_article_note_entries
 DELETE /api/personal-assistant/memory/<path:name> personal_assistant.memory_file
+DELETE /api/personal-assistant/reminders/<reminder_id> personal_assistant.reminder_item
 DELETE /api/reminders/<int:reminder_id> api_reminder_delete
 DELETE /api/reports/<report_id> api_report_delete
 DELETE /api/reports/<report_id>/preview api_report_delete_preview
@@ -52,6 +53,7 @@ GET /api/news/status api_news_status
 GET /api/personal-assistant/memory personal_assistant.memories
 GET /api/personal-assistant/memory/<path:name> personal_assistant.memory_file
 GET /api/personal-assistant/profile personal_assistant.profile
+GET /api/personal-assistant/reminders personal_assistant.reminders
 GET /api/personal-assistant/reply-notice personal_assistant.reply_notice
 GET /api/personal-assistant/threads personal_assistant.threads
 GET /api/personal-assistant/threads/<thread_id> personal_assistant.thread
@@ -88,6 +90,7 @@ PATCH /api/news/<item_id>/agent/session/model api_agent_model_update
 PATCH /api/news/<item_id>/highlights/<int:highlight_id> api_news_highlight_update
 PATCH /api/news/<item_id>/highlights/<int:highlight_id>/annotation api_news_highlight_annotation_save
 PATCH /api/news/<item_id>/state api_update_item_state
+PATCH /api/personal-assistant/reminders/<reminder_id> personal_assistant.reminder_item
 PATCH /api/reminders/<int:reminder_id> api_reminder_update
 PATCH /api/standalone-ideas/<int:idea_id> api_standalone_idea_update
 PATCH /api/topics/<topic_id>/definition api_event_topic_definition

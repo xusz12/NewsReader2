@@ -364,7 +364,8 @@ export class SettingsPanel {
       }
       if (this.page === "services") void this.collectionEnvironment.load();
       if (this.page === "research") {
-        if (this.personalAssistant.host && (!this.personalAssistant.draft || section === "personal-assistant" || section === "memory")) void this.personalAssistant.load();
+        if (section === "assistant-reminders") void this.personalAssistant.reminders.load();
+        if (this.personalAssistant.host && (!this.personalAssistant.draft || section === "personal-assistant" || section === "memory" || section === "assistant-reminders")) void this.personalAssistant.load();
         if (previousPage !== this.page || section === "catchup" || !this.catchupScopeSequence) this.loadCatchupScope();
         this.refreshPiCatalog();
       }
@@ -408,12 +409,14 @@ export class SettingsPanel {
     const main = $(".settings-main");
     if (!this.open || this.page === "help" || this.jumpTarget || Math.abs(main.scrollTop - this.anchorScroll) < 2 || !main.clientHeight) return;
     this.anchorScroll = main.scrollTop;
-    const top = main.getBoundingClientRect().top + parseFloat(getComputedStyle(main).paddingTop) + 2;
+    const bounds = main.getBoundingClientRect();
+    const atBottom = main.scrollTop > 0 && Math.ceil(main.scrollTop + main.clientHeight) >= main.scrollHeight;
+    const anchorLine = atBottom ? bounds.bottom : bounds.top + parseFloat(getComputedStyle(main).paddingTop) + 2;
     const items = Object.values(settingsItems).filter(item => item.page === this.page);
     let current = items[0];
     for (const item of items) {
       const element = document.getElementById(item.target);
-      if (element?.getClientRects().length && element.getBoundingClientRect().top <= top) current = item;
+      if (element?.getClientRects().length && element.getBoundingClientRect().top <= anchorLine) current = item;
     }
     if (current.id !== this.section) {
       this.section = current.id;

@@ -79,7 +79,7 @@ def test_agent_session_new_and_clear_are_real_and_idempotent(tmp_path: Path, mon
 def test_oar_empty_terminal_does_not_promote_streamed_text(tmp_path: Path, monkeypatch, answer):
     app_module, client, item, _db_path, _agent_db_path = _setup_agent_api_fixture(tmp_path, monkeypatch)
     _install_fake_oar(tmp_path, monkeypatch)
-    fake = tmp_path / "fake-node"
+    fake = tmp_path / "fake_oar.py"
     fake.write_text(fake.read_text().replace('"answer": ""', '"answer": ' + repr(answer)))
     monkeypatch.setenv("OAR_FAKE_MODE", "empty_terminal")
     submitted = client.post(f"/api/news/{item['id']}/agent/jobs", json={"question": "空终态"})
@@ -394,7 +394,7 @@ def test_oar_timeout_and_stop_cleanup(tmp_path, monkeypatch):
 def test_only_commit_validated_article_answer_at_worker_exit(tmp_path, monkeypatch, outcome):
     app_module, client, item, _db_path, agent_db_path = _setup_agent_api_fixture(tmp_path, monkeypatch)
     _install_fake_oar(tmp_path, monkeypatch)
-    fake = tmp_path / "fake-node"
+    fake = tmp_path / "fake_oar.py"
     fake.write_text(fake.read_text().replace('print(json.dumps({"type": "text_delta", "delta": "完成"}), flush=True)', '''
 for tool in ("web_search", "web_search", "web_fetch"):
     print(json.dumps({"type":"oar_tool","tool":tool}), flush=True)
@@ -529,7 +529,7 @@ def test_oar_old_worker_cleanup_does_not_remove_another_invocations_config(tmp_p
     other_config.mkdir(parents=True)
     (other_config / "auth.json").write_text("another worker credential")
     # Ignore SIGTERM so Python must clean its own token after SIGKILL.
-    fake = tmp_path / "fake-node"
+    fake = tmp_path / "fake_oar.py"
     fake.write_text(fake.read_text().replace("signal.signal(signal.SIGTERM, cleanup)",
                                            "signal.signal(signal.SIGTERM, signal.SIG_IGN)"))
     monkeypatch.setenv("OAR_FAKE_MODE", "hang")

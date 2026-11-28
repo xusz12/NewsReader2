@@ -4,9 +4,11 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import uuid
 import re
 import time
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,7 +49,16 @@ module.ensure_db()
 # Personal assistant fixtures keep the real persistence/tool APIs, replacing
 # only model generation. No CLI, credentials or live library are touched.
 personal_mode = {"value": "success"}
+reminder_fixture = {"book": [], "release": threading.Event(), "failure": False}
+reminder_fixture["release"].set()
 def fixture_personal(**kwargs):
+    if kwargs["state_dir"].parent.name == "_reminders":
+        kwargs["emit"]({"type":"oar_progress","phase":"searching"})
+        if not reminder_fixture["release"].wait(22):
+            raise TimeoutError()
+        if reminder_fixture["failure"]:
+            raise RuntimeError("oar_auth_required")
+        return reminder_fixture.get("answer", "公告已公布，请带好会议资料。")
     mode = personal_mode["value"]
     if mode == "compacting":
         kwargs["emit"]({"type":"oar_progress","phase":"compacting"})
@@ -72,10 +83,14 @@ def fixture_personal(**kwargs):
     if mode == "fail":
         raise RuntimeError("assistant_failed")
     from personal_assistant_tools import ToolServer
-    tools = ToolServer(kwargs["db"], kwargs["workspace"], kwargs["state_db"])
+    tools = ToolServer(kwargs["db"], kwargs["workspace"], kwargs["state_db"], kwargs["job_id"])
     count = tools.call("nr_query", {"sql":"SELECT count(*) FROM items"})["rows"][0][0]
     with module.app.extensions["personal_assistant"].connect() as conn:
         message = conn.execute("SELECT id,content FROM messages WHERE role='user' ORDER BY id DESC LIMIT 1").fetchone()
+    if message["content"] == "请安排测试会议提醒":
+        for spec in reminder_fixture["book"]:
+            tools.call("reminder_schedule", spec)
+        return "已建立会议提醒。"
     if "记住" in message["content"]:
         memory = tools.call("memory_read", {"path":"notes/关注方向.md"})
         tools.call("memory_write", {"path":"notes/关注方向.md", "revision":memory["revision"],
@@ -89,6 +104,11 @@ def configure_personal_fixture():
     personal_mode["value"] = value.get("mode", "success")
     if value.get("reset"):
         service = module.app.extensions["personal_assistant"]
+        from personal_assistant_reminders import BEIJING
+        reminder_fixture["release"].set()
+        reminder_fixture["failure"] = False
+        reminder_fixture.pop("answer", None)
+        service.scheduler.clock = lambda: datetime.now(BEIJING)
         service.ensure()
         with service.connect() as conn:
             conn.execute("UPDATE jobs SET stop_requested=1 WHERE status IN ('queued','running')")
@@ -99,6 +119,31 @@ def configure_personal_fixture():
         shutil.rmtree(service.root)
         service.initialized = False
     return flask.jsonify(ok=True)
+@module.app.post("/__test/personal-reminder")
+def control_fixture_reminder():
+    from personal_assistant_reminders import BEIJING
+    value = flask.request.get_json()
+    service = module.app.extensions["personal_assistant"]
+    at = datetime.now(BEIJING)
+    if value.get("book"):
+        planned = (at + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")
+        reminder_fixture["book"] = [{"title":title, "mode":"agent", "instruction":"查询会议公告和会前准备",
+                                      "schedule":{"kind":"once","at":planned}} for title in value["book"]]
+        service.send("main","请安排测试会议提醒",str(uuid.uuid4()))
+    if "hold" in value:
+        if value["hold"]:
+            reminder_fixture["release"].clear()
+        else:
+            reminder_fixture["release"].set()
+    if "failure" in value:
+        reminder_fixture["failure"] = value["failure"]
+    if "answer" in value:
+        reminder_fixture["answer"] = value["answer"]
+    if value.get("advance"):
+        service.scheduler.clock = lambda: at + timedelta(hours=2)
+        threading.Thread(target=service.scheduler.drain, kwargs={"wait":True}, daemon=True).start()
+    return flask.jsonify(ok=True)
+
 # Summary UI exercises real preview/transaction APIs against this temporary DB.
 # Only model execution is replaced; never invoke a user's CLI from this server.
 summary_mode = {"value": "success"}

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import closing, contextmanager
+from datetime import datetime
 import fcntl
 import hashlib
 import json
@@ -15,6 +16,7 @@ import sqlite3
 import tempfile
 import time
 
+import personal_assistant_reminders as reminders
 from stdio_tools import StdioTools
 
 
@@ -219,23 +221,74 @@ TOOLS = [
 ]
 
 
+SCHEDULE = {"type": "object", "properties": {
+    "kind": {"type": "string", "enum": list(reminders.SCHEDULE_KEYS)}, "at": STRING, "time": STRING,
+    "until": STRING, "anchor": STRING, "hours": {"type": "integer", "minimum": 2, "maximum": 24},
+    "weekdays": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 7}}},
+    "required": ["kind"], "additionalProperties": False}
+REMINDER_FIELDS = {"title": STRING, "instruction": STRING, "message_text": STRING, "schedule": SCHEDULE,
+                   "event_at": STRING, "state_note": STRING}
+NULLABLE_TIME = {"type": ["string", "null"]}
+REMINDER_TOOLS = [
+    tool("reminder_list", "查看助手提醒、本轮待生效的改动及最近 50 条已结束记录。summary.history 为已结束总数。",
+         {"status": {"type": "string", "enum": ["all","active","paused","history"]}}),
+    tool("reminder_schedule", "经用户委托排期。时间均为北京时间 YYYY-MM-DD HH:MM，time 为 HH:MM；回复使用 next_run_beijing。direct 需要 message_text，agent 需要 instruction。具体事件的周期准备须先确认 until。",
+         REMINDER_FIELDS | {"mode": {"type": "string", "enum": ["agent", "direct"]}}, ["title","mode","schedule"], readonly=False),
+    tool("reminder_update", "按用户要求改期、暂停、恢复或更新核查记录。可用 null 清除 event_at 或撤销 snooze_until 并恢复原排期。",
+         REMINDER_FIELDS | {"reminder_id": STRING, "snooze_until": NULLABLE_TIME, "event_at": NULLABLE_TIME,
+                            "status": {"type": "string", "enum": ["active", "paused"]}},
+         ["reminder_id"], readonly=False),
+    tool("reminder_cancel", "取消提醒或在目标已查明时结束跟进。", {"reminder_id": STRING,
+         "outcome": {"type": "string", "enum": ["completed", "cancelled"]}}, ["reminder_id"], readonly=False),
+]
+REMINDER_NOTE_UPDATE = tool("reminder_update", "记录本条定时提醒的核查进展。", {"reminder_id": STRING, "state_note": STRING},
+                            ["reminder_id", "state_note"], readonly=False)
+
+
 class ToolServer(StdioTools):
     name = "nr-personal-assistant"
-    instructions = "NR 全库只读查询和个人长期记忆。先读索引，按需取笔记；记录用户表达时附来源。"
-    tools = TOOLS
+    instructions = "NR 全库只读查询、个人长期记忆与定时提醒。记录用户表达时附出处，按北京时间安排用户委托。"
     errors = (ValueError, TypeError, KeyError, OSError, sqlite3.Error)
 
     def __init__(self, db, workspace, state_db, job_id=None):
         self.db, self.memory, self.state_db = Path(db), Memory(Path(workspace)), Path(state_db)
         self.job_id = job_id
 
+    def job_context(self):
+        with closing(read_connection(self.state_db)) as connection:
+            return reminders.job_context(connection, self.job_id)
+
+    @property
+    def tools(self):
+        available = TOOLS + REMINDER_TOOLS
+        try:
+            job = self.job_context() if self.job_id else None
+        except ValueError:
+            job = None
+        if not job:
+            return [entry for entry in available if entry["annotations"]["readOnlyHint"]]
+        if job["reminder_id"]:
+            return [REMINDER_NOTE_UPDATE if entry["name"] == "reminder_update" else entry for entry in available
+                    if entry["name"] not in ("memory_write", "reminder_schedule")]
+        return available
+
     def check_writer(self):
-        if self.job_id:
-            with closing(read_connection(self.state_db)) as connection:
-                if not connection.execute("SELECT 1 FROM jobs WHERE id=? AND status='running' AND stop_requested=0", (self.job_id,)).fetchone():
-                    raise ValueError("这轮回复已停止或中断，不能继续修改记忆")
+        if self.job_context()["reminder_id"]:
+            raise ValueError("定时轮只能读取长期记忆")
 
     def call(self, name, arguments):
+        if name == "reminder_list":
+            with closing(read_connection(self.state_db)) as connection:
+                connection.execute("BEGIN")
+                return reminders.listing(connection, arguments.get("status", "all"), self.job_id)
+        if name in ("reminder_schedule", "reminder_update", "reminder_cancel"):
+            self.job_context()
+            with closing(sqlite3.connect(self.state_db.resolve().as_uri() + "?mode=rw", uri=True, timeout=10)) as connection:
+                connection.row_factory = sqlite3.Row
+                connection.execute("PRAGMA foreign_keys=ON")
+                with connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    return reminders.stage(connection, self.job_id, name, arguments, datetime.now(reminders.BEIJING), self.db)
         if name == "nr_schema":
             return schema(self.db)
         if name == "nr_query":
@@ -247,6 +300,7 @@ class ToolServer(StdioTools):
         if name == "memory_read":
             return self.memory.read(arguments["path"])
         if name == "memory_write":
+            self.check_writer()
             arguments = dict(arguments)
             sources = arguments.pop("source_message_ids")
             if not isinstance(sources, list) or not 1 <= len(sources) <= 20 or any(type(s) is not int for s in sources):

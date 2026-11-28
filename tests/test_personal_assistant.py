@@ -10,6 +10,7 @@ import uuid
 
 import pytest
 from flask import Flask
+from api_fixtures import write_python_launcher
 
 from personal_assistant import Service, register
 from personal_assistant_tools import Memory, ToolServer, query, schema
@@ -157,7 +158,7 @@ def test_persistent_identity_threads_memory_and_runtime_switch(service):
     def runner(**args):
         invocations.append(args)
         assert args["workspace"] == service.workspace
-        server = ToolServer(args["db"], args["workspace"], args["state_db"])
+        server = ToolServer(args["db"], args["workspace"], args["state_db"], args["job_id"])
         with service.connect() as conn:
             user_id = conn.execute("SELECT max(id) FROM messages WHERE role='user'").fetchone()[0]
         current = server.call("memory_read", {"path": "notes/偏好.md"})
@@ -420,8 +421,7 @@ def test_mcp_protocol_and_source_validation(service):
 
 def test_codex_adapter_registers_tools_and_resumes_in_own_workspace(service, tmp_path, monkeypatch):
     script = tmp_path / 'codex'
-    script.write_text(f'#!{sys.executable}\n' + (Path(__file__).parent / 'fixtures/fake_codex_app_server.py').read_text())
-    script.chmod(0o755)
+    write_python_launcher(script, Path(__file__).parent / 'fixtures/fake_codex_app_server.py')
     log = tmp_path / 'rpc.jsonl'
     monkeypatch.setenv('NEWS_READER_CODEX', str(script))
     monkeypatch.setenv('NR_RPC_LOG', str(log))
@@ -484,7 +484,7 @@ def test_thread_status_only_and_incremental_http_reads(service, monkeypatch):
     assistant.runner = lambda **kwargs: "完整回复"
     client = app.test_client()
     base = "/api/personal-assistant/threads/"
-    assert client.get(base + "main?status_only=1").json == {"ok":True, "thread":None, "job":None, "unread_job_id":None}
+    assert client.get(base + "main?status_only=1").json == {"ok":True, "thread":None, "job":None, "unread_job_id":None, "queued_chat":None}
     thread = send(assistant)
     wait_done(assistant, thread)
     quote = {"item_id":"n1", "title":"新闻", "url":"", "quote_source":"original", "quote_text":"引文", "quote_paragraph":1}
@@ -506,8 +506,8 @@ def test_thread_status_only_and_incremental_http_reads(service, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(assistant, "connect", traced_connect)
         status = client.get(base + thread + "?status_only=1&message=2&after=1").json
-    assert tables == {"assistant_main_thread", "threads", "thread_models", "jobs", "assistant_reply_notice"}
-    assert status == {"ok":True, **{key:latest[key] for key in ("thread", "job", "unread_job_id")}}
+    assert tables == {"assistant_main_thread", "threads", "thread_models", "jobs", "assistant_reply_notice", "queued_chat", "job_reminders"}
+    assert status == {"ok":True, **{key:latest[key] for key in ("thread", "job", "unread_job_id", "queued_chat")}}
     assert {"progress", "status", "stop_requested", "error_text"} <= status["job"].keys()
     user, reply = latest["messages"][-2:]
     delta = client.get(base + thread, query_string={"after":user["id"]}).json

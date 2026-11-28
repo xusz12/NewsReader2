@@ -31,8 +31,8 @@ def create_app(db=None):
     def index():
         return send_from_directory(db.static_dir, "index.html")
 
-    personal_assistant.register(app, lambda: db.path, load_app_settings)
-    runtime.push.assistant_path = app.extensions["personal_assistant"].state_db
+    runtime.assistant = personal_assistant.register(app, lambda: db.path, load_app_settings)
+    runtime.push.assistant_path = runtime.assistant.state_db
     browser_push.register(app, runtime.push)
     reading.register(app, db)
     read_state.register(app, db, details.enqueue_detail_job)

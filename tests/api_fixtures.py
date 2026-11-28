@@ -8,6 +8,8 @@ from legacy_news_seed import seed_news, confirm_all_read
 import importlib
 import json
 from pathlib import Path
+import shlex
+import sys
 
 
 def make_api_daily(path: Path, title: str, url: str, summary: str | None = None):
@@ -101,10 +103,16 @@ def _setup_agent_api_fixture(tmp_path: Path, monkeypatch):
     return app_module, client, item, db_path, agent_db_path
 
 
+def write_python_launcher(path, script):
+    command = shlex.join([sys.executable, str(script.resolve())])
+    path.write_text(f'#!/bin/sh\nexec {command} "$@"\n', encoding="utf-8")
+    path.chmod(0o755)
+
+
 def _install_fake_oar(tmp_path, monkeypatch):
-    import sys
     fake = tmp_path / "fake-node"
-    fake.write_text("#!" + sys.executable + "\n" + r'''
+    script = tmp_path / "fake_oar.py"
+    script.write_text(r'''
 import json, os, pathlib, shutil, signal, sys, time
 request = json.load(sys.stdin)
 state = pathlib.Path(request["state_dir"])
@@ -141,7 +149,7 @@ if mode == "duplicate": print(json.dumps(result), flush=True)
 if mode == "exit_failure": sys.exit(1)
 mapping.write_text(json.dumps({"id": "fixture-native", "history_replayed": request.get("history_replayed", False)}))
 ''', encoding="utf-8")
-    fake.chmod(0o755)
+    write_python_launcher(fake, script)
     log = tmp_path / "oar-requests.jsonl"
     monkeypatch.setenv("NEWS_READER_NODE", str(fake))
     monkeypatch.setenv("OAR_REQUEST_LOG", str(log))

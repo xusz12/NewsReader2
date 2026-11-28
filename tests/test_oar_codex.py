@@ -10,8 +10,21 @@ import time
 import pytest
 import codex_client
 import oar_client
+from api_fixtures import write_python_launcher
 
 THREAD = '0199a213-81c0-7800-8aa1-bbab2a035a53'
+
+
+def test_mock_launcher_preserves_paths_and_arguments_with_spaces(tmp_path, monkeypatch):
+    interpreter = tmp_path / "test user's python"
+    interpreter.symlink_to(sys.executable)
+    script = tmp_path / "echo arguments.py"
+    script.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+    launcher = tmp_path / "mock runtime"
+    monkeypatch.setattr(sys, "executable", str(interpreter))
+    write_python_launcher(launcher, script)
+    arguments = ["two words", "quote's", "$value"]
+    assert json.loads(subprocess.check_output([launcher, *arguments], text=True)) == arguments
 
 
 @pytest.fixture
@@ -20,8 +33,7 @@ def runtime(tmp_path):
     if not node or not (oar_client.ROOT / 'node_modules/@botiverse/oar').exists():
         pytest.skip('Installed OAR requires npm ci')
     script = tmp_path / 'codex'
-    script.write_text(f'#!{sys.executable}\n' + (Path(__file__).parent / 'fixtures/fake_codex_app_server.py').read_text())
-    script.chmod(0o755)
+    write_python_launcher(script, Path(__file__).parent / 'fixtures/fake_codex_app_server.py')
     env = {'PATH': os.environ['PATH'], 'HOME': str(tmp_path), 'CODEX_HOME': str(tmp_path / 'codex-home'),
            'NEWS_READER_CODEX': str(script), 'NR_RPC_LOG': str(tmp_path / 'rpc.jsonl'),
            'NR_RPC_PIDS': str(tmp_path / 'pids.json')}

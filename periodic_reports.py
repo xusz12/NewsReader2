@@ -21,6 +21,7 @@ import report_monthly
 from settings import report_model_feature
 import report_schedule
 import task_notices
+from trading_calendar_data import trading_day
 import trading_calendar
 from report_generation import generate, parse_json, partition, reading_minutes, validate_events, validate_report
 
@@ -152,17 +153,6 @@ def initialize(conn, at=None):
 
 def calendar_data():
     return trading_calendar.calendar_data()
-
-
-def trading_day(day: date, calendar: dict) -> bool | None:
-    if day.weekday() >= 5:
-        return False  # A make-up working weekend is still a market holiday.
-    year = calendar.get(str(day.year))
-    if not year:
-        return None
-    # A next-year New Year's closure can also cover the preceding December.
-    return not any(start <= day.isoformat() <= end
-                   for entry in calendar.values() for start, end in entry["closed_ranges"])
 
 
 def slots(day: date, calendar: dict, schedule=None):

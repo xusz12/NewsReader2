@@ -37,6 +37,7 @@ class BackgroundServices:
 class Workbench:
     def __init__(self, db):
         self.db = db
+        self.assistant = None
         self.preferences = preferences.Preferences(db)
         self.updates = updates.Updates(db)
         self.push = browser_push.Service(db)
@@ -94,3 +95,5 @@ class Workbench:
         self.agent.start_agent_worker()
         self.jobs.start(configuration.current_runtime_settings()["classification"])
         self.push.start()
+        if self.assistant:
+            self.assistant.start()

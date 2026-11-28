@@ -49,7 +49,7 @@ export class PersonalAssistant {
     this.lastMessageObserver = new IntersectionObserver(() => this.scheduleMessageView(), {root:this.stream, threshold:[0,1]});
     $("#personalAssistantRetry").onclick = () => this.send(this.snapshot?.job?.id);
     $("#personalAssistantReload").onclick = () => this.replyTarget ? this.load() : this.refresh();
-    $("#personalAssistantSend").onclick = () => active(this.snapshot?.job) ? this.stop() : this.send();
+    $("#personalAssistantSend").onclick = () => this.stopAction ? this.stop() : this.send();
     this.input.oninput = () => {this.saveDraft(); this.resize(); this.renderStatus();};
     this.input.onkeydown = event => {
       if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 &&
@@ -58,6 +58,8 @@ export class PersonalAssistant {
       }
     };
     this.panel.addEventListener("click", event => {
+      const retry = event.target.closest("[data-retry-chat]");
+      if (retry) void this.send(retry.dataset.retryChat);
       if (event.target.closest("[data-personal-older]")) void this.loadOlder();
       if (event.target.closest("[data-personal-main]")) void this.show();
       if (event.target.closest("[data-personal-remove-quote]")) {
@@ -78,6 +80,11 @@ export class PersonalAssistant {
     window.visualViewport?.addEventListener("resize", () => this.resize());
     window.visualViewport?.addEventListener("scroll", () => this.resize());
     new ResizeObserver(() => this.resize()).observe(this.panel);
+  }
+  get stopAction() {
+    if (this.snapshot?.queued_chat) return "取消排队消息";
+    if (active(this.snapshot?.job) && this.snapshot.job.kind !== "reminder") return "停止回复";
+    return "";
   }
   get open() { return !this.panel.hidden; }
   toggle() {
@@ -179,8 +186,13 @@ export class PersonalAssistant {
   }
   renderIdentity() {
     $("#personalAssistantName").textContent = this.profile?.name || "个人助手";
-    const runtime = (this.replyTarget || active(this.snapshot?.job)) ? this.snapshot?.thread?.runtime : this.profile?.runtime;
-    $("#personalAssistantRuntime").textContent = {codex:"Codex",dsh:"DSH",pi:"Pi"}[runtime] || "";
+    const job = this.snapshot?.job;
+    let runtime = this.profile?.runtime;
+    if (!this.replyTarget && active(job) && job.kind === "reminder") runtime = job.runtime;
+    else if (this.replyTarget || active(job)) runtime = this.snapshot?.thread?.runtime;
+    const badge = $("#personalAssistantRuntime");
+    badge.textContent = {codex:"Codex",dsh:"DSH",pi:"Pi"}[runtime] || "";
+    badge.hidden = !badge.textContent;
     const label = this.profile?.name ? `与${this.profile.name}对话` : "个人助手";
     const bindings = keyboard.value.bindings.personalAssistant.filter(Boolean);
     this.trigger.title = bindings.length ? label + "（" + bindings.map(displayKey).join(" / ") + "）" : label;
@@ -219,9 +231,10 @@ export class PersonalAssistant {
   async confirmReplySeen() {
     const id = this.unreadJob;
     if (!id || this.readingNotice || !this.open || document.hidden || !document.hasFocus()) return;
-    if (!this.replyTarget && !this.atBottom()) return;
-    const message = this.snapshot?.messages.find(message => message.job_id === id && message.role === "assistant" && message.status === "done");
+    const messages = this.snapshot?.messages;
+    const message = messages?.find(message => message.job_id === id && message.role === "assistant" && message.status === "done");
     if (!message) return;
+    if (!this.replyTarget && message === messages.at(-1) && !this.atBottom()) return;
     const bubble = this.stream.querySelector(`[data-message-id="${message.id}"] .agent-bubble`);
     const box = bubble?.getBoundingClientRect(), viewport = this.stream.getBoundingClientRect();
     if (!box || box.top >= viewport.bottom || box.bottom <= viewport.top || !replyIsVisible(bubble)) return;
@@ -275,15 +288,17 @@ export class PersonalAssistant {
       this.scheduleMessageView();
     }
   }
-  applySnapshot(data, {toBottom = false, incremental = false} = {}) {
+  applySnapshot(data, {toBottom = false, incremental = false, after = data.after} = {}) {
     const previous = this.snapshot;
     const sameThread = previous && previous.thread?.id === data.thread?.id;
-    const changed = !incremental || !sameThread || data.reset || data.messages.length > 0;
+    const changed = !incremental || !sameThread || data.reset || data.messages.length > 0 ||
+      previous.queued_chat?.request_id !== data.queued_chat?.request_id ||
+      previous.messages.some(message => message.id >= after);
     if (sameThread && !this.replyTarget && !data.reset) {
-      const first = data.messages[0]?.id;
+      const first = incremental && after !== undefined ? after : data.messages[0]?.id;
       if (incremental || previous.messages.some(message => message.id === first)) {
         const messages = first === undefined ? previous.messages :
-          [...previous.messages.filter(message => message.id < first), ...data.messages];
+          [...previous.messages.filter(message => message.id < first && (incremental || !active(message))), ...data.messages];
         data = {...data, messages, has_more:previous.has_more};
       }
     }
@@ -296,7 +311,11 @@ export class PersonalAssistant {
   }
   renderMessages(scroll = false) {
     const host=this.stream, nearBottom=this.atBottom();
-    const messages=this.snapshot?.messages||[];
+    const messages=[...(this.snapshot?.messages || [])], queued=this.snapshot?.queued_chat;
+    if (queued) {
+      messages.push({id:"pending-user-"+queued.request_id,role:"user",content:queued.text,quote:queued.quote,status:"done"},
+        {id:"pending-assistant-"+queued.request_id,role:"assistant",status:"queued",pending:true});
+    }
     if (!messages.length) {
       host.innerHTML=`<p class="agent-empty-caption">我是${e(this.profile?.name || "个人助手")}。可以直接提问，也可以从新闻或报告递入引文。</p>`;
       this.lastMessageObserver.disconnect();
@@ -307,6 +326,8 @@ export class PersonalAssistant {
     let older=host.querySelector("[data-personal-older]");
     if (this.snapshot.has_more && !older) {older=document.createElement("button");older.className="btn-secondary";older.dataset.personalOlder="";older.textContent="载入更早消息";host.prepend(older);}
     if (!this.snapshot.has_more) older?.remove();
+    const latestChat = messages.findLast(message => message.role === "assistant" && !message.reminder && !message.pending);
+    const canRetryHere = !this.replyTarget && this.snapshot.job?.kind === "reminder" && !active(this.snapshot.job);
     const nodes = new Map(Array.from(host.querySelectorAll("[data-message-id]"), node => [node.dataset.messageId, node]));
     const ids = new Set(messages.map(message => String(message.id)));
     for (const [id, node] of nodes) if (!ids.has(id)) node.remove();
@@ -320,9 +341,25 @@ export class PersonalAssistant {
       if (message.role === "assistant" && message.status !== "done") {
         text = active(message) ? "正在整理资料…" : "本轮没有生成回复";
       }
-      const signature=JSON.stringify([text,message.status,message.quote,this.profile?.name]);
+      let caption = message.role === "user" ? "你" : this.profile?.name || "个人助手";
+      if (message.reminder) caption += " · 提醒：" + message.reminder.title;
+      if (message.pending) {
+        caption += " · 排队中";
+        text = "等待当前定时提醒完成后回复…";
+      }
+      if (message.reminder?.outcome === "failed" || ["failed","stopped"].includes(message.status)) caption += " · 未完成";
+      if (message.reminder?.outcome === "missed") caption += " · 已错过";
+      const retry = canRetryHere && message === latestChat && ["failed","stopped"].includes(message.status);
+      const signature=JSON.stringify([text,caption,message.status,message.quote,retry]);
       if(node.signature !== signature) {
-        node.innerHTML=`<span class="agent-caption">${message.role === "user" ? "你" : e(this.profile?.name || "个人助手")}${["failed","stopped"].includes(message.status) ? " · 未完成" : ""}</span><div class="agent-bubble">${message.quote ? this.quoteCard(message.quote) : ""}${markdown(text)}</div>`;
+        node.innerHTML=`<span class="agent-caption">${e(caption)}</span><div class="agent-bubble">${message.quote ? this.quoteCard(message.quote) : ""}${markdown(text)}</div>`;
+        if (retry) {
+          const button = document.createElement("button");
+          button.type = "button"; button.className = "reader-tool-btn reader-action-btn--meta";
+          button.disabled = !!this.sending;
+          button.dataset.retryChat = message.job_id; button.textContent = "重试本轮";
+          node.append(button);
+        }
         node.signature=signature;
       }
     }
@@ -337,29 +374,34 @@ export class PersonalAssistant {
     const job = this.snapshot?.job, status = $("#personalAssistantStatus");
     let label = this.notice || "";
     if (!label && !this.replyTarget) {
-      if (active(job)) label = job.stop_requested ? "正在停止…" : phaseLabels[job.progress] || "正在查阅资料、整理记忆并回复…";
+      if (this.snapshot?.queued_chat) label = "已排队，等待当前定时提醒完成后回复…";
+      else if (active(job) && job.kind === "reminder") {
+        const phase = phaseLabels[job.progress];
+        label = "正在执行定时提醒「" + job.reminder.title + "」" + (phase ? " · " + phase : "…");
+      } else if (active(job)) label = job.stop_requested ? "正在停止…" : phaseLabels[job.progress] || "正在查阅资料、整理记忆并回复…";
       else label = job?.error_text || (job?.status === "done" ? "本轮已完成 · 讨论已保存" : "");
     }
     if (status.textContent !== label) status.textContent = label;
   }
   renderStatus() {
-    const job=this.snapshot?.job, busy=active(job), history=!!this.replyTarget;
+    const job=this.snapshot?.job, history=!!this.replyTarget;
     this.renderProgress();
     $("#personalAssistantHistory").hidden=!history;
     this.input.parentElement.hidden=history;
     $("#personalAssistantStatus").classList.toggle("error-state", !!this.loadFailed || job?.status === "failed");
-    $("#personalAssistantRetry").hidden = history || this.sending || !["failed","stopped"].includes(job?.status);
+    $("#personalAssistantRetry").hidden = history || this.sending || job?.kind === "reminder" || !["failed","stopped"].includes(job?.status);
+    for (const retry of this.stream.querySelectorAll("[data-retry-chat]")) retry.disabled = !!this.sending;
     $("#personalAssistantReload").hidden=!this.loadFailed;
-    const button=$("#personalAssistantSend"), label=busy?"停止回复":"发送消息";
+    const button=$("#personalAssistantSend"), label=this.stopAction || "发送消息";
     if (button.title !== label) {
-      button.innerHTML=icon(busy?"stop":"send");
+      button.innerHTML=icon(this.stopAction?"stop":"send");
       button.setAttribute("aria-label",label);button.title=label;
     }
-    button.disabled=history || this.sending || this.stopping || this.loading || (busy ? !!job.stop_requested : !this.input.value.trim());
+    button.disabled=history || this.sending || this.stopping || this.loading || (this.stopAction ? !!job?.stop_requested : !this.input.value.trim());
   }
   async send(retryJob = null) {
     const text=this.input.value.trim(), quote=this.quote;
-    if(this.replyTarget || (!text && !retryJob) || this.sending || this.loading || active(this.snapshot?.job)) return;
+    if(this.replyTarget || (!text && !retryJob) || this.sending || this.loading || this.stopAction || (retryJob && active(this.snapshot?.job))) return;
     ++this.sequence;
     this.sending=true;this.notice="正在保存消息…";this.renderStatus();clearTimeout(this.timer);
     const body=retryJob ? {retry_job:retryJob} : {text,quote};
@@ -386,45 +428,57 @@ export class PersonalAssistant {
     const seq = ++this.sequence;
     this.stopping = true;clearTimeout(this.timer);this.renderStatus();
     try {
-      const data=await api(base+"/threads/"+id+"/stop",{method:"POST",body:{}});
+      const queued=this.snapshot?.queued_chat;
+      const data=await api(base+"/threads/"+id+"/stop",{method:"POST",body:queued ? {request_id:queued.request_id} : {}});
+      if (queued && data.cancelled_request_id === queued.request_id && !this.input.value && !this.quote) {
+        this.input.value = queued.text;
+        this.quote = queued.quote;
+        this.saveDraft(); this.renderQuote(); this.resize();
+      }
       if (seq !== this.sequence) return;
       this.notice="";this.loadFailed=false;
-      if (active(data.job) && data.job.id === this.snapshot.job?.id) this.snapshot.job = data.job;
-      else this.applySnapshot(data);
+      this.applySnapshot(data);
     } catch(error){if (seq === this.sequence) this.notice=errorText(error);}
     finally {this.stopping=false;this.renderStatus();this.schedule();}
   }
   schedule() {
     clearTimeout(this.timer);
-    if (this.open && !this.replyTarget && !document.hidden && active(this.snapshot?.job)) {
-      this.timer = setTimeout(() => this.refresh(), 1100);
+    if (this.open && !this.replyTarget && !document.hidden) {
+      this.timer = setTimeout(() => this.refresh(true), active(this.snapshot?.job) ? 1100 : 3000);
     }
   }
-  refresh() {
+  refresh(poll = false) {
     if (!this.open || this.replyTarget || document.hidden || this.loading || this.sending || this.stopping) return;
     if (!this.snapshot) return this.load(true);
     const seq = this.sequence;
     if (this.syncing?.seq === seq) return this.syncing.promise;
     clearTimeout(this.timer);
-    const promise = this.syncThread(seq).finally(() => {
+    const promise = this.syncThread(seq, poll).finally(() => {
       if (this.syncing?.seq === seq) this.syncing = null;
       if (seq === this.sequence) this.schedule();
     });
     this.syncing = {seq, promise};
     return promise;
   }
-  async syncThread(seq) {
+  async syncThread(seq, poll) {
     const {thread, job, messages} = this.snapshot;
     const path = base + "/threads/" + encodeURIComponent(thread?.id || "main");
     const last = messages.at(-1);
     let completed = false;
     try {
-      if (active(job)) {
+      if (active(job) || poll) {
         const state = await api(path + "?status_only=1");
         if (seq !== this.sequence || document.hidden) return;
-        if (state.job?.id === job.id) {
+        const sameQueue = state.queued_chat?.request_id === this.snapshot.queued_chat?.request_id;
+        if (poll && !active(job) && state.job?.id === job?.id && state.job?.status === job?.status && sameQueue) {
+          this.setReplyNotice(state.unread_job_id);
+          if (this.loadFailed) { this.notice=""; this.loadFailed=false; this.renderStatus(); }
+          return;
+        }
+        if (job && state.job?.id === job.id && sameQueue && !messages.some(message => active(message) && message.job_id !== job.id)) {
           if (active(state.job)) {
             this.snapshot.job = state.job;
+            if (job.runtime !== state.job.runtime) this.renderIdentity();
             if (this.loadFailed || this.notice || job.stop_requested !== state.job.stop_requested) {
               this.notice="";this.loadFailed=false;this.renderStatus();
             } else this.renderProgress();
@@ -433,15 +487,16 @@ export class PersonalAssistant {
           completed = state.job.status === "done";
         }
       }
-      let after = last ? last.id + 1 : 0;
-      if (last && job?.status !== "done") {
+      const pending = messages.find(message => message.status !== "done");
+      let after = pending?.id ?? (last ? last.id + 1 : 0);
+      if (last && ["failed","stopped"].includes(job?.status)) {
         const user = messages.at(-2);
-        after = !completed && user?.job_id === last.job_id ? user.id : last.id;
+        if (!completed && user?.job_id === last.job_id) after = Math.min(after, user.id);
       }
       const data = await api(path + "?after=" + after);
       if (seq !== this.sequence) return;
       this.notice="";this.loadFailed=false;
-      this.applySnapshot(data, {incremental:true});
+      this.applySnapshot(data, {incremental:true,after});
     } catch(error){if(seq===this.sequence){this.notice=errorText(error);this.loadFailed=true;}}
     if (seq === this.sequence) this.renderStatus();
   }

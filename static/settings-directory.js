@@ -21,6 +21,7 @@ const entries = [
   ["models", "research", "文章问答", "modelSettings", "services-models", "Chat Agent 文章助手 对话模型 临时会话保留时间 TTL Pi DSH 后备模型 Codex 推理强度"],
   ["personal-assistant", "research", "个人助手", "personalAssistantSettings", "research-assistant", "身份 名字 职责 工作区 独立模型 推理强度"],
   ["memory", "research", "助手长期记忆", "personalMemorySettings", "research-assistant", "编辑记忆 删除记忆 记忆文件 MEMORY.md"],
+  ["assistant-reminders", "research", "助手定时提醒", "personalReminderSettings", "research-assistant", "定时提醒 主动跟进 查进展 会前准备 暂停 删除"],
   ["deepseek", "services", "API 密钥与连接", "translationSettings", "services-api", "API key 钥匙串 密钥 服务商 连接测试 获取模型 搜索 抓取 DeepSeek"],
   ["environment", "services", "采集环境检查", "collectionEnvironment", "collection-environment", "opencli Chrome Chromium Browser Bridge 扩展 检查 X 登录 twitter 安装 诊断"],
   ["appearance", "application", "主题与字号", "readingAppearance", "local-appearance", "外观主题 深色 浅色 跟随系统 墨水屏 夜间 暗色 阅读字号 正文字号 字体 大小"],

@@ -126,7 +126,9 @@ export class AgentNotifications {
       if (!groups.has(row.session_id)) groups.set(row.session_id, []);
       groups.get(row.session_id).push(row);
     }
-    this.button.classList.toggle("has-unread", !!this.rows.length);
+    const unread = this.rows.length > 0;
+    this.button.classList.toggle("has-unread", unread);
+    this.button.parentElement.classList.toggle("has-unread", unread);
     this.button.setAttribute("aria-label", this.rows.length ? `Agent 回复通知，${this.rows.length}条待查看` : "Agent 回复通知，无待查看消息");
     $("#agentNotificationsCount").textContent = this.rows.length ? String(this.rows.length) : "";
     const announcement = this.rows.length ? `${this.rows.length}条 Agent 消息待查看` : "暂无待查看的 Agent 消息";

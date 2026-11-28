@@ -1841,6 +1841,7 @@ function mobileReaderOpen() {
 }
 function syncMobileLayers() {
   const open = mobileReaderOpen() && !settings.open;
+  $("#mobileReaderBackBtn").hidden = !open;
   for (const list of $$("#feedColFeed, #feedColIdeas, #feedColSummaries, #feedColTopics, #feedColReports")) list.inert = open;
   for (const panel of $$("#detailPanelFeed, #detailPanelIdeas, #detailPanelSummaries, #detailPanelTopics, #detailPanelReports"))
     panel.inert = singlePane.matches && (!open || !panel.classList.contains("active"));

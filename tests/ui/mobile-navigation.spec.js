@@ -33,6 +33,74 @@ test('bottom navigation stays limited to reading views while other workspaces us
   await expect(bottom.getByRole('button', { name: '收藏', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
+test('平板旧内核按可用宽度切换导航、新闻列表和阅读器', async ({ page, request }) => {
+  await request.post('/__test/reset-agent');
+  await page.setViewportSize({ width: 600, height: 800 });
+  await page.goto('/?theme=eink');
+  const list = page.locator('#feedColFeed');
+  const card = list.locator('.news-card').first();
+  await expect(card).toBeVisible();
+  await page.evaluate(() => {
+    function applyLegacyCSS(group) {
+      for (let i = group.cssRules.length - 1; i >= 0; i--) {
+        const rule = group.cssRules[i];
+        if (rule instanceof CSSMediaRule) applyLegacyCSS(rule);
+        if (!(rule instanceof CSSStyleRule)) continue;
+        if (rule.selectorText.includes(':has(')) {
+          group.deleteRule(i);
+          continue;
+        }
+        while (rule.cssRules?.length) rule.deleteRule(rule.cssRules.length - 1);
+        if (rule.style.height.includes('dvh')) rule.style.removeProperty('height');
+      }
+    }
+    applyLegacyCSS(document.querySelector('link[href*="/static/style.css"]').sheet);
+  });
+  const menu = page.locator('#openNavBtn');
+  const nav = page.locator('#leftNavDrawer');
+  const bottom = page.locator('#mobileBottomNav');
+  const reader = page.locator('#detailPanelFeed');
+  for (const [width, height] of [[600, 800], [1024, 768], [768, 1024]]) {
+    await page.setViewportSize({ width, height });
+    await expect(menu).toBeVisible();
+    await expect(nav).toHaveJSProperty('inert', true);
+    await expect.poll(() => nav.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+    await expect(list).toHaveCSS('width', width <= 920 ? width + 'px' : '430px');
+    const box = await list.boundingBox();
+    const article = await card.boundingBox();
+    expect(box.x).toBe(0);
+    expect(article.x + article.width).toBeLessThanOrEqual(box.width);
+    if (width <= 920) {
+      await expect(reader).toBeHidden();
+      await expect(page.locator('#agentNotificationsBtn')).toBeHidden();
+      const bar = await bottom.boundingBox();
+      expect(box.y + box.height).toBe(bar.y);
+      expect(bar.y + bar.height).toBe(height);
+    } else {
+      await expect(bottom).toBeHidden();
+      await expect(page.locator('#agentNotificationsBtn')).toBeVisible();
+      const detail = await reader.boundingBox();
+      expect(detail.x).toBe(box.width);
+      expect(detail.x + detail.width).toBe(width);
+    }
+  }
+  await menu.click();
+  await expect(nav).toHaveJSProperty('inert', false);
+  await nav.getByRole('button', { name: '关闭导航抽屉' }).click();
+  const back = page.locator('#mobileReaderBackBtn');
+  await card.locator('.news-card-title').click();
+  await expect(reader).toBeVisible();
+  await expect(reader).toHaveCSS('width', '768px');
+  await back.click();
+  await expect(back).toBeHidden();
+  await expect(card).toBeVisible();
+  await openSettings(page);
+  await openSettingsItem(page, 'personal-assistant');
+  await expect(page.locator('#detailPanelSettings')).toBeVisible();
+  await page.locator('#settingsCategoryBackBtn').click();
+  await expect(page.locator('#settingsSearchInput')).toBeVisible();
+});
+
 test('mobile settings opens the searchable directory even after remembering a subpage', async ({ page }) => {
   const openDirectory = async () => {
     await openSettings(page);

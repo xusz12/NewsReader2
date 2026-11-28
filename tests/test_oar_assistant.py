@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import uuid
 
 import pytest
 
+import personal_assistant_reminders as reminders
 import personal_assistant_runtime
 import codex_client
 from test_personal_assistant import service, send
@@ -125,7 +127,39 @@ def test_installed_codex_assistant_executes_nr_mcp_and_resumes(service, native_r
     assert '同一讨论最近消息' not in calls[-1]['input'][-1]['content'][0]['text']
     for call in calls:
         server = next(t for t in call['tools'] if t.get('name') == 'mcp__nr_assistant')
-        assert {t['name'] for t in server['tools']} == {name.removeprefix('mcp__nr_assistant__') for name, _ in tool_calls()} | {'nr_schema', 'memory_list'}
+        assert {t['name'] for t in server['tools']} == {name.removeprefix('mcp__nr_assistant__') for name, _ in tool_calls()} | {'nr_schema', 'memory_list', 'reminder_list', 'reminder_schedule', 'reminder_update', 'reminder_cancel'}
+
+
+def test_native_mcp_books_and_completes_an_isolated_reminder(service, native_runtime, monkeypatch):
+    _, _, env, calls, _, _ = native_runtime
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    planned = (datetime.now(reminders.BEIJING) + timedelta(hours=1)).replace(second=0, microsecond=0)
+    service.runner = personal_assistant_runtime.run
+    calls.responses.append(("mcp__nr_assistant__reminder_schedule", {"title":"跟进公告", "mode":"agent",
+                            "instruction":"查发布进展", "schedule":{"kind":"once","at":planned.strftime("%Y-%m-%d %H:%M")}}))
+    thread = send(service,"请帮我跟进公告。")
+    assert finished(service,thread)["job"]["status"] == "done"
+    with service.connect() as conn:
+        key = conn.execute("SELECT id FROM reminders").fetchone()[0]
+    mapping = next((service.root/"runtime"/thread).rglob("codex-session.json"))
+    original = mapping.read_bytes()
+    calls.responses.append(("mcp__nr_assistant__reminder_update", {"reminder_id":key,"state_note":"已核对公告"}))
+    start = len(calls)
+    service.scheduler.clock = lambda: planned
+    service.scheduler.drain(wait=True)
+    snap = service.snapshot(thread)
+    assert snap["job"]["reminder"]["outcome"] == "done"
+    assert mapping.read_bytes() == original and not list((service.root/"runtime"/"_reminders").iterdir())
+    with service.connect() as conn:
+        assert tuple(conn.execute("SELECT state_note,status FROM reminders").fetchone()) == ("已核对公告","completed")
+    for call in calls[start:]:
+        server = next(t for t in call["tools"] if t.get("name") == "mcp__nr_assistant")
+        names = {t["name"] for t in server["tools"]}
+        assert {"reminder_update","reminder_cancel","reminder_list"} <= names
+        assert names.isdisjoint({"reminder_schedule","memory_write"})
+        update = next(t for t in server["tools"] if t["name"] == "reminder_update")
+        assert set(update["parameters"]["properties"]) == {"reminder_id","state_note"}
 
 
 def test_installed_pi_assistant_has_only_nr_tools_and_migrates_mapping(service, pi_runtime, monkeypatch):
@@ -180,7 +214,7 @@ def test_installed_pi_assistant_has_only_nr_tools_and_migrates_mapping(service, 
     for call in calls[managed_start:]:
         names = {t['function']['name'] for t in call.get('tools', [])}
         assert {n for n in names if not n.startswith('mcp__nr_assistant__')} == {'mcp__nr_web__web_search', 'mcp__nr_web__web_fetch'}
-        assert len(names) == 8
+        assert len(names) == 12
     assert '已保存关注方向。' in json.dumps(calls[-1]['messages'], ensure_ascii=False)
 
 

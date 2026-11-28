@@ -2,11 +2,13 @@ import { $, api, escapeHTML as e, errorText } from "./ui.js";
 import { selectField, runtimeOptions } from "./form-controls.js?v=0.6.6";
 import { confirmAction } from "./confirm-dialog.js";
 
+import { PersonalReminderSettings } from "./personal-reminder-settings.js";
+
 const base = "/api/personal-assistant";
 const field = (label, key, value, extra = "") => `<label class="field-item"><span class="field-label">${label}</span><input class="field-input" data-personal-field="${key}" value="${e(value)}" ${extra}></label>`;
 
 export class PersonalAssistantSettings {
-  constructor(selects, onChange) { this.selects = selects; this.onChange = onChange; this.files = []; this.editors = new Map(); this.path = "MEMORY.md"; this.sequence = 0; }
+  constructor(selects, onChange) { this.selects = selects; this.onChange = onChange; this.files = []; this.editors = new Map(); this.path = "MEMORY.md"; this.sequence = 0; this.reminders = new PersonalReminderSettings(); }
   mount(host) {
     this.host = host;
     host.oninput = event => this.change(event);
@@ -73,6 +75,8 @@ export class PersonalAssistantSettings {
     const selected = models.find(x=>x.value === c.model);
     const efforts = selected?.reasoning_efforts || selected?.supported_reasoning_efforts || [];
     const scrollArea = this.host.closest(".settings-main"), memory = $("#personalMemorySettings", this.host);
+    const reminderFocus = focused && this.reminders.card.contains(focused);
+    const reminderTop = reminderFocus && this.reminders.card.getBoundingClientRect().top;
     const memoryTop = memory?.getBoundingClientRect().top;
     const keepMemory = memory?.getClientRects().length && memoryTop < scrollArea.getBoundingClientRect().bottom && memory.getBoundingClientRect().bottom > scrollArea.getBoundingClientRect().top;
     this.host.innerHTML = `<section class="settings-section-card">
@@ -93,13 +97,15 @@ export class PersonalAssistantSettings {
       <section class="settings-section-card" id="personalMemorySettings" tabindex="-1"><div class="section-card-title"><span>长期记忆</span><button type="button" class="reader-tool-btn" data-personal-action="refresh">刷新</button></div>
       ${selectField("记忆文件", "personal.memory", this.path, this.files.map(f=>({value:f.path,label:f.path === "MEMORY.md" ? "长期记忆索引" : f.path.slice(6,-3)})), null)}
       <div id="personalMemoryEditor"></div></section>`;
+    this.reminders.mount(this.host);
     this.renderMemory(); this.syncButtons(); this.selects.refresh();
-    const restored = focusKey ? this.host.querySelector(`[data-personal-field="${focusKey}"]`) : memoryFocus ? this.host.querySelector("[data-personal-memory]") : document.getElementById(focused?.id);
+    const restored = reminderFocus ? focused : focusKey ? this.host.querySelector(`[data-personal-field="${focusKey}"]`) : memoryFocus ? this.host.querySelector("[data-personal-memory]") : document.getElementById(focused?.id);
     if (restored && !restored.matches(":disabled")) {
       restored.focus({preventScroll:true});
       if (selection) restored.setSelectionRange(...selection);
     }
-    if (keepMemory) scrollArea.scrollTop += $("#personalMemorySettings", this.host).getBoundingClientRect().top - memoryTop;
+    if (reminderFocus) scrollArea.scrollTop += this.reminders.card.getBoundingClientRect().top - reminderTop;
+    else if (keepMemory) scrollArea.scrollTop += $("#personalMemorySettings", this.host).getBoundingClientRect().top - memoryTop;
   }
   syncButtons() {
     if (!this.host) return;
@@ -164,11 +170,14 @@ export class PersonalAssistantSettings {
   renderMemory() {
     const host = $("#personalMemoryEditor", this.host);
     if (!host) return;
+    const anchor = this.reminders.card.contains(document.activeElement) && this.reminders.card;
+    const top = anchor && anchor.getBoundingClientRect().top;
     const editor = this.editors.get(this.path);
     host.innerHTML = `${editor ? `<fieldset class="form-fieldset section-stack" ${this.memorySaving ? "disabled" : ""}>
       <label class="field-item"><span class="field-label">${e(this.path)}</span><textarea class="field-input" data-personal-memory rows="10" aria-label="记忆内容">${e(editor.draft)}</textarea></label>
       <div class="button-row"><button type="button" class="btn-primary" data-personal-action="memorySave">保存记忆</button><button type="button" class="btn-secondary" data-personal-action="memoryReset">撤销更改</button><button type="button" class="btn-secondary" data-personal-action="memoryDelete">${this.path === "MEMORY.md" ? "清空索引" : "删除记忆"}</button></div></fieldset>` : ""}
       <p class="status-text muted" role="status">${e(this.memoryNotice || "")}</p>`;
+    if (anchor) this.host.closest(".settings-main").scrollTop += anchor.getBoundingClientRect().top - top;
     this.syncButtons();
   }
   resetMemory() { const editor = this.editors.get(this.path); if (editor) editor.draft = editor.content; this.renderMemory(); }
