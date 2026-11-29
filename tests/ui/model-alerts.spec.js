@@ -10,12 +10,24 @@ const notice = source => ({ run_id: 'old-run', source_id: source, label: source,
   notices: [{ stage: 'translation', count: 2, error: '2 条：translation_failed | deepseek: HTTP_401 | opencode-go: HTTP_429 | pi: TIMEOUT' }] });
 
 async function mock(page, state) {
+  const seen = new Set();
+  let classification = '';
+  const summary = () => {
+    const data = state.history || history();
+    const keys = data.active_notices.map(row => `translation:${row.run_id}:${row.source_id}`).filter(key => !seen.has(key));
+    return { ok: true, today: day, day, unresolved_count: data.unresolved_count, notice_count: data.notice_count,
+      alert_view: { unseen_sources: 0, unseen_notices: keys.length, classification, receipt: { database_token: 'test', keys } } };
+  };
   await page.route('**/api/news/classification', route => route.fulfill({ json: state.classification || healthy }));
+  await page.route('**/api/error-stats/seen', route => {
+    const body = route.request().postDataJSON();
+    body.keys.forEach(key => seen.add(key));
+    if (body.classification) classification = body.classification;
+    return route.fulfill({ json: summary() });
+  });
   await page.route('**/api/error-stats?*', route => {
     const params = new URL(route.request().url()).searchParams, data = state.history || history();
-    return route.fulfill({ json: params.get('details') === '0'
-      ? { ok: true, today: day, day, unresolved_count: data.unresolved_count, notice_count: data.notice_count }
-      : { ...data, day: params.get('day') || day } });
+    return route.fulfill({ json: params.get('details') === '0' ? summary() : { ...data, ...summary(), day: params.get('day') || day } });
   });
 }
 
@@ -35,15 +47,16 @@ for (const width of [390, 1440]) test(`classification failure is visible and ret
   await page.locator('#upstreamErrorsBtn').click();
   const card = page.locator('[data-upstream-model="classification"]');
   await expect(card).toContainText('分类已暂停');
+  await expect(page.locator('#upstreamErrorBadge')).toBeHidden();
   await expect(card).toContainText('鉴权失败（HTTP 401）');
   await page.getByRole('button', { name: '仅错误与提示', exact: true }).click();
   await expect(card).toBeVisible();
   const retry = card.getByRole('button', { name: '重试分类', exact: true });
-  await retry.click();
+  await retry.press('Enter');
   await expect(card.locator('[role="alert"]')).toBeVisible();
   await expect(retry).toBeEnabled();
   await expect(retry).toBeFocused();
-  await retry.click();
+  await retry.press('Enter');
   await expect(card).toHaveCount(0);
   await expect(page.locator('#upstreamErrorBadge')).toBeHidden();
   await expect(page.getByRole('button', { name: '仅错误与提示', exact: true })).toBeFocused();
@@ -64,11 +77,12 @@ test('missing configuration, exhausted failures, automatic retries and rate limi
   ]) {
     state.classification = { ...healthy, ...patch };
     await page.goto('/');
+    if (message) await expect(page.locator('#upstreamErrorBadge')).toHaveText('1');
     await page.locator('#upstreamErrorsBtn').click();
     const card = page.locator('[data-upstream-model="classification"]');
     if (message) {
       await expect(card).toContainText(message);
-      await expect(page.locator('#upstreamErrorBadge')).toHaveText('1');
+      await expect(page.locator('#upstreamErrorBadge')).toBeHidden();
     } else {
       await expect(card).toHaveCount(0);
       await expect(page.locator('#upstreamErrorBadge')).toBeHidden();
@@ -106,7 +120,7 @@ test('unresolved translation survives a date change, retries only its source, an
   await expect(page.locator('[data-upstream-current-notice]')).toHaveCount(1);
   await expect(page.locator('[data-upstream-current-notice] .collection-record-notice')).toHaveCount(2);
   await page.getByRole('button', { name: '重试翻译 · Reuters', exact: true }).click();
-  await expect(page.locator('#upstreamErrorBadge')).toHaveText('1');
+  await expect(page.locator('#upstreamErrorBadge')).toBeHidden();
   await expect(page.locator('[data-upstream-current-notice]')).toHaveCount(1);
   await page.getByRole('button', { name: '重试翻译 · Bloomberg', exact: true }).click();
   await expect(page.locator('#upstreamErrorBadge')).toBeHidden();
@@ -124,7 +138,7 @@ test('current and daily translation notices share one retry entry', async ({ pag
   await page.locator('#upstreamErrorsBtn').click();
   await expect(page.locator('.collection-record-notice')).toHaveCount(1);
   await expect(page.locator('[data-upstream-current-notice]')).toHaveCount(0);
-  await expect(page.locator('#upstreamErrorBadge')).toHaveText('1');
+  await expect(page.locator('#upstreamErrorBadge')).toBeHidden();
 });
 
 for (const width of [390, 1440]) for (const [theme, colorScheme] of [
@@ -135,12 +149,13 @@ for (const width of [390, 1440]) for (const [theme, colorScheme] of [
   await mock(page, { classification: blocked, history: { ...history(), notice_count: 1, active_notices: [notice('Reuters')] } });
   await page.goto('/');
   await chooseTheme(page, theme);
+  await expect(page.locator('#upstreamErrorBadge')).toHaveText('2');
   for (const size of ['small', 'standard', 'large', 'extra-large']) {
     const label = await page.locator(`#fontSizeSelect-native option[value="${size}"]`).textContent();
     await page.getByRole('combobox', { name: '阅读字号', exact: true }).click();
     await page.getByRole('option', { name: label, exact: true }).click();
     await page.locator('#upstreamErrorsBtn').click();
-    await expect(page.locator('#upstreamErrorBadge')).toHaveText('2');
+    await expect(page.locator('#upstreamErrorBadge')).toBeHidden();
     await expect(page.locator('[data-upstream-model="classification"]')).toBeVisible();
     await expect(page.locator('[data-upstream-current-notice]')).toBeVisible();
     const panel = page.locator('#upstreamErrorsPanel'), bounds = await panel.boundingBox();

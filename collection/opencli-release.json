@@ -1,31 +1,27 @@
 {
-  "checked_at": "2026-11-21T14:36:03.778136+00:00",
+  "checked_at": "2026-11-29T11:55:14.322322+00:00",
   "fingerprint_version": 2,
-  "fingerprint": "1cd7fb34fabaabb9a1b93b550cb0cf9e7b92fb79b99530852fbc59ac19e10611",
-  "migrated_from": {
-    "commit": "686d12b437845f523a747fa3d613849fed6efe4d",
-    "fingerprint": "b9fa7bcd30d6987f3b77b0c099b3591b3cdb9842fb35b18554250faaf0e18619"
-  },
-  "newsreader_version": "0.6.7",
+  "fingerprint": "2ae2ca0152e26d5d89c6cd6882bbbbc7ffb8050f734e3eaf29122e6e2e864768",
+  "newsreader_version": "0.6.19",
   "sources": [
     {
       "section": "middle-east",
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 17.68,
+      "seconds": 17.23,
       "error": "",
       "samples": [
         {
-          "title": "Israeli strike kills three in vehicle distributing aid in Gaza, witnesses say",
-          "url": "https://www.reuters.com/world/middle-east/israeli-strike-kills-three-vehicle-distributing-aid-gaza-witnesses-say-2026-11-21/",
-          "time": "2026-11-21 21:53:33",
+          "title": "Yemen war can end 'tomorrow' if Houthis come to the table, Saudi-led coalition official says",
+          "url": "https://www.reuters.com/world/middle-east/yemen-war-can-end-tomorrow-if-houthis-come-table-saudi-led-coalition-official-2026-11-29/",
+          "time": "2026-11-29 18:43:42",
           "source_name": "Reuters"
         },
         {
-          "title": "Fire at power station in Iraq's Basra kills at least 4, injures 35",
-          "url": "https://www.reuters.com/business/energy/iraq-fire-basra-power-station-kills-least-four-injures-30-2026-11-21/",
-          "time": "2026-11-21 14:22:48",
+          "title": "At risk of losing power, Netanyahu makes unity appeal to rival Eisenkot",
+          "url": "https://www.reuters.com/world/middle-east/risk-losing-power-netanyahu-makes-long-shot-unity-appeal-rival-eisenkot-2026-11-28/",
+          "time": "2026-11-29 01:21:08",
           "source_name": "Reuters"
         }
       ]
@@ -35,19 +31,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 10.35,
+      "seconds": 4.7,
       "error": "",
       "samples": [
         {
-          "title": "As Trump basks in summit pomp, China's Xi strengthens his hand",
-          "url": "https://www.reuters.com/world/china/trump-basks-summit-pomp-chinas-xi-strengthens-his-hand-2026-11-21/",
-          "time": "2026-11-21 16:40:10",
+          "title": "South Korea's Lee says North Korea-China summit hard to predict, though desirable",
+          "url": "https://www.reuters.com/world/china/south-koreas-lee-says-north-korea-china-summit-hard-predict-though-desirable-2026-11-29/",
+          "time": "2026-11-29 16:24:53",
           "source_name": "Reuters"
         },
         {
-          "title": "Lutnick asked battery startup Pure Lithium to accept US takeover, documents and source say",
-          "url": "https://www.reuters.com/world/china/lutnick-asked-battery-startup-pure-lithium-accept-us-takeover-documents-source-2026-11-20/",
-          "time": "2026-11-21 07:02:48",
+          "title": "Philippines challenges Chinese vessel over 'illegal' survey off northern province",
+          "url": "https://www.reuters.com/world/china/philippines-challenges-chinese-vessel-over-illegal-survey-off-northern-province-2026-11-29/",
+          "time": "2026-11-29 13:18:30",
           "source_name": "Reuters"
         }
       ]
@@ -57,19 +53,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 3.71,
+      "seconds": 4.19,
       "error": "",
       "samples": [
         {
-          "title": "As Trump basks in summit pomp, China's Xi strengthens his hand",
-          "url": "https://www.reuters.com/world/china/trump-basks-summit-pomp-chinas-xi-strengthens-his-hand-2026-11-21/",
-          "time": "2026-11-21 16:40:10",
+          "title": "Spain heads to polls with far right in sight of power",
+          "url": "https://www.reuters.com/world/europe/spain-heads-polls-with-far-right-sight-power-2026-11-29/",
+          "time": "2026-11-29 08:05:16",
           "source_name": "Reuters"
         },
         {
-          "title": "Israeli strike kills three in vehicle distributing aid in Gaza, witnesses say",
-          "url": "https://www.reuters.com/world/middle-east/israeli-strike-kills-three-vehicle-distributing-aid-gaza-witnesses-say-2026-11-21/",
-          "time": "2026-11-21 21:53:33",
+          "title": "Yemen war can end 'tomorrow' if Houthis come to the table, Saudi-led coalition official says",
+          "url": "https://www.reuters.com/world/middle-east/yemen-war-can-end-tomorrow-if-houthis-come-table-saudi-led-coalition-official-2026-11-29/",
+          "time": "2026-11-29 18:43:42",
           "source_name": "Reuters"
         }
       ]
@@ -79,19 +75,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 4.67,
+      "seconds": 5.38,
       "error": "",
       "samples": [
         {
-          "title": "Wall St ends sharply lower on AI selloff, S&P 500, Dow in correction",
-          "url": "https://www.reuters.com/legal/transactional/wall-st-futures-slip-anthropic-debut-fails-reassure-ai-investors-2026-11-20/",
-          "time": "2026-11-20 18:37:04",
+          "title": "Iran used Starlink in attacks on US forces: report",
+          "url": "https://www.reuters.com/business/media-telecom/iran-used-starlink-attacks-us-forces-washington-post-reports-2026-11-28/",
+          "time": "2026-11-29 07:27:10",
           "source_name": "Reuters"
         },
         {
-          "title": "Nvidia's accounting is a focus of US SEC investigation, sources say",
-          "url": "https://www.reuters.com/world/us-secs-nvidia-probe-is-examining-potential-accounting-issues-sources-say-2026-11-20/",
-          "time": "2026-11-21 03:13:43",
+          "title": "US Black Friday online spend rises 11% to a new high of $13.1 billion",
+          "url": "https://www.reuters.com/business/retail-consumer/black-friday-online-shopping-rises-131-billion-us-adobe-analytics-data-shows-2026-11-28/",
+          "time": "2026-11-28 22:07:40",
           "source_name": "Reuters"
         }
       ]
@@ -101,19 +97,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 3.22,
+      "seconds": 4.52,
       "error": "",
       "samples": [
         {
-          "title": "Nvidia's accounting is a focus of US SEC investigation, sources say",
-          "url": "https://www.reuters.com/world/us-secs-nvidia-probe-is-examining-potential-accounting-issues-sources-say-2026-11-20/",
-          "time": "2026-11-21 03:13:43",
+          "title": "Samsung Electronics gears up for debut of its first humanoid robot",
+          "url": "https://www.reuters.com/world/asia-pacific/samsung-electronics-gears-up-debut-its-first-humanoid-robot-2026-11-29/",
+          "time": "2026-11-29 11:31:52",
           "source_name": "Reuters"
         },
         {
-          "title": "Anthropic's post-debut stumble delivers reality check for AI trade",
-          "url": "https://www.reuters.com/business/anthropics-post-debut-stumble-delivers-reality-check-ai-trade-2026-11-20/",
-          "time": "2026-11-20 18:20:28",
+          "title": "US Black Friday online spend rises 11% to a new high of $13.1 billion",
+          "url": "https://www.reuters.com/business/retail-consumer/black-friday-online-shopping-rises-131-billion-us-adobe-analytics-data-shows-2026-11-28/",
+          "time": "2026-11-28 22:07:40",
           "source_name": "Reuters"
         }
       ]
@@ -121,21 +117,21 @@
     {
       "section": "bloomberg_tech",
       "ok": true,
-      "raw_count": 15,
-      "valid_count": 15,
-      "seconds": 2.85,
+      "raw_count": 4,
+      "valid_count": 4,
+      "seconds": 2.94,
       "error": "",
       "samples": [
         {
-          "title": "Apple TV 4K Review: New $299 Streaming Box is Excellent But Too Expensive",
-          "url": "https://www.bloomberg.com/news/features/2026-11-21/apple-tv-4k-review-new-299-streaming-box-is-excellent-but-too-expensive",
-          "time": "2026-11-21 21:00:15",
+          "title": "UK Streaming Services Viewers to Pay BBC License Fee, Times Says",
+          "url": "https://www.bloomberg.com/news/articles/2026-11-29/uk-streaming-services-viewers-to-pay-bbc-license-fee-times-says",
+          "time": "2026-11-29 17:06:56",
           "source_name": "Bloomberg"
         },
         {
-          "title": "China Plans to Strengthen AI Token Standards in Computing Push",
-          "url": "https://www.bloomberg.com/news/articles/2026-11-21/china-plans-to-strengthen-ai-token-standards-in-computing-push",
-          "time": "2026-11-21 18:11:29",
+          "title": "United Fidelity Shut in Biggest US Bank Failure in Two Years",
+          "url": "https://www.bloomberg.com/news/articles/2026-11-28/united-fidelity-is-shut-in-biggest-us-bank-collapse-in-two-years",
+          "time": "2026-11-28 14:24:35",
           "source_name": "Bloomberg"
         }
       ]
@@ -145,19 +141,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 1.54,
+      "seconds": 1.65,
       "error": "",
       "samples": [
         {
-          "title": "Startup sues Apple in India over tap-to-share contacts feature",
-          "url": "https://techcrunch.com/2026/11/20/startup-sues-apple-in-india-over-tap-to-share-contacts-feature/",
-          "time": "2026-11-21 12:00:00",
+          "title": "Iran reportedly used Starlink in military operations against U.S.",
+          "url": "https://techcrunch.com/2026/11/28/iran-reportedly-used-starlink-in-military-operations-against-u-s/",
+          "time": "2026-11-29 06:28:01",
           "source_name": "TechCrunch"
         },
         {
-          "title": "Experts warn: Nearly everyone in AI is susceptible to a honey-trap scheme right now",
-          "url": "https://techcrunch.com/2026/11/20/experts-warn-nearly-everyone-in-ai-is-susceptible-to-a-honey-trap-scheme-right-now/",
-          "time": "2026-11-21 04:58:29",
+          "title": "Anthropic denies that Claude is ‘trained to sabotage work’",
+          "url": "https://techcrunch.com/2026/11/28/anthropic-denies-that-claude-is-trained-to-sabotage-work/",
+          "time": "2026-11-29 04:45:00",
           "source_name": "TechCrunch"
         }
       ]
@@ -167,19 +163,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 2.6,
+      "seconds": 2.71,
       "error": "",
       "samples": [
         {
-          "title": "“Race realism” isn’t realistic—and it isn’t good science",
-          "url": "https://arstechnica.com/science/2026/11/race-realism-isnt-realistic-and-it-isnt-good-science/",
-          "time": "2026-11-21 20:01:13",
+          "title": "2026 Kindle Paperwhite review: Page-turn buttons are back, for a price",
+          "url": "https://arstechnica.com/gadgets/2026/11/2026-kindle-paperwhite-review-page-turn-buttons-are-back-for-a-price/",
+          "time": "2026-11-28 20:00:20",
           "source_name": "Ars Technica"
         },
         {
-          "title": "Trump FCC declares California isn't allowed to enforce phone service rules",
-          "url": "https://arstechnica.com/tech-policy/2026/11/fcc-orders-california-to-stop-enforcing-phone-service-rules-against-att/",
-          "time": "2026-11-21 06:28:24",
+          "title": "The best Black Friday deals Ars could find",
+          "url": "https://arstechnica.com/shopping/2026/11/the-best-black-friday-deals-ars-could-find/",
+          "time": "2026-11-28 01:05:37",
           "source_name": "Ars Technica"
         }
       ]
@@ -189,7 +185,7 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 1.6,
+      "seconds": 17.16,
       "error": "",
       "samples": [
         {
@@ -211,19 +207,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 1.74,
+      "seconds": 13.44,
       "error": "",
       "samples": [
         {
-          "title": "My latest industry survey indicates Google has cut 2027 shipments of the Broadcom-designed TPU 8i series by ~1M units (mostly the higher-priced 8i Max / Whalefish). The cut amounts to roughly 20% of 2027 TPU 8i series shipments. The survey also indicates Google plans to increase 2027 shipments of the MediaTek-designed TPU 8t series, though details aren't final yet. Google has repeatedly stressed in recent months that frontier model development gets first call on compute, and this shift in the 8t and 8i shipment mix is precisely the adjustment it's making amid a tight supply chain and data center power constraints.",
-          "url": "https://x.com/mingchikuo/status/2123792271195918462?s=20",
-          "time": "2026-11-20 22:55",
+          "title": "AI chip (GPU / TPU) shipments are limited by several factors. But estimating shipment volume from just infrastructure power supply and max chip power (TDP) oversimplifies things and ignores how it actually works in practice. Here's why: 1. Chips don't run at max power all the time. 2. Same power, newer chips produce more tokens. That drives demand for new chips. 3. Same power, more chips running in parallel at lower load will often produce more tokens than fewer chips at high or full load.",
+          "url": "https://x.com/mingchikuo/status/2125649944552046619?s=20",
+          "time": "2026-11-26 01:56",
           "source_name": "郭明錤"
         },
         {
-          "title": "我最新的產業調查顯示，Google 下修 2027 年、由 Broadcom 設計的 TPU 8i 系列共約 100 萬顆（以單價較高的 8i Max / Whalefish 為主）。此下修約佔 2027 年 TPU 8i 系列出貨量約 20%。 本次調查也指出，Google 預計增加 2027 年由聯發科設計的 TPU 8t 系列出貨，但細節尚未確定。Google 近幾個月反覆強調前沿模型研發優先取得算力，此次 8t 與 8i 系列出貨比重的改變，正是在供應鏈緊張與資料中心供電受限下所做的調整。",
-          "url": "https://x.com/mingchikuo/status/2123792257379938758?s=20",
-          "time": "2026-11-20 22:55",
+          "title": "AI 晶片（GPU / TPU）的出貨受數種因素限制，但是如果只用「基礎建設的電力供應」和「晶片最大功耗（TDP）」這兩個因素來判斷出貨量，不但過度簡化，也忽略了實務上的運作方式，原因如下： 1. 晶片不會一直以最大功耗運轉。 2. 相同供電下，新一代晶片能產出更多 token，帶動新晶片需求。 3. 相同供電下，多顆晶片降載並行，在許多情境下比少顆高負載（或滿載）產出更多 token。",
+          "url": "https://x.com/mingchikuo/status/2125649929033125920?s=20",
+          "time": "2026-11-26 01:56",
           "source_name": "郭明錤"
         }
       ]
@@ -232,20 +228,20 @@
       "section": "外汇交易员",
       "ok": true,
       "raw_count": 10,
-      "valid_count": 9,
-      "seconds": 1.92,
+      "valid_count": 8,
+      "seconds": 7.54,
       "error": "",
       "samples": [
         {
-          "title": "纽约时报再发负面报道《威胁、辱骂、妥协：黄仁勋是如何将羞辱变成日常行为的》 https://t.co/Ep81DRwqWy https://t.co/yo1zw3Gr0q",
-          "url": "https://x.com/fxtrader/status/2123951631029194899?s=20",
-          "time": "2026-11-21 09:28",
+          "title": "韩联社：韩国金融界29日达成共识，将向此前已承诺的10.76万亿韩元规模的证券市场稳定基金缴纳出资款。",
+          "url": "https://x.com/fxtrader/status/2126990594375557503?s=20",
+          "time": "2026-11-29 18:44",
           "source_name": "外汇交易员"
         },
         {
-          "title": "特朗普11月20日白宫记者会主要内容 对华关系：强调个人关系良好，释放经贸合作信号 习近平亲自到机场迎接，这是他从未对其他领导人做过的事情，这体现了习近平对美国的尊重。自己与习近平、普京都保持着良好关系，美国因此更加安全。 特别赞扬了深圳的城市建设，称赞习近平治理中国14亿人口的成绩，认为美国有必要向中国学习。 中国现在是向美国支付最多资金的国家。未来中美经贸关系可以对两国都有利。 特朗普回顾了自己第一任期的对华关税政策，称曾将中国关税提高至145%，但他并不希望中国经济因此彻底崩溃，因为中国需要养活14亿人口。特朗普还提及因芬太尼问题对中国征收的20%关税，称中国仍在承担相应成本。称通过船舶、海运进入美国的芬太尼数量下降了97%，是中美经贸关系改善的重要体现。 芯片问题：领先中国10年，可以向中国出售旧芯片 被问及是否考虑放宽对华出口芯片管制时，表示正与中国讨论一项非常全面的协议。 追问是否会允许更多美国芯片出口中国。回答“我们只希望出售旧一代芯片。如果一片都不出口，我们也不介意，但只能是旧一代芯片。” 特朗普认为，美国在芯片制造领域领先中国大约10年。特别提及了英伟达Blackwell芯片，可能会过时，因此美国需要持续保持技术领先。自己向习近平介绍英伟达创始人黄仁勋，习近平称赞黄仁勋是一位非常优秀的人才。特朗普再次表达希望黄仁勋回归英伟达管理层的意愿。 AI竞争：不希望美国企业在海外建设数据中心 AI竞争实际上只有美国和中国两个主要玩家，因此，双方需要建立一定的监管边界。与习近平同意，在AI领域建立某种联合监管机制。 特朗普还表示，习近平非常喜欢“Super Intelligence（超级智能，SI）”这个词，比AI更准确。 特朗普强调，不希望美国企业在海外建设数据中心。逻辑是，如果美国企业把数据中心建设在海外，中国可能取得这些基础设施及相关资源的竞争优势。如果企业仍然在海外建设，将面临非常高的税收惩罚。希望将AI基础设施和算力投资留在国内。过去美国允许芯片等产业在海外建设，是美国开始失去技术竞争优势的原因之一。 美俄中三边峰会：核武器、联合声明及国际秩序 自己最初并没有意识到这次会面的历史意义，后来才意识到这是一次非常重要的外交事件。 特朗普认为中国正在快速扩充核武库，可能在未来10年内追赶美国。自己很难在美国拥有核优势的情况下主动同意削减核武库，因为这会影响美国的战略威慑能力。 谈到乌克兰问题时，特朗普将自己与习近平、普京之间的讨论形容为某种“2对1”局面。 印太与拉美：压缩中国的战略空间 Quad领导人峰会强调经济安全及供应链韧性、AI技术合作、海上安全及监视行动。 在介绍菲律宾的合作时，直接对菲律宾方面提出问题“如果中国攻击你们，中东国家会来救你们吗？”借此要求菲律宾减少从中东及其他国家采购能源，转而购买美国能源。 记者问，格陵兰、委内瑞拉、巴拿马与太平洋军演是否让此次与习近平的对话拥有更大筹码。特朗普表示美国则重新取得在委内瑞拉的主导地位。 （没有直接谈及台湾、香港或南海问题） https://t.co/AFRPhXErJz",
-          "url": "https://x.com/fxtrader/status/2123950295957098959?s=20",
-          "time": "2026-11-21 09:23",
+          "title": "乌克兰总统泽连斯基当地时间29日表示，乌克兰愿意沿当前战线停火、启动外交谈判，并称这一提议是乌方作出的“非常大的妥协”。 泽连斯基称，由于俄方拒绝从乌克兰领土撤军，基辅提议双方在现有阵地停止军事行动，通过外交途径解决冲突。沿当前战线停火并开启谈判，是乌克兰作出的重大让步。",
+          "url": "https://x.com/fxtrader/status/2126963444633211250?s=20",
+          "time": "2026-11-29 16:56",
           "source_name": "外汇交易员"
         }
       ]
@@ -255,19 +251,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 1.82,
+      "seconds": 2.6,
       "error": "",
       "samples": [
         {
-          "title": "full raw L3 tick, better than IB. Recommend!",
-          "url": "https://x.com/WaylandZhang/status/2122990184572830175?s=20",
-          "time": "2026-11-18 17:47",
+          "title": "RT @tylerpalmer: I read the Leopold SALP letter so you don’t have to. Top takeaways: -SpaceX goes to zero -Tesla goes to zero -anything E…",
+          "url": "https://x.com/WaylandZhang/status/2126875147101684059?s=20",
+          "time": "2026-11-29 11:05",
           "source_name": "WaylandZhang"
         },
         {
-          "title": "RT @elonmusk: Relentless reinforcement learning must feel like Edge of Tomorrow to superintelligence",
-          "url": "https://x.com/WaylandZhang/status/2122659202133061892?s=20",
-          "time": "2026-11-17 19:52",
+          "title": "RT @CrazyShyyt: Reinforcement Learning is officially cooked. Researchers from MIT and Cognizant AI Lab proved you can fine-tune billion-pa…",
+          "url": "https://x.com/WaylandZhang/status/2126131971575386204?s=20",
+          "time": "2026-11-27 09:52",
           "source_name": "WaylandZhang"
         }
       ]
@@ -277,62 +273,62 @@
     {
       "name": "Reuters",
       "kind": "article",
-      "url": "https://www.reuters.com/world/middle-east/israeli-strike-kills-three-vehicle-distributing-aid-gaza-witnesses-say-2026-11-21/",
+      "url": "https://www.reuters.com/world/middle-east/yemen-war-can-end-tomorrow-if-houthis-come-table-saudi-led-coalition-official-2026-11-29/",
       "ok": true,
-      "title": "Israeli strike kills three in vehicle distributing aid in Gaza, witnesses say",
-      "length": 2483,
-      "seconds": 3.97,
+      "title": "Yemen war can end 'tomorrow' if Houthis come to the table, Saudi-led coalition official says",
+      "length": 5397,
+      "seconds": 10.48,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "20475233561046280a9f538c9f2b2d61853434ea433545e59f1a1e145623b89d",
-      "preview": "JERUSALEM, Nov 21 (Reuters) - An Israeli strike killed three Palestinians in a vehicle carrying papers and food for the World Central Kitchen charity in Gaza Ci"
+      "content_sha256": "50bfa6119fb335242feb7f14a8ceba9cdea42cede39aca9cdc416d9c2f716d18",
+      "preview": "RIYADH, Nov 29 (Reuters) - The war in Yemen could end \"tomorrow\" if the Iran-aligned Houthis agree to a UN-backed peace plan, but the Saudi-led coalition will s"
     },
     {
       "name": "Bloomberg",
       "kind": "article",
-      "url": "https://www.bloomberg.com/news/features/2026-11-21/apple-tv-4k-review-new-299-streaming-box-is-excellent-but-too-expensive",
+      "url": "https://www.bloomberg.com/news/articles/2026-11-29/uk-streaming-services-viewers-to-pay-bbc-license-fee-times-says",
       "ok": true,
-      "title": "The New Apple TV 4K Is a Great Streaming Box at a Bad Price: Review",
-      "length": 9362,
-      "seconds": 14.72,
+      "title": "UK Streaming Services Viewers to Pay BBC License Fee, Times Says",
+      "length": 1662,
+      "seconds": 31.45,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "fd2af460c8c243f2c2b306f0ddb4730adfcf795a3f7fa61fb00dd60e8da8567a",
-      "preview": "The Apple TV 4K streaming box has always been a cut above lower-cost devices from Roku Inc., Alphabet Inc.’s Google, and Amazon.com Inc., all of which sprinkle "
+      "content_sha256": "bb264a2967b8251a7446a59d35b7af274948db7357a98278724e8bc10d6f580a",
+      "preview": "UK viewers of streaming services including Netflix and Amazon Prime Video will have to pay the BBC license fee under plans to reform the way the public service "
     },
     {
       "name": "TechCrunch",
       "kind": "article",
-      "url": "https://techcrunch.com/2026/11/20/startup-sues-apple-in-india-over-tap-to-share-contacts-feature/",
+      "url": "https://techcrunch.com/2026/11/28/iran-reportedly-used-starlink-in-military-operations-against-u-s/",
       "ok": true,
-      "title": "Startup sues Apple in India over tap-to-share contacts feature",
-      "length": 2768,
-      "seconds": 1.85,
+      "title": "Iran reportedly used Starlink in military operations against U.S. | TechCrunch",
+      "length": 1178,
+      "seconds": 2.26,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "ac5d74a20388bdc20f1130e6762ac9808e1263fd253756f10770bb96e4fa6ab2",
-      "preview": "Apple is being sued in India by a U.S.-based startup that alleges the iPhone maker's NameDrop feature, which lets users share contact information by bringing de"
+      "content_sha256": "673535712d3df57a5a080ddafef9dd9fbbaabff9f50649ac053b5843020ef6c0",
+      "preview": "During the early days of the Trump administration’s war on Iran, SpaceX’s Starlink internet service was reportedly used by Iran in its military operations again"
     },
     {
       "name": "Ars Technica",
       "kind": "article",
-      "url": "https://arstechnica.com/science/2026/11/race-realism-isnt-realistic-and-it-isnt-good-science/",
+      "url": "https://arstechnica.com/gadgets/2026/11/2026-kindle-paperwhite-review-page-turn-buttons-are-back-for-a-price/",
       "ok": true,
-      "title": "“Race realism” isn’t realistic—and it isn’t good science",
-      "length": 16770,
-      "seconds": 15.8,
+      "title": "2026 Kindle Paperwhite review: Page-turn buttons are back, for a price",
+      "length": 8980,
+      "seconds": 16.3,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "66aeb128fcfbe822454e74adf4e79793192b93ff5241c27c98cfb653826f8046",
-      "preview": "At this year’s World Economic Forum meeting in Davos, US President Donald Trump stated that people from Somalia have low IQs. “I always say these are low-IQ peo"
+      "content_sha256": "965e2d411e065e357b99539909bce34562114e6046c178ab8fd236d831605b2b",
+      "preview": "Supply pressures, shortages, and inflation have pushed tech prices relentlessly upward over the last half-decade, and even basic gadgets haven’t been immune. Th"
     },
     {
       "name": "Reuters list-style article",
@@ -341,7 +337,7 @@
       "ok": true,
       "title": "OpenAI to limit weapons information for teens on ChatGPT in violence-prevention push",
       "length": 1647,
-      "seconds": 4.34,
+      "seconds": 5.34,
       "error": "",
       "article_length": 0,
       "required_text_checks": 7,
@@ -356,7 +352,7 @@
       "ok": true,
       "title": "Israel's parliament sworn in as Eisenkot tries to forge a government",
       "length": 4206,
-      "seconds": 3.31,
+      "seconds": 16.0,
       "error": "",
       "article_length": 0,
       "required_text_checks": 2,
@@ -370,13 +366,13 @@
       "url": "https://x.com/ilyasut/status/2094881278621253755?s=20",
       "ok": true,
       "title": "ilyasut",
-      "length": 769,
-      "seconds": 16.03,
+      "length": 1024,
+      "seconds": 17.03,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "344758a38581824b78e4ab18bfccdfc96a7312206596558d77892c6053252489",
+      "content_sha256": "a1452247c2a367a19dcb0bf5bc40972d5db3c398cb6ade2184ba955769be3a8a",
       "preview": "【主推文】\nNeoclouds have limited cybersecurity.   Next time agents successfully go rouge, they'll try taking over a neocloud to run more copies.  This is bad.\n\nThus"
     },
     {
@@ -385,13 +381,13 @@
       "url": "https://x.com/mingchikuo/status/2078159616832368941",
       "ok": true,
       "title": "mingchikuo",
-      "length": 8724,
-      "seconds": 11.08,
+      "length": 8641,
+      "seconds": 9.13,
       "error": "",
       "article_length": 1906,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "5d70c664151cb70e0bf7058ea2c1b1ab216b7a789caf9aa3f08d3a95de04add7",
+      "content_sha256": "b158c1803e45e54eb889295d56e0eb2b2f3103290dd01a3ecdf33394739d8c00",
       "preview": "【主推文】\nA few quick thoughts on what TSMC said about CoPoS during its Q2 2026 earnings call (screenshot from the transcript). The devil is in the details:\n\n1. The"
     },
     {
@@ -401,7 +397,7 @@
       "ok": true,
       "title": "stripe",
       "length": 4755,
-      "seconds": 14.42,
+      "seconds": 13.69,
       "error": "",
       "article_length": 3851,
       "required_text_checks": 1,
@@ -458,7 +454,7 @@
         "message": "OpenCLI 浏览器扩展 1.0.27 已连接。"
       }
     ],
-    "checked_at": "2026-11-21T14:36:05.951023+00:00"
+    "checked_at": "2026-11-29T11:55:16.328598+00:00"
   },
   "x_login": {
     "checks": [
@@ -478,12 +474,12 @@
         "message": "已验证当前浏览器中的 X 登录会话；此检查不代表全部账号的采集测试已通过。"
       }
     ],
-    "checked_at": "2026-11-21T14:36:14.949929+00:00"
+    "checked_at": "2026-11-29T11:55:38.701649+00:00"
   },
   "ok": true,
   "upstream": {
     "latest": "2.0.3",
-    "checked_at": "2026-11-21T14:39:02.622348+00:00",
+    "checked_at": "2026-11-29T11:59:34.523954+00:00",
     "retained_reason": ""
   },
   "offline_checks_passed": true

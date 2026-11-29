@@ -348,7 +348,7 @@ test('窄手机详情页同时显示返回、异常、通知和报告进度时�
     notifications:[{id:'notice',session_id:'test',title:'已完成',preview:'已完成'}]}}));
   await page.route('**/api/error-stats?*',async route=>{
     const response=await route.fetch(),data=await response.json();
-    await route.fulfill({response,json:{...data,unresolved_count:105}});
+    await route.fulfill({response,json:{...data,unresolved_count:105,alert_view:{...data.alert_view,unseen_sources:105}}});
   });
   await start(page,{reports:[{...report(),progress:{stage:'planning'}}]});
   await page.locator('#feedCardList .news-card-title').first().click();

@@ -45,6 +45,101 @@ test.afterEach(async ({ page, request }) => {
   await request.post('/__test/reset-collection');
 });
 
+test('打开采集记录后两端消除已查看提示，保留当日颜色并提示新批次', async ({ page, browser, request, baseURL }) => {
+  const collect = async success => expect((await request.post('/__test/collection-result', { data: { success } })).ok()).toBe(true);
+  const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark', deviceScaleFactor: 3 });
+  try {
+    await collect(false);
+    await Promise.all([page.goto('/'), mobile.goto(baseURL)]);
+    const badge = page.locator('#upstreamErrorBadge'), mobileBadge = mobile.locator('#upstreamErrorBadge');
+    const status = page.locator('#pipelineStatus'), dot = mobile.locator('.upstream-pulse-dot');
+    await expect(status).toContainText('失败');
+    await expect(badge).toHaveText('1');
+    await expect(mobileBadge).toHaveText('1');
+    await mobile.locator('.topbar').screenshot({ path: '.ui-artifacts/collection-alert-mobile-unseen.png' });
+    const color = await dot.evaluate(node => getComputedStyle(node).backgroundColor);
+    const badgeBox = await mobile.locator('#upstreamErrorSummary').boundingBox(), digit = await mobileBadge.boundingBox();
+    expect(Math.abs(digit.x + digit.width / 2 - badgeBox.x - badgeBox.width / 2)).toBeLessThan(0.6);
+    expect(Math.abs(digit.y + digit.height / 2 - badgeBox.y - badgeBox.height / 2)).toBeLessThan(0.6);
+
+    await page.route('**/api/error-stats?details=1', route => route.fulfill({ status: 503, json: { ok: false } }), { times: 1 });
+    await page.locator('#upstreamErrorsBtn').press('Enter');
+    const retry = page.locator('[data-upstream-retry]');
+    await expect(retry).toBeVisible();
+    await expect(badge).toBeVisible();
+    await retry.click();
+    const tile = page.locator('#upstreamHeatmap [aria-pressed="true"]');
+    await expect(tile).toHaveAttribute('data-status', 'warning');
+    await expect(page.locator('.upstream-stat-value').last()).toHaveText('1 条');
+    await expect(badge).toBeHidden();
+    await expect(status).toContainText('最近采集');
+    await expect(status).not.toContainText('失败');
+    await mobile.reload();
+    await expect(mobile.locator('#upstreamErrorsBtn')).toHaveAttribute('title', /已查看/);
+    await expect(mobileBadge).toBeHidden();
+    await expect(dot).toHaveCSS('background-color', color);
+    await mobile.locator('.topbar').screenshot({ path: '.ui-artifacts/collection-alert-mobile-seen.png' });
+
+    await collect(false);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.locator('.upstream-stat-value').last()).toHaveText('2 条');
+    await expect(badge).toHaveText('1');
+    await expect(status).toContainText('失败');
+    await page.locator('#closeUpstreamErrorsBtn').click();
+    await mobile.reload();
+    await expect(mobileBadge).toHaveText('1');
+    await mobile.locator('#upstreamErrorsBtn').tap();
+    await expect(mobileBadge).toBeHidden();
+    await expect(dot).toHaveCSS('background-color', color);
+    await collect(true);
+    await mobile.reload();
+    await expect(mobile.locator('#pipelineStatus')).toHaveText(/完成/);
+    await expect(dot).toHaveCSS('background-color', color);
+  } finally {
+    await mobile.close();
+  }
+});
+
+test('收起未加载的记录保留提示，旧轮询不会恢复已查看的角标', async ({ page, request }) => {
+  await request.post('/__test/collection-result', { data: { success: false } });
+  await page.goto('/');
+  const badge = page.locator('#upstreamErrorBadge'), entry = page.locator('#upstreamErrorsBtn');
+  await expect(badge).toHaveText('1');
+  let detail, poll, snapshot;
+  await page.route('**/api/error-stats?details=1', route => { detail = route; }, { times: 1 });
+  await entry.click();
+  await expect.poll(() => !!detail).toBe(true);
+  await page.locator('#closeUpstreamErrorsBtn').click();
+  await detail.continue();
+  await expect(badge).toBeVisible();
+
+  await page.route('**/api/error-stats?details=0', async route => {
+    snapshot = await route.fetch();
+    poll = route;
+  }, { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => !!poll).toBe(true);
+  await entry.click();
+  await expect(badge).toBeHidden();
+  const completed = page.waitForEvent('requestfinished', req => req.url().endsWith('details=0'));
+  await poll.fulfill({ response: snapshot });
+  await completed;
+  await expect(badge).toBeHidden();
+});
+
+test('打开旧批次的推送保留新批次的提醒', async ({ page, request }) => {
+  const fail = async () => (await (await request.post('/__test/collection-result', { data: { success: false } })).json()).run_id;
+  const first = await fail(), latest = await fail();
+  const { today } = await (await request.get('/api/error-stats?details=0')).json();
+  for (const id of [first, latest]) {
+    await page.goto(`/?nr_push=collection_error&id=${id}&day=${today}`);
+    await expect(page.locator(`[data-upstream-batch="${id}"] details`)).toHaveAttribute('open', '');
+    const badge = page.locator('#upstreamErrorBadge');
+    if (id === first) await expect(badge).toHaveText('1');
+    else await expect(badge).toBeHidden();
+  }
+});
+
 test('real collection API exposes queued runs even with zero errors', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('#pipelineStatus')).toContainText('尚未采集');

@@ -4774,7 +4774,7 @@ button:disabled {
 .topbar-upstream-btn:hover { background: var(--accent-soft); border-color: var(--border-strong); }
 .topbar-upstream-btn:focus-visible, .upstream-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .upstream-pulse-dot { flex-shrink: 0; }
-.upstream-badge { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; min-width: 19px; padding: 2px 7px; border-radius: 12px; font: 600 11px/1.4 var(--font-body); background: var(--surface); color: var(--muted); text-align: center; }
+.upstream-badge { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 4px; min-width: 19px; padding: 2px 7px; border-radius: 12px; font: 600 11px/1.4 var(--font-body); font-variant-numeric: tabular-nums; background: var(--surface); color: var(--muted); text-align: center; }
 .upstream-badge[hidden] { display: none; }
 .has-errors .upstream-badge { color: var(--status-warning); background: color-mix(in oklch, var(--status-warning) 12%, transparent); }
 .upstream-backdrop { position: fixed; inset: 0; z-index: 249; background: rgb(0 0 0 / 12%); backdrop-filter: blur(4px); pointer-events: none; }

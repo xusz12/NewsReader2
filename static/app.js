@@ -36,7 +36,7 @@ import { TaskProgress } from "./task-progress.js?v=0.6.8";
 import { ResearchNotes } from "./research-notes.js?v=0.6.15";
 import { StandaloneIdeas, standaloneTitle } from "./standalone-ideas.js?v=0.5.5";
 import { ReaderHighlights, readerInline, readerMarkdown, readerBilingual } from "./reader-highlights.js?v=0.6.16";
-import { UpstreamErrors } from "./upstream-errors.js?v=browser-push-1";
+import { UpstreamErrors } from "./upstream-errors.js?v=0.6.19";
 import { ItemStateQueue, ReadBatchWriter } from "./item-state.js";
 import { readLaterPending, readLaterState } from "./read-later.js";
 import { keyboard } from "./keyboard-shortcuts.js";
@@ -134,6 +134,7 @@ const stateWrites = new ItemStateQueue({
   onError: error => { toast(errorText(error)); refreshBadges(); },
 });
 const upstreamErrors = new UpstreamErrors({
+  onBadgeChange: renderIndexStatus,
   onClassificationRefresh: () => classification.refresh(),
   onClassificationRetry: async () => {
     await api("/api/news/classification/retry", {method:"POST"});
@@ -865,11 +866,13 @@ let collectionStatus = null, collectionPolling = false;
 function renderIndexStatus() {
   const data = collectionStatus;
   const last = data?.last_run;
-  const failed = indexStatus.connectionFailed || data?.source_errors > 0 || !!data?.schedule_error;
+  const failed = indexStatus.connectionFailed || data?.source_errors > 0 || !!data?.schedule_error || upstreamErrors.badgeData?.today_has_errors;
+  const resultSeen = last?.id && last.id === upstreamErrors.badgeData?.alert_view?.seen_run;
+  const result = {done:"完成",partial:"部分失败",failed:"失败"}[last?.status] || "待执行";
   const message = indexStatus.connectionFailed ? "新闻库连接失败，请重试"
     : data?.running ? "正在采集新闻…"
     : data?.schedule_error ? "交易日历未就绪，常规采集正常"
-    : last ? `最近采集 ${new Date(last.finished_at || last.created_at).toLocaleString("zh-CN", {timeZone:"Asia/Shanghai", month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false})} · ${{done:"完成",partial:"部分失败",failed:"失败"}[last.status] || "待执行"}`
+    : last ? `最近采集 ${new Date(last.finished_at || last.created_at).toLocaleString("zh-CN", {timeZone:"Asia/Shanghai", month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false})}${resultSeen ? "" : " · " + result}`
     : data ? "尚未采集" : "正在连接新闻库…";
   $("#pipelineStatus").textContent = message;
   const dot = $("#upstreamErrorsBtn .pipeline-dot");
@@ -889,8 +892,9 @@ async function pollCollection() {
     void upstreamErrors.refreshRecords();
     const {failed=0, pending=0, running=0, ready=0, retry_wait=0} = data.counts;
     const publicationFailed = data.publication_failed || 0;
-    if (previous && (previous.counts.failed !== failed || previous.counts.retry_wait !== data.counts.retry_wait || previous.publication_failed !== data.publication_failed))
-      void upstreamErrors.refreshBadge();
+    if (previous && (previous.counts.failed !== failed || previous.counts.retry_wait !== data.counts.retry_wait
+        || previous.publication_failed !== data.publication_failed || previous.last_run?.id !== data.last_run?.id
+        || previous.last_run?.status !== data.last_run?.status)) void upstreamErrors.refreshBadge();
     const notice = $("#collectionTranslationNotice");
     const messages = [
       failed && `${failed} 条新闻已隔离，可在采集记录中单条重试`,

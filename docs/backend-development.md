@@ -24,6 +24,8 @@ NR 使用一个 Flask 服务进程。启动入口是 `python3 app.py` 或现有�
 
 个人助手由 `personal_assistant.py` 管理独立锁与 SQLite 事务。`assistant_main_thread` 选定唯一主线，`message_quotes` 按用户消息 ID 保存引文快照。`thread_models` 保存最近一轮的执行选择，供原轮重试使用。首次有效发送在同一写事务内建立主线、任务与消息。`assistant_reply_notice` 在回复成功提交时记录待看的任务 ID，`/api/personal-assistant/reply-notice` 查询提醒或按精确任务 ID 确认已读。主库按永久条目 ID 读取。`personal_assistant_tools.py` 检索正文、引文和标题，核验记忆所引用户消息。三种 runtime 的压缩能力及用量检查位于 `scripts/oar_assistant_context.mjs`，停止、超时与缓存重建由 `personal_assistant_runtime.py` 管理。回归入口为 `test_personal_assistant.py`、`test_oar_assistant.py`、`test_personal_assistant_runtime.py` 和 `test_agent_conversation.py`。迁移、备份与回退见[个人助手说明](personal-assistant.md)。修改共享阅读行为时同时检查新闻和报告。修改任务停止行为时同时检查 HTTP 状态、SQLite 记录和执行线程。
 
+顶栏采集异常的查看状态保存在主库 `collection_alert_views`。`GET /api/error-stats` 的明细响应附带本次异常标识，`POST /api/error-stats/seen` 核对新闻库并在事务内确认已查看的异常。轻量统计返回待查看数量，当日错误统计与热力图沿用采集历史。
+
 文章问答的 worker 仅在阶段变化时更新 `agent_jobs.progress`。取得有效终态且进程正常退出后，才在同一事务中写入任务答案、消息正文和通知。现有任务 SSE 及单任务 GET 的 `?updates=1` 返回同一组轻量字段，仅成功终态附带 `answer_text`。新闻与报告共用这套机制。
 
 ## 新增与拆分约定

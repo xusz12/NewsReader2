@@ -749,6 +749,8 @@ def test_migration_keeps_previously_published_batches_and_is_idempotent(service)
         conn.execute("ALTER TABLE collection_runs DROP COLUMN publication_status")
         conn.execute("ALTER TABLE collection_runs DROP COLUMN publication_error")
         conn.execute("ALTER TABLE collection_runs DROP COLUMN published_at")
+        conn.execute("ALTER TABLE collection_runs DROP COLUMN publication_failures")
+        conn.execute("DROP TABLE collection_alert_views")
         collection.initialize(conn)
         collection.initialize(conn)
     after = dict(query(service, "SELECT * FROM items")[0])
@@ -756,6 +758,8 @@ def test_migration_keeps_previously_published_batches_and_is_idempotent(service)
     migrated = dict(query(service, "SELECT * FROM collection_runs WHERE id=?", (run,))[0])
     assert migrated["publication_status"] == "done"
     assert migrated["published_at"] == before["created_at"]
+    assert migrated["publication_failures"] == 0
+    assert service.errors(collection.now().date().isoformat())["alert_view"]["receipt"]["keys"] == []
     assert not service.publish_once()
 
 
@@ -1038,6 +1042,44 @@ def test_collection_history_api_dates_and_lightweight_badge(api, service, monkey
     assert client.get("/api/error-stats?day=9999-12-31").json["records"] == []
 
 
+def test_viewing_collection_alerts_only_acknowledges_the_loaded_failures(api, service, monkeypatch):
+    module, client = api
+    monkeypatch.setattr(module.runtime.jobs, "collection", service)
+    at = datetime.fromisoformat("2026-11-29T09:00:00+08:00")
+    monkeypatch.setattr(collection, "now", lambda: at)
+    service.sources = [SOURCE, {**SOURCE, "section": "other"}]
+    broken = "world"
+    service.collector = lambda source: {"ok": source["section"] != broken, "error_code": "TIMEOUT", "items": []}
+    service.request()
+    service.collect_once()
+    first = client.get("/api/error-stats").json
+    receipt = first["alert_view"]["receipt"]
+    assert first["alert_view"]["unseen_sources"] == 1
+    assert "receipt" not in client.get("/api/error-stats?details=0").json["alert_view"]
+    assert client.post("/api/error-stats/seen", json={**receipt, "database_token": "old-library"}).status_code == 409
+    assert client.post("/api/error-stats/seen", json={"keys": "all"}).status_code == 400
+
+    broken = "other"
+    second = service.request()
+    service.collect_once()
+    stale = client.post("/api/error-stats/seen", json=receipt).json
+    assert stale["alert_view"]["unseen_sources"] == 1 and stale["alert_view"]["seen_run"] is None
+    current = client.get("/api/error-stats").json
+    for viewed in (current["alert_view"]["receipt"], receipt):
+        response = client.post("/api/error-stats/seen", json=viewed).json
+        assert response["alert_view"]["unseen_sources"] == 0 and response["alert_view"]["seen_run"] == second
+    shared = client.get("/api/error-stats").json
+    assert shared["unresolved_count"] == 1 and shared["alert_view"]["receipt"]["keys"] == []
+    assert shared["heatmap"]["errors_by_day"][shared["today"]] == shared["stats"]["error_count"] == 2
+
+    broken = None
+    service.request()
+    service.collect_once()
+    assert client.get("/api/error-stats?details=0").json["today_has_errors"]
+    at = datetime.fromisoformat("2026-11-30T00:01:00+08:00")
+    assert not client.get("/api/error-stats?details=0").json["today_has_errors"]
+
+
 def test_collection_notices_and_translation_retry_are_scoped_to_run_and_source(service):
     service.sources = [SOURCE, {**SOURCE, "section": "other"}, {**SOURCE, "section": "broken"}]
     generation, calls = 0, []
@@ -1104,6 +1146,11 @@ def test_publication_notice_retry_only_republishes_selected_batch(service, monke
     assert history["notice_count"] == 2
     assert history["stats"]["error_count"] == history["stats"]["ingested_count"] == 0
     assert all(r["notices"] == [{"stage": "publication", "error": "collection_publish_failed"}] for r in history["records"])
+    receipt = history["alert_view"]["receipt"]
+    assert service.mark_errors_seen(receipt)["alert_view"]["unseen_notices"] == 0
+    assert service.retry(run_id=runs[0], stage="publication") == 1
+    assert service.publish_once()
+    assert service.mark_errors_seen(receipt)["alert_view"]["unseen_notices"] == 1
     monkeypatch.setattr(collection.topic_tracking, "enqueue_checks", original)
     service.translator = lambda *_: pytest.fail("saved translations must be reused")
     service.collector = lambda _: pytest.fail("retry must not recollect")
@@ -1137,9 +1184,13 @@ def test_unresolved_translation_stays_visible_across_days_and_clears_on_retry(se
     assert notice["items"][0]["error"] == "translation_failed | deepseek: HTTP_401 | pi: TIMEOUT"
     light = service.errors("2026-11-10", details=False)
     assert light["notice_count"] == 1 and "active_notices" not in light
+    receipt = history["alert_view"]["receipt"]
+    assert service.mark_errors_seen(receipt)["alert_view"]["unseen_notices"] == 0
     assert service.retry(run_id=run, source_id=active["source_id"], stage="translation") == 1
     assert service.errors("2026-11-10")["active_notices"] == []
     assert service.errors("2026-11-10", details=False)["notice_count"] == 0
+    assert service.translate_once()
+    assert service.mark_errors_seen(receipt)["alert_view"]["unseen_notices"] == 1
 
 
 def test_scoped_retry_api_rejects_bad_targets_without_retrying_other_failures(api, service, monkeypatch):

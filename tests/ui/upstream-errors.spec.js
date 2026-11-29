@@ -88,7 +88,7 @@ test('historical queries, stale responses and read failures never replace the cu
   expect(emptyBox.height).toBeLessThan(dialogBox.height);
   await expect(page.locator('.upstream-stat-label').nth(2)).toHaveText('纳入数据库');
   await expect(page.locator('.upstream-stat-value')).toHaveText(['0 条', '0 条', '0 条', '0 条']);
-  await expect(page.locator('#upstreamErrorBadge')).toHaveText('3');
+  await expect(page.locator('#upstreamErrorsBtn')).toHaveClass(/has-errors/);
   await expect(page.locator('#upstreamTodayBtn')).toHaveText('今天 (10/19)', { useInnerText: true });
   await page.locator('#upstreamErrorDate').fill('2026-10-01');
   await page.locator('#upstreamErrorDate').press('Enter');
@@ -379,10 +379,17 @@ test('badge refreshes lightweight counts while visible and fits large counts at 
   });
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto('/');
-  await expect(page.locator('#upstreamErrorBadge')).toHaveText('3');
+  const badge = page.locator('#upstreamErrorBadge');
+  const centerOffset = () => badge.evaluate(node => {
+    const digit = node.getBoundingClientRect(), pill = node.parentElement.getBoundingClientRect();
+    return Math.abs(digit.x + digit.width / 2 - pill.x - pill.width / 2);
+  });
+  await expect(badge).toHaveText('3');
+  expect(await centerOffset()).toBeLessThan(0.6);
   rows = Array.from({ length: 105 }, () => entries[0]);
   await page.clock.fastForward(60000);
-  await expect(page.locator('#upstreamErrorBadge')).toHaveText('99+');
+  await expect(badge).toHaveText('99+');
+  expect(await centerOffset()).toBeLessThan(0.6);
   await expect(page.locator('#upstreamErrorsBtn')).toHaveAttribute('title', /105 个采集来源/);
   expect(details).toBe(0);
   const theme = await page.locator('#themeSelect').boundingBox();

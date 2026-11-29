@@ -103,6 +103,7 @@ POST /api/browser-push/seen browser_push_seen
 POST /api/collection api_collection_request
 POST /api/collection/environment/check api_collection_environment_check
 POST /api/collection/retry-translation api_collection_retry
+POST /api/error-stats/seen api_error_stats_seen
 POST /api/market-tags api_market_tags_create
 POST /api/market-tags/<tag_key>/merge api_market_tags_merge
 POST /api/market-tags/reorder api_market_tags_reorder

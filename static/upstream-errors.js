@@ -103,8 +103,8 @@ function shiftDay(day, offset) {
 }
 
 export class UpstreamErrors {
-  constructor({ onClassificationRefresh, onClassificationRetry, onClassificationSettings } = {}) {
-    Object.assign(this, { onClassificationRefresh, onClassificationRetry, onClassificationSettings });
+  constructor({ onClassificationRefresh, onClassificationRetry, onClassificationSettings, onBadgeChange } = {}) {
+    Object.assign(this, { onClassificationRefresh, onClassificationRetry, onClassificationSettings, onBadgeChange });
     this.panel = $("#upstreamErrorsPanel");
     this.backdrop = $("#upstreamErrorsBackdrop");
     this.button = $("#upstreamErrorsBtn");
@@ -113,9 +113,10 @@ export class UpstreamErrors {
     this.heatmap = new CollectionHeatmap($("#upstreamHeatmap"), day => this.selectDay(day));
     this.loadMessage = $("#upstreamLoadMessage");
     this.retryButton = $("[data-upstream-retry]", this.panel);
-    this.retryButton.onclick = () => this.load(this.requestedDay);
+    this.retryButton.onclick = () => this.load(this.requestedDay, this.requestedView);
     this.loadedDay = "";
     this.sequence = 0;
+    this.badgeRevision = 0;
     this.view = "all";
     this.expandedDetails = new Set();
     this.retrying = new Set();
@@ -166,8 +167,11 @@ export class UpstreamErrors {
       const copy = event.target.closest("[data-upstream-copy]");
       const action = event.target.closest("[data-upstream-action]");
       const classification = event.target.closest("[data-upstream-classification]");
-      if (view) { this.view = view.dataset.upstreamView; this.render(); }
-      else if (copy) this.copyLog(copy);
+      if (view) {
+        this.view = view.dataset.upstreamView;
+        this.render();
+        if (this.view === "attention" && this.loadedDay === this.today) void this.markViewed(this.loadedAlertView);
+      } else if (copy) this.copyLog(copy);
       else if (action) void this.retryNotice(action);
       else if (classification) void this.classificationAction(classification);
     };
@@ -194,14 +198,13 @@ export class UpstreamErrors {
     this.position();
     void this.onClassificationRefresh?.();
     if (keyboard) $("#upstreamErrorDate").focus({ preventScroll: true });
-    if (day) return this.load(day);
-    this.showToday();
+    return day ? this.load(day) : this.showToday();
   }
 
   async openBatch(id, day) {
     this.view = "attention";
     this.expandedDetails.add(id);
-    await this.show(false, day);
+    if (!await this.show(false, day)) return false;
     const batch = $(`[data-upstream-batch="${CSS.escape(id)}"]`, this.dailyRecords);
     if (!batch || this.loadedDay !== day) return false;
     const details = $(`[data-upstream-details="${CSS.escape(id)}"]`, batch);
@@ -209,6 +212,7 @@ export class UpstreamErrors {
     batch.tabIndex = -1;
     batch.scrollIntoView({block:"nearest"});
     batch.focus({preventScroll:true});
+    void this.markViewed(this.loadedAlertView, id);
     return true;
   }
 
@@ -243,12 +247,12 @@ export class UpstreamErrors {
     this.datePicker.setValue(this.today);
     this.updateDateControls();
     this.refreshBadge();
-    this.load("");
+    return this.load("", true);
   }
 
   selectDay(day) {
     if (!this.datePicker.setValue(day)) return;
-    this.load(day);
+    this.load(day, day === this.today);
   }
 
   updateDateControls() {
@@ -270,27 +274,61 @@ export class UpstreamErrors {
 
   async refreshBadge() {
     if (this.badgeRequest) return this.badgeRequest;
+    const revision = this.badgeRevision;
     this.badgeRequest = (async () => {
       try {
-        // Current source and processing failures, independent of the history date.
         const data = await api("/api/error-stats?details=0");
-        this.badgeData = data;
-        this.badgeError = false;
-        this.today = data.today || data.day || this.today;
-        this.updateDateControls();
+        if (revision === this.badgeRevision) this.updateBadge(data);
       } catch {
-        this.badgeData = null;
-        this.badgeError = true;
+        if (revision === this.badgeRevision) {
+          this.badgeError = true;
+          this.renderBadge();
+        }
       }
-      this.renderBadge();
     })();
     try { await this.badgeRequest; } finally { this.badgeRequest = null; }
+  }
+
+  updateBadge(data) {
+    this.badgeData = data;
+    this.badgeError = false;
+    this.today = data.today || data.day || this.today;
+    this.updateDateControls();
+    this.renderBadge();
+    this.onBadgeChange?.();
+  }
+
+  async markViewed(view, runId) {
+    if (!view?.receipt || !this.open || document.hidden) return;
+    const keys = runId ? view.receipt.keys.filter(key => key.split(":")[1] === runId) : view.receipt.keys;
+    const issue = runId ? null : this.displayedClassification;
+    if (issue?.readError) {
+      this.classificationReadSeen = true;
+      this.renderBadge();
+    }
+    const classification = issue?.key || "";
+    if (!keys.length && (!classification || classification === (this.badgeData?.alert_view?.classification ?? view.classification))) return;
+    const revision = ++this.badgeRevision;
+    try {
+      const data = await api("/api/error-stats/seen", {method:"POST", body:{
+        ...view.receipt, keys, classification, previous_classification:view.classification,
+      }});
+      const acknowledged = new Set(keys);
+      view.receipt.keys = view.receipt.keys.filter(key => !acknowledged.has(key));
+      view.classification = data.alert_view.classification;
+      if (revision === this.badgeRevision) {
+        ++this.badgeRevision;
+        this.updateBadge(data);
+      }
+    } catch {
+      if (revision === this.badgeRevision) toast("未能保存查看状态，可重新打开采集记录再试");
+    }
   }
 
   classificationIssue() {
     const { progress: p, error } = this.classificationSnapshot || {};
     if (p?.enabled === false) return null;
-    if (error) return { message: error, retry: false };
+    if (error) return { readError: true, message: error, retry: false };
     if (!p || !(p.pending || p.running || p.failed || p.error)) return null;
     const errors = p.errors || [];
     if (p.configured && !p.waiting_for_service && !p.error && !p.failed && !p.throttle?.rate_limited && !errors.length) return null;
@@ -301,11 +339,14 @@ export class UpstreamErrors {
       unsupported_decision_model: "判断模型不受支持", classification_failed: "模型调用失败", worker_unavailable: "分类服务暂不可用", interrupted: "分类任务中断" };
     const status = p.configured && !p.waiting_for_service && !p.error && errors.length && !p.failed && !p.throttle?.rate_limited
       ? "分类请求失败，正在自动重试" : classificationStatus(p);
-    return { message: [status, p.failed ? `${p.failed} 条新闻分类失败` : "",
+    const key = JSON.stringify([p.database_token, p.batch?.id, p.provider_label, p.configured, !!p.waiting_for_service,
+      !!p.throttle?.rate_limited, p.error, p.notices?.classification, !!p.failed, [...codes].sort()]);
+    return { key, message: [status, p.failed ? `${p.failed} 条新闻分类失败` : "",
       ...codes.map(code => reasons[code] || code)].filter(Boolean).join("；"), retry: !!(p.failed || p.error) };
   }
 
   updateClassification(snapshot) {
+    if (!snapshot.error) this.classificationReadSeen = false;
     this.classificationSnapshot = snapshot;
     this.renderBadge();
     if (this.open && this.records && !this.datePicker.open && document.activeElement !== $("#upstreamErrorDate")) this.render();
@@ -316,19 +357,24 @@ export class UpstreamErrors {
     if (!data && !this.badgeError) return;
     const sources = data?.unresolved_count ?? (data ? recordsFrom(data).reduce((sum, row) => sum + (row.error_count || 0), 0) : 0);
     const notices = data?.notice_count || 0, classification = this.classificationIssue();
-    const count = sources + notices + Number(!!classification);
+    const active = sources + notices + Number(!!classification);
+    const view = data?.alert_view;
+    const unseenSources = view?.unseen_sources ?? sources, unseenNotices = view?.unseen_notices ?? notices;
+    const unseenClassification = classification && (classification.readError ? !this.classificationReadSeen : classification.key !== view?.classification);
+    const count = unseenSources + unseenNotices + Number(!!unseenClassification);
     $("#upstreamErrorSummary").hidden = count === 0 && !this.badgeError;
-    $("#upstreamErrorBadge").textContent = count > 99 ? "99+" : count ? String(count) : this.badgeError ? "?" : "";
-    this.button.classList.toggle("has-errors", count > 0);
-    this.button.classList.toggle("no-errors", count === 0 && !this.badgeError);
-    const parts = [sources ? `${sources} 个采集来源尚未恢复` : "", notices ? `${notices} 处翻译或入库问题待处理` : "",
-      classification ? `新闻分类 · ${classification.message}` : "", this.badgeError ? "采集记录统计暂不可用" : ""].filter(Boolean);
-    this.button.title = `${parts.join("；") || "当前无采集或模型处理异常"} · 点击查看采集记录`;
+    $("#upstreamErrorBadge").textContent = this.badgeError ? "?" : count > 99 ? "99+" : count ? String(count) : "";
+    this.button.classList.toggle("has-errors", active > 0);
+    this.button.classList.toggle("no-errors", active === 0 && !this.badgeError);
+    const parts = [unseenSources ? `${unseenSources} 个采集来源尚未恢复` : "", unseenNotices ? `${unseenNotices} 处翻译或入库问题待处理` : "",
+      unseenClassification ? `新闻分类 · ${classification.message}` : "", this.badgeError ? "采集记录统计暂不可用" : ""].filter(Boolean);
+    this.button.title = `${parts.join("；") || (active ? "当前异常已查看" : "当前无采集或模型处理异常")} · 点击查看采集记录`;
     this.button.setAttribute("aria-label", `采集记录：${this.button.title}`);
   }
 
   classificationCard() {
     const issue = this.classificationIssue();
+    this.displayedClassification = issue;
     if (!issue) return "";
     return `<article class="upstream-error-card" data-upstream-model="classification">
       <div class="upstream-card-head"><div class="upstream-source-title"><strong>新闻分类 · ${e(this.classificationSnapshot?.progress?.provider_label || "Jev")}</strong></div><span class="upstream-error-tag">当前异常</span></div>
@@ -380,10 +426,11 @@ export class UpstreamErrors {
     return this.load(this.loadedDay);
   }
 
-  async load(day = $("#upstreamErrorDate").value) {
+  async load(day = $("#upstreamErrorDate").value, markViewed = false) {
     const sequence = ++this.sequence;
     const dateRevision = this.datePicker.inputRevision;
     this.requestedDay = day;
+    this.requestedView = markViewed;
     this.updateDateControls();
     this.content.setAttribute("aria-busy", "true");
     // Keep the last successful view in place until the next date is ready.
@@ -405,10 +452,13 @@ export class UpstreamErrors {
       this.stats = data.stats || {};
       this.heatmap.update(data.heatmap, data.day, this.today);
       this.render();
+      this.loadedAlertView = data.alert_view;
       if (this.loadedDay !== data.day) this.content.scrollTop = 0;
       this.loadedDay = data.day;
       this.content.setAttribute("aria-label", `${data.day} 的采集记录`);
       this.setLoadStatus("");
+      if (markViewed && data.day === this.today) void this.markViewed(data.alert_view);
+      return true;
     } catch (error) {
       if (sequence === this.sequence && this.open) {
         this.setLoadStatus(`${errorText(error)}${this.loadedDay ? `；仍显示 ${this.loadedDay}` : ""}`, true);

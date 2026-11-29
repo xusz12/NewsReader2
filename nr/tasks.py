@@ -118,6 +118,20 @@ def register(app, db, jobs):
             return jsonify({"ok": False, "error": "invalid_day"}), 400
         return jsonify(jobs.collection.errors(day, details=request.args.get("details") != "0"))
 
+    @app.post("/api/error-stats/seen")
+    def api_error_stats_seen():
+        viewed = request.get_json(silent=True)
+        if (not isinstance(viewed, dict) or not isinstance(viewed.get("database_token"), str)
+                or not isinstance(viewed.get("keys"), list) or not all(isinstance(key, str) for key in viewed["keys"])
+                or not all(isinstance(viewed.get(field, ""), str) for field in ("classification", "previous_classification"))):
+            return jsonify(ok=False, error="invalid_collection_alerts"), 400
+        try:
+            return jsonify(jobs.collection.mark_errors_seen(viewed))
+        except ValueError as exc:
+            if str(exc) != "collection_database_changed":
+                raise
+            return jsonify(ok=False, error=str(exc)), 409
+
     @app.get("/api/collection")
     def api_collection_status():
         return jsonify({"ok": True, **jobs.collection.status()})

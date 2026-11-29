@@ -39,10 +39,13 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS collection_meta (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), database_token TEXT NOT NULL,
  activated_at TEXT NOT NULL, checked_at TEXT NOT NULL, schedule_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS collection_alert_views (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1), keys_json TEXT NOT NULL, classification_key TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS collection_runs (
  id TEXT PRIMARY KEY, slot TEXT UNIQUE, trigger TEXT NOT NULL, status TEXT NOT NULL,
  created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, lease TEXT, lease_until REAL DEFAULT 0,
- publication_status TEXT NOT NULL DEFAULT 'pending', publication_error TEXT NOT NULL DEFAULT '', published_at TEXT);
+ publication_status TEXT NOT NULL DEFAULT 'pending', publication_error TEXT NOT NULL DEFAULT '', published_at TEXT,
+ publication_failures INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS collection_run_sources (
  run_id TEXT NOT NULL, source_id TEXT NOT NULL, config_json TEXT NOT NULL, status TEXT NOT NULL,
  count INTEGER DEFAULT 0, added INTEGER DEFAULT 0, error TEXT DEFAULT '', started_at TEXT, finished_at TEXT,
@@ -100,7 +103,8 @@ def initialize(conn):
     x_accounts.initialize(conn)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(collection_runs)")}
     for name, definition in (("publication_status", "TEXT NOT NULL DEFAULT 'pending'"),
-                             ("publication_error", "TEXT NOT NULL DEFAULT ''"), ("published_at", "TEXT")):
+                             ("publication_error", "TEXT NOT NULL DEFAULT ''"), ("published_at", "TEXT"),
+                             ("publication_failures", "INTEGER NOT NULL DEFAULT 0")):
         if name not in columns:
             conn.execute(f"ALTER TABLE collection_runs ADD COLUMN {name} {definition}")
     if "publication_status" not in columns:
@@ -261,6 +265,50 @@ def collection_heatmap(conn, day, today):
         ) GROUP BY day
     """, {"start": first.isoformat(), "end": f"{last.isoformat()}T24:00:00"}))
     return {"start": first.isoformat(), "end": last.isoformat(), "errors_by_day": counts}
+
+
+def unresolved_sources(conn):
+    return conn.execute("""
+        SELECT run_id,source_id FROM collection_run_sources WHERE status='failed' AND rowid IN (
+            SELECT MAX(rowid) FROM collection_run_sources WHERE status IN ('done','failed') GROUP BY source_id)""").fetchall()
+
+
+def collection_alert_summary(conn, today, *, details=False, viewed=None):
+    stored = conn.execute("""SELECT m.database_token,v.keys_json,v.classification_key FROM collection_meta m
+        LEFT JOIN collection_alert_views v USING(singleton) WHERE m.singleton=1""").fetchone()
+    token, keys_json, classification = stored
+    seen = set(json.loads(keys_json)) if keys_json else set()
+    classification = classification or ""
+    sources = {f"source:{run}:{source}" for run, source in unresolved_sources(conn)}
+    notices = {}
+    for run, source, item, attempt in conn.execute("""
+            SELECT run_id,source_id,item_id,attempts-(status='running') FROM collection_items
+            WHERE status IN ('failed','retry_wait') OR (status='running' AND failure_count>0)"""):
+        notices.setdefault((run, source), set()).add(f"translation:{run}:{item}:{attempt}")
+    for run, failures in conn.execute("SELECT id,publication_failures FROM collection_runs WHERE publication_status='failed'"):
+        notices[(run, "")] = {f"publication:{run}:{failures}"}
+    last = conn.execute("SELECT id,status FROM collection_runs ORDER BY created_at DESC,rowid DESC LIMIT 1").fetchone()
+    failed_run = last[0] if last and last[1] in ("partial", "failed") else None
+    active = sources.union(*notices.values())
+    if failed_run:
+        active.add(f"run:{failed_run}")
+    if viewed is not None:
+        if viewed["database_token"] != token:
+            raise ValueError("collection_database_changed")
+        seen = active.intersection(seen.union(viewed["keys"]))
+        if viewed.get("classification") and classification == viewed.get("previous_classification", ""):
+            classification = viewed["classification"]
+        conn.execute("INSERT OR REPLACE INTO collection_alert_views VALUES (1,?,?)", (encoded(sorted(seen)), classification))
+    today_has_errors = bool(conn.execute("""SELECT 1 FROM collection_run_sources WHERE status='failed'
+        AND started_at>=:day AND started_at<:end UNION ALL
+        SELECT 1 FROM collection_run_sources s JOIN collection_runs r ON r.id=s.run_id WHERE s.status='failed'
+        AND s.started_at IS NULL AND r.created_at>=:day AND r.created_at<:end LIMIT 1""",
+        {"day": today, "end": f"{today}T24:00:00"}).fetchone())
+    view = {"unseen_sources": len(sources - seen), "unseen_notices": sum(bool(keys - seen) for keys in notices.values()),
+            "seen_run": failed_run if f"run:{failed_run}" in seen else None, "classification": classification}
+    if details:
+        view["receipt"] = {"database_token": token, "keys": sorted(active - seen)}
+    return {"unresolved_count": len(sources), "notice_count": len(notices), "today_has_errors": today_has_errors, "alert_view": view}
 
 
 class Service:
@@ -587,7 +635,8 @@ class Service:
             except Exception:
                 conn.execute("ROLLBACK TO publish_ready")
                 logging.getLogger(__name__).exception("Collection publication failed")
-                conn.execute("""UPDATE collection_runs SET publication_status='failed',publication_error='collection_publish_failed'
+                conn.execute("""UPDATE collection_runs SET publication_status='failed',publication_error='collection_publish_failed',
+                    publication_failures=publication_failures+1
                     WHERE id=? AND publication_status='pending'""", (ident,))
             conn.execute("RELEASE publish_ready")
         return True
@@ -667,11 +716,9 @@ class Service:
         with closing(self.connect()) as conn:
             meta = dict(conn.execute("SELECT * FROM collection_meta").fetchone())
             counts = dict(conn.execute("SELECT status,COUNT(*) FROM collection_items GROUP BY status"))
-            run = conn.execute("SELECT * FROM collection_runs ORDER BY created_at DESC LIMIT 1").fetchone()
+            run = conn.execute("SELECT * FROM collection_runs ORDER BY created_at DESC,rowid DESC LIMIT 1").fetchone()
             rows = conn.execute("SELECT * FROM collection_run_sources WHERE run_id=? ORDER BY rowid", (run["id"] if run else "",)).fetchall()
-            unresolved = conn.execute("""SELECT s.* FROM collection_run_sources s WHERE s.rowid=(
-                SELECT MAX(n.rowid) FROM collection_run_sources n WHERE n.source_id=s.source_id AND n.status IN ('done','failed'))
-                AND s.status='failed'""").fetchall()
+            unresolved = unresolved_sources(conn)
             boundary = batch_boundary(conn)
             publication_failed = conn.execute("SELECT COUNT(*) FROM collection_runs WHERE publication_status='failed'").fetchone()[0]
             awaiting_batches = conn.execute("""SELECT COUNT(*) FROM collection_runs r WHERE r.publication_status<>'done'
@@ -686,23 +733,23 @@ class Service:
                 "sources":[{"id":s["section"],"label":s["display_name"],
                             **next(({k:r[k] for k in ("status","count","added","error")} for r in rows if r["source_id"]==s["section"]), {"status":"none"})} for s in self.sources]}
 
+    def mark_errors_seen(self, viewed):
+        today = now().date().isoformat()
+        with closing(self.connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            return {"ok": True, "today": today, **collection_alert_summary(conn, today, viewed=viewed)}
+
     def errors(self, day, *, details=True):
         # Timestamps are persisted in Shanghai ISO format. A lexical day bound
         # also handles 9999-12-31 without overflowing datetime's supported range.
         end = f"{day}T24:00:00"
         with closing(self.connect()) as conn:
             conn.execute("BEGIN")
-            unresolved = conn.execute("""SELECT COUNT(*) FROM collection_run_sources s WHERE s.rowid=(
-                SELECT MAX(n.rowid) FROM collection_run_sources n WHERE n.source_id=s.source_id AND n.status IN ('done','failed'))
-                AND s.status='failed'""").fetchone()[0]
             today = now().date()
-            payload = {"ok":True,"day":day,"today":today.isoformat(),"unresolved_count":unresolved}
+            payload = {"ok":True,"day":day,"today":today.isoformat(),
+                       **collection_alert_summary(conn, today.isoformat(), details=details)}
             if not details:
-                translation_count = conn.execute("""SELECT COUNT(*) FROM (
-                    SELECT run_id,source_id FROM collection_items WHERE status IN ('failed','retry_wait')
-                    OR (status='running' AND failure_count>0) GROUP BY run_id,source_id)""").fetchone()[0]
-                publication_count = conn.execute("SELECT COUNT(*) FROM collection_runs WHERE publication_status='failed'").fetchone()[0]
-                return {**payload,"notice_count":translation_count + publication_count}
+                return payload
             payload["heatmap"] = collection_heatmap(conn, day, today)
             active_notices = {}
             for failure in conn.execute("""SELECT i.run_id,i.source_id,i.item_id,i.status,i.error,i.attempts,i.retry_at,i.raw_json,
@@ -728,7 +775,6 @@ class Service:
                 active_notices[(failure["id"], "")] = {"run_id":failure["id"], "source_id":"", "label":"新闻入库",
                     "date":failure["started_at"][:10],
                     "notices":[{"stage":"publication", "error":failure["publication_error"] or "collection_publish_failed"}]}
-            payload["notice_count"] = len(active_notices)
             payload["active_notices"] = list(active_notices.values())
             rows = conn.execute("""SELECT s.*,r.created_at,r.started_at AS run_started_at,
                        r.publication_status,r.publication_error,d.count AS day_count,d.ingested_at AS day_ingested_at,

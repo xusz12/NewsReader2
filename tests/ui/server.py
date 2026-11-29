@@ -36,6 +36,7 @@ import dsh_models
 import flask
 import model_catalogs
 import news_classification
+import news_collection
 import news_summaries
 import news_versions
 import periodic_reports
@@ -264,10 +265,21 @@ def reset_collection():
         for table in ('items', 'item_state', 'topic_ingestions'):
             key = 'id' if table == 'items' else 'item_id'
             conn.execute(f"DELETE FROM {table} WHERE {key}='ui-late-arrival'")
-        for table in ('collection_items','collection_ingestion_days','collection_run_sources','collection_runs','news_read_previews'):
+        for table in ('collection_items','collection_ingestion_days','collection_run_sources','collection_runs','collection_alert_views','news_read_previews'):
             conn.execute(f'DELETE FROM {table}')
         conn.execute('UPDATE item_state SET read_at=NULL')
     return {"ok": True}
+
+
+@module.app.post('/__test/collection-result')
+def collection_result():
+    success = flask.request.get_json()["success"]
+    source = {"section": "test", "display_name": "测试来源"}
+    service = news_collection.Service(module.runtime.db.connect, module.runtime.jobs.collection.settings, sources=[source],
+                                      collector=lambda _: {"ok": success, "items": [], "error_code": "TIMEOUT"})
+    run = service.request()
+    service.collect_once()
+    return {"ok": True, "run_id": run}
 
 
 @module.app.post('/__test/x-fixture')
