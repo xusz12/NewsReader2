@@ -1,4 +1,4 @@
-import { $, $$, api, errorText, escapeHTML as e } from "./ui.js";
+import { $, $$, api, errorText } from "./ui.js";
 
 const kinds = {
   daily_report: "日报完成",
@@ -39,6 +39,13 @@ class BrowserPush {
   }
   mount(host) {
     this.host = host;
+    host.innerHTML = `<div class="section-card-title"><span>浏览器通知</span></div>
+      <p class="muted" role="status"></p>
+      <fieldset class="field-options" aria-label="本浏览器接收的通知" hidden>
+        ${Object.entries(kinds).map(([kind, label]) => `<label class="settings-toggle settings-switch"><span>${label}</span><input type="checkbox" role="switch" data-push-kind="${kind}"></label>`).join("")}
+      </fieldset>
+      <div class="button-row"><button type="button" data-push-toggle hidden></button>
+        <button type="button" class="btn-secondary" data-push-refresh hidden>重新读取</button></div>`;
     host.addEventListener("click", event => {
       if (event.target.closest("[data-push-toggle]")) void this.toggle();
       if (event.target.closest("[data-push-refresh]")) void this.load();
@@ -57,14 +64,18 @@ class BrowserPush {
       this.registered ? "本浏览器已订阅。" :
       this.config?.reason === "missing_dependency" ? "运行 NR 的电脑缺少通知依赖。请在项目目录执行 npm ci --ignore-scripts，然后重启 NR。" :
       this.config?.available === false ? "此地址未启用通知。请用当前实例的私有 HTTPS 或 Mac 本机地址打开，并检查启动时的通知配置。" : "本浏览器尚未订阅。");
-    this.host.innerHTML = `<div class="section-card-title"><span>浏览器通知</span></div>
-      <p class="muted" role="status">${e(status)}</p>
-      ${this.registered ? `<fieldset class="field-options" aria-label="本浏览器接收的通知" ${this.busy ? "disabled" : ""}>
-        ${Object.entries(kinds).map(([kind, label]) => `<label class="settings-toggle settings-switch"><span>${label}</span><input type="checkbox" role="switch" data-push-kind="${kind}" ${this.types.includes(kind) ? "checked" : ""}></label>`).join("")}
-      </fieldset>` : ""}
-      <div class="button-row">${this.registration && (this.registered || !denied) ?
-        `<button class="${this.registered ? "btn-secondary" : "btn-primary"}" type="button" data-push-toggle ${this.busy || this.loading ? "disabled" : ""}>${this.registered ? "取消本浏览器订阅" : "启用本浏览器通知"}</button>` : ""}
-      ${(this.error || this.config?.available === false) && !unavailable ? '<button type="button" class="btn-secondary" data-push-refresh>重新读取</button>' : ""}</div>`;
+    const message = $('[role="status"]', this.host);
+    if (message.textContent !== status) message.textContent = status;
+    const fields = $("fieldset", this.host);
+    fields.hidden = !this.registered;
+    fields.disabled = !!(this.busy || this.loading);
+    for (const input of $$("[data-push-kind]", fields)) input.checked = this.types.includes(input.dataset.pushKind);
+    const toggle = $("[data-push-toggle]", this.host);
+    toggle.hidden = !this.registration || (!this.registered && denied);
+    toggle.disabled = fields.disabled;
+    toggle.className = this.registered ? "btn-secondary" : "btn-primary";
+    toggle.textContent = this.registered ? "取消本浏览器订阅" : "启用本浏览器通知";
+    $("[data-push-refresh]", this.host).hidden = !!unavailable || !(this.error || this.config?.available === false);
   }
   async load() {
     if (this.loading || this.busy || browserSupport()) return;
@@ -131,14 +142,16 @@ class BrowserPush {
     }
   }
   async saveTypes() {
-    if (this.busy || !this.registered) return;
+    if (this.busy || this.loading || !this.registered) return;
     const focused = document.activeElement?.dataset.pushKind;
+    const previous = this.types;
     const types = $$("[data-push-kind]:checked", this.host).map(node => node.dataset.pushKind);
+    this.types = types;
     this.busy = true;
     this.error = "";
     this.render();
     try { this.types = (await this.device("PUT", types)).types; }
-    catch (error) { this.error = errorText(error); }
+    catch (error) { this.types = previous; this.error = errorText(error); }
     finally {
       this.busy = false;
       this.render();

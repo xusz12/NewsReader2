@@ -45,7 +45,7 @@ export class XAccountSettings {
       toggle.onchange = () => {
         const account = accounts.find(a => a.handle === toggle.closest('[data-x-account]').dataset.xAccount);
         account[toggle.dataset.xOption] = toggle.checked;
-        this.panel.status('有未保存的更改', false, 'x');
+        this.panel.status('', false, 'x');
       };
     });
     root.querySelectorAll('[data-remove-x]').forEach(button => {
@@ -113,7 +113,7 @@ export class XAccountSettings {
       this.testing = false; this.input = '';
       this.testResult = {status:'success', text:`测试通过：已获取 @${handle} 的 ${data.count} 条内容，账号已添加。`};
       const focused = $('#xAccountForm')?.contains(document.activeElement);
-      this.render(); panel.status('有未保存的更改', false, 'x');
+      this.render(); panel.status('', false, 'x');
       if (focused && panel.open && panel.page === 'collection') this.focusAdd();
     } catch (error) {
       if (sequence === this.testSequence) this.testResult = {status:'failed', text:`测试失败：${errorText(error)} 账号未添加。`};
@@ -129,7 +129,7 @@ export class XAccountSettings {
     const saved = panel.saved.x_accounts?.some(a => a.handle === handle);
     if (!saved) {
       panel.draft.x_accounts = panel.draft.x_accounts.filter(a => a.handle !== handle);
-      this.render(); panel.status('有未保存的更改', false, 'x'); this.focusAdd(); return;
+      this.render(); panel.status('', false, 'x'); this.focusAdd(); return;
     }
     this.pending = true;
     try {

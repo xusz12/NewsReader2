@@ -85,6 +85,43 @@ test("本浏览器订阅、即时类型开关与取消在重新加载后生效",
   expect(await page.evaluate(() => localStorage.getItem("synthetic-notification-subscription"))).toBeNull();
 });
 
+test("通知类型在保存期间保留开关和选择，失败时原位回退", async ({page, baseURL}) => {
+  await privatePage(page, baseURL);
+  await page.addInitScript(() => localStorage.setItem("synthetic-notification-subscription", "yes"));
+  await page.route("**/api/browser-push/config", route => route.fulfill({json:{ok:true, available:true}}));
+  const writes = [];
+  await page.route("**/api/browser-push/device", route => {
+    if (route.request().method() === "PUT") writes.push(route);
+    else return route.fulfill({json:{ok:true, registered:true, types}});
+  });
+  await page.goto(httpsOrigin);
+  await openSettings(page);
+  await openSettingsItem(page, "browser-push");
+  const card = page.locator("#browserPushSettings");
+  const toggle = card.getByRole("switch", {name:"日报完成"});
+  await expect(toggle).toBeEnabled();
+  const original = await toggle.elementHandle();
+  await toggle.focus();
+  await toggle.press("Space");
+  await expect.poll(() => writes.length).toBe(1);
+  const saved = types.filter(kind => kind !== "daily_report");
+  expect(writes[0].request().postDataJSON().types).toEqual(saved);
+  await expect(toggle).toBeDisabled();
+  await expect(toggle).not.toBeChecked();
+  expect(await original.evaluate(input => input.isConnected && !input.checked)).toBe(true);
+  await writes.shift().fulfill({json:{ok:true, registered:true, types:saved}});
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toBeFocused();
+  await toggle.press("Space");
+  await expect.poll(() => writes.length).toBe(1);
+  await expect(toggle).toBeChecked();
+  await writes.shift().fulfill({status:503, json:{ok:false, error:"暂时无法保存通知类型"}});
+  await expect(card.getByRole("status")).toContainText("暂时无法保存通知类型");
+  await expect(toggle).toBeFocused();
+  await expect(toggle).not.toBeChecked();
+  expect(await original.evaluate(input => input.isConnected)).toBe(true);
+});
+
 test("手机浏览器显示主屏幕前提，普通 HTTP 不开放订阅", async ({page, baseURL}) => {
   await page.setViewportSize({width:390, height:844});
   await privatePage(page, baseURL, {mobile:true, standalone:false});

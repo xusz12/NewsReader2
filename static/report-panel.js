@@ -1,6 +1,6 @@
 import { bindSourceGroups, readerSources, sourceURL, updateSourceState } from "./reader-sources.js?v=0.5.18";
 import { readerText } from "./reader-highlights.js?v=0.6.16";
-import { $, api, escapeHTML as e, downloadMarkdown, singlePane, errorText, toast, busy, copyText, icon } from "./ui.js";
+import { $, api, escapeHTML as e, downloadMarkdown, singlePane, errorText, toast, busy, copyText, icon, updateMarkup } from "./ui.js";
 import { confirmAction } from "./confirm-dialog.js";
 import { AnchoredPopover } from "./anchored-popover.js";
 import { selectField, runtimeOptions } from "./form-controls.js?v=0.6.6";
@@ -185,7 +185,7 @@ export class ReportPanel {
     const sequence = ++this.listSequence, kind = this.kind;
     this.loading = true;
     if (append) this.groupSizes.set(kind+":"+group,(this.groupSizes.get(kind+":"+group)||30)+30);
-    if (!quiet && !this.meta) $("#reportCardList").innerHTML = '<p class="list-message" role="status">正在读取报告…</p>';
+    if (!quiet && !this.meta) this.renderList({loading:true});
     try {
       // Every response carries complete group counts, even for unloaded years.
       const keys = new Set(["current", ...(this.meta?.groups || []).filter(g => this.groupOpen(g.key)).map(g=>g.key)]);
@@ -237,23 +237,50 @@ export class ReportPanel {
       if (sequence === this.listSequence) {this.loading = false; this.schedule();}
     }
   }
-  renderList() {
+  renderList({loading = false} = {}) {
     const host = $("#reportCardList"), active = host.contains(document.activeElement) ? document.activeElement : null;
     const focusAttr = active?.hasAttribute("data-report-group") ? "data-report-group" : active?.hasAttribute("data-report-more") ? "data-report-more" : "data-report-id";
     const focusKey = active?.getAttribute(focusAttr);
     const warning = this.meta?.calendar_warning && this.kind === "daily" ? '<p class="list-message" role="status">交易日历未就绪，早报与午报暂缓生成。</p>' : "";
     const error = this.listError ? '<div class="list-message" role="status">报告读取失败<button class="btn-secondary" data-report-reload type="button">重试</button></div>' : "";
-    const groups = (this.meta?.groups || []).map(group => {
-      const open = this.groupOpen(group.key), rows = this.archiveRows().filter(row=>this.groupKey(row)===group.key);
-      const label = this.kind === "monthly" ? `${group.key}年` : `${group.key.slice(0,4)}年${Number(group.key.slice(5))}月`;
+    const groups = this.meta?.groups || [];
+    const empty = !groups.length && !this.listError ? `<div class="list-message"><p>尚无${kindLabels[this.kind]}</p><p>${this.meta?.schedule_control?.paused ? "自动生成已暂停" : this.meta?.next_edition_at ? `下一期 ${e(dateText(this.meta.next_edition_at))}` : "等待下一期生成"}</p></div>` : "";
+    const message = loading ? '<p class="list-message" role="status">正在读取报告…</p>' : warning + error + empty;
+    const status = $("#reportListStatus");
+    updateMarkup(status, message);
+    status.toggleAttribute("hidden", !message);
+
+    const sections = new Map([...host.querySelectorAll(".feed-date-group")].map(section => [section.lastElementChild.id, section]));
+    const entries = this.archiveRows();
+    let previous = status;
+    for (const group of groups) {
       const id = `report-group-${this.kind}-${group.key}`;
-      return `<section class="feed-date-group"><button class="feed-date-heading feed-group-toggle" type="button" data-report-group="${e(group.key)}" aria-expanded="${open}" aria-controls="${id}"><span class="feed-date-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>${label}</span><span class="feed-date-count">${group.count}份</span></button><div class="feed-date-cards" id="${id}" ${open?'':'hidden'}>${rows.map(row=>this.cardMarkup(row)).join("")}${open && rows.length<group.count ? rows.length ? `<button class="btn-secondary" type="button" data-report-more="${e(group.key)}">加载更多</button>` : `<p class="list-message" role="status">${this.listError?'暂时无法加载':'正在读取报告…'}</p>` : ''}</div></section>`;
-    }).join("");
-    const html = warning + error + (groups || (!this.listError ? `<div class="list-message"><p>尚无${kindLabels[this.kind]}</p><p>${this.meta?.schedule_control?.paused ? "自动生成已暂停" : this.meta?.next_edition_at ? `下一期 ${e(dateText(this.meta.next_edition_at))}` : "等待下一期生成"}</p></div>` : ""));
-    if (html !== this.listHTML || !host.querySelector("[data-report-group]")) {
-      host.innerHTML = html; this.listHTML = html;
-      if (focusKey) host.querySelector(`[${focusAttr}="${CSS.escape(focusKey)}"]`)?.focus({preventScroll:true});
+      let section = sections.get(id);
+      if (!section) {
+        const label = this.kind === "monthly" ? `${group.key}年` : `${group.key.slice(0,4)}年${Number(group.key.slice(5))}月`;
+        section = document.createElement("section");
+        section.className = "feed-date-group";
+        section.innerHTML = `<button class="feed-date-heading feed-group-toggle" type="button" data-report-group="${e(group.key)}" aria-controls="${e(id)}"><span class="feed-date-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>${e(label)}</span><span class="feed-date-count"></span></button><div class="feed-date-cards" id="${e(id)}"></div>`;
+      }
+      sections.delete(id);
+      if (section !== previous.nextElementSibling) host.insertBefore(section, previous.nextElementSibling);
+      previous = section;
+      const open = this.groupOpen(group.key);
+      const header = section.firstElementChild;
+      if (header.getAttribute("aria-expanded") !== String(open)) header.setAttribute("aria-expanded", String(open));
+      const count = $(".feed-date-count", section);
+      const countText = `${group.count}份`;
+      if (count.textContent !== countText) count.textContent = countText;
+      const cards = section.lastElementChild;
+      cards.toggleAttribute("hidden", !open);
+      const rows = entries.filter(row => this.groupKey(row) === group.key);
+      const more = rows.length ? `<button class="btn-secondary" type="button" data-report-more="${e(group.key)}">加载更多</button>`
+        : `<p class="list-message" role="status">${this.listError ? "暂时无法加载" : "正在读取报告…"}</p>`;
+      updateMarkup(cards, rows.map(row => this.cardMarkup(row)).join("") + (open && rows.length < group.count ? more : ""));
     }
+    for (const section of sections.values()) section.remove();
+    if (focusKey && document.activeElement !== active)
+      host.querySelector(`[${focusAttr}="${CSS.escape(focusKey)}"]`)?.focus({preventScroll:true});
   }
   cardMarkup(row) {
     const executed = row.started_at ? dateText(row.started_at) : row.status === "pending" ? "等待执行" : "未记录执行时间";

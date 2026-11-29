@@ -1,6 +1,6 @@
 # 浏览器通知
 
-在运行 NR 的 Mac 上，双击 Finder 启动器，使用自动打开的本机回环网址。其他设备连上 Tailscale 后，使用启动终端标为「推荐」的私有 HTTPS 网址。进入「设置 → 阅读偏好与维护 → 浏览器通知」，点击「启用本浏览器通知」并允许权限，再选择要接收的类型。开关即时保存，只作用于当前浏览器在该地址的订阅。可用「取消本浏览器订阅」关闭它。[浏览器安全上下文](https://www.w3.org/TR/secure-contexts/#is-origin-trustworthy)
+在运行 NR 的 Mac 上，双击 Finder 启动器，使用自动打开的本机回环网址。其他设备连上 Tailscale 后，使用启动终端标为「推荐」的私有 HTTPS 网址。进入「设置 → 通用 → 浏览器通知」，点击「启用本浏览器通知」并允许权限，再选择要接收的类型。开关即时保存，只作用于当前浏览器在该地址的订阅。可用「取消本浏览器订阅」关闭它。[浏览器安全上下文](https://www.w3.org/TR/secure-contexts/#is-origin-trustworthy)
 
 手机使用私有 HTTPS。iPhone 和 iPad 需使用 iOS 或 iPadOS 16.4 及以上，先添加到主屏幕，再从应用图标打开并启用。[WebKit 主屏幕 Web Push 说明](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
 
@@ -19,7 +19,7 @@
 
 在运行 NR 的 Mac 上登录独立 Tailscale 客户端，连接手机使用的同一尾网。管理员需在尾网的 DNS 设置中开启 MagicDNS 和 HTTPS Certificates。首次签发证书会将设备的完整域名写入公共证书透明度日志。设备的访问范围仍由尾网控制。[Tailscale HTTPS 证书设置](https://tailscale.com/docs/how-to/set-up-https-certificates)
 
-双击 `启动NewsReader.command`。默认启动先复用转发到本实例回环端口的私有 HTTPS 根地址。需要新转发时，NR 按顺序检查 `443`、`8443`、`9443`，在空闲端口启动随本次运行结束的 Tailscale Serve 会话。打开「设置 → 阅读偏好与维护 → 访问地址」，复制标为「私有 HTTPS」的完整网址。可在 Mac 上查看转发状态。[Tailscale Serve 命令](https://tailscale.com/docs/reference/tailscale-cli/serve)
+双击 `启动NewsReader.command`。默认启动先复用转发到本实例回环端口的私有 HTTPS 根地址。需要新转发时，NR 按顺序检查 `443`、`8443`、`9443`，在空闲端口启动随本次运行结束的 Tailscale Serve 会话。打开「设置 → 通用 → 访问地址」，复制标为「私有 HTTPS」的完整网址。可在 Mac 上查看转发状态。[Tailscale Serve 命令](https://tailscale.com/docs/reference/tailscale-cli/serve)
 
 ```sh
 tailscale serve status

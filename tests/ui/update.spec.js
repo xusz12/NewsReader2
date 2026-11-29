@@ -34,6 +34,10 @@ test('update results stay hidden until checking, then show progress and the resu
   await page.locator('#checkUpdateBtn').click();
   await expect(page.locator('#updateResult')).toBeVisible();
   await expect(page.locator('#updateResult')).toHaveAttribute('data-state', 'checking');
+  await page.locator('#settingsSearchInput').fill('检查更新');
+  await page.locator('#settingsSearchInput').press('Enter');
+  await expect(page.locator('#checkUpdateBtn')).toBeDisabled();
+  await expect(page.locator('#settingsDetailTitle')).toBeFocused();
   finish();
   await expect(page.locator('#applyUpdateBtn')).toBeVisible();
   await expect(page.locator('#updateResult')).toBeVisible();

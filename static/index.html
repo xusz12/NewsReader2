@@ -26,8 +26,12 @@
     />
     <title>News Reader v0.6.17</title>
     <script>
-      document.documentElement.classList.toggle("single-pane", matchMedia("(max-width: 920px)").matches);
-      document.documentElement.classList.toggle("drawer-navigation", matchMedia("(max-width: 1279px)").matches);
+      const phoneNavigation = matchMedia("(max-width: 920px)").matches;
+      let preferCompactNav = false;
+      try { preferCompactNav = localStorage.getItem("newsreader_workbench_nav_collapsed") === "true"; } catch {}
+      document.documentElement.classList.toggle("single-pane", phoneNavigation);
+      document.documentElement.classList.toggle("drawer-navigation", phoneNavigation);
+      document.documentElement.classList.toggle("nav-collapsed", !phoneNavigation && (matchMedia("(max-width: 1279px)").matches || preferCompactNav));
       try {
         const m =
           new URLSearchParams(location.search).get("theme") ||
@@ -71,6 +75,8 @@
           </button>
           <button
             aria-label="打开信源与分类导航"
+            aria-controls="leftNavDrawer"
+            aria-expanded="false"
             class="mobile-menu-btn"
             id="openNavBtn"
             type="button"
@@ -176,13 +182,15 @@
         </div>
       </header>
       <div class="workspace-view">
-        <main class="view-container active" id="feedView">
           <div class="drawer-backdrop" id="navDrawerBackdrop"></div>
           <aside
             aria-label="新闻工作台导航"
             class="left-nav"
             id="leftNavDrawer"
           >
+            <button id="toggleNavBtn" class="topbar-tool-btn topbar-ghost-btn nav-rail-toggle" type="button" aria-expanded="true" aria-controls="navSections" aria-label="收起左侧导航" title="收起左侧导航">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path class="nav-toggle-arrow" d="m16 9-3 3 3 3"/></svg>
+            </button>
             <div class="left-nav-drawer-header">
               <div class="drawer-header-title">
                 <svg
@@ -214,7 +222,7 @@
                 </svg>
               </button>
             </div>
-            <div class="nav-scroll">
+            <div class="nav-scroll" id="navSections">
               <section class="nav-section">
                 <div class="nav-title">阅读</div>
                 <button
@@ -344,6 +352,7 @@
               <button
                 class="nav-settings-btn"
                 id="leftNavSettingsBtn"
+                aria-label="设置"
                 title="设置"
                 type="button"
               >
@@ -364,6 +373,7 @@
               </button>
             </div>
           </aside>
+        <main class="view-container active" id="feedView">
           <section
             aria-label="新闻条目流"
             class="feed-column has-list-search active"
@@ -662,7 +672,7 @@
                 <div class="feed-list-tools"><button class="filter-chip icon-chip" id="createReportBtn" type="button" aria-label="新增日报" title="新增日报"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
               </div>
             </div>
-            <div class="news-list" id="reportListScroll"><div class="feed-date-cards" id="reportCardList"></div></div>
+            <div class="news-list" id="reportListScroll"><div class="feed-date-cards" id="reportCardList"><div class="feed-date-cards" id="reportListStatus" hidden></div></div></div>
           </section>
           <section class="detail-panel" id="detailPanelReports" aria-label="报告阅读区">
             <div class="detail-toolbar">
@@ -764,9 +774,8 @@
                     <path d="m15 18-6-6 6-6" />
                   </svg><span>目录</span>
                 </button>
-                <div>
-                  <h2 id="settingsDetailTitle" tabindex="-1">采集与处理</h2>
-                </div>
+                <h2 id="settingsDetailTitle" tabindex="-1">通用</h2>
+                <span class="muted" id="settingsDraftStatus" role="status"></span>
               </div>
               <button class="reader-action-btn reader-action-btn--meta" id="settingsHelpBtn" type="button" hidden>帮助</button>
               <div class="settings-detail-actions" hidden>
@@ -793,7 +802,9 @@
           </section>
         </main>
       </div>
-      <aside class="personal-assistant-drawer agent-conversation" id="personalAssistantPanel" aria-labelledby="personalAssistantName" hidden></aside>
+      <div class="personal-assistant-slot">
+        <aside class="personal-assistant-drawer agent-conversation" id="personalAssistantPanel" aria-labelledby="personalAssistantName" inert></aside>
+      </div>
       <!-- 移动端底栏固定为新闻流、稍后再看、收藏；新增功能入口放入导航抽屉。 -->
       <nav
         aria-label="移动端核心主视图导航"

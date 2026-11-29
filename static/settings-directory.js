@@ -1,13 +1,21 @@
 import { $, $$, escapeHTML as e, singlePane } from "./ui.js";
 
 export const settingsPages = {
+  application: {title:"通用", first:"system"},
   collection: {title:"采集与处理", first:"pipeline"},
   research: {title:"研读与助手", first:"catchup"},
   services: {title:"API 与运行环境", first:"deepseek"},
-  application: {title:"阅读偏好与维护", first:"appearance"},
 };
 
 const entries = [
+  ["system", "application", "版本与更新", "systemSettings", "local-updates", "系统 版本记录 升级 检查更新"],
+  ["appearance", "application", "主题与字号", "readingAppearance", "local-appearance", "外观主题 深色 浅色 跟随系统 墨水屏 夜间 暗色 阅读字号 正文字号 字体 大小"],
+  ["access-address", "application", "访问地址", "accessAddressSettings", "local-access-address", "手机网址 其他设备 访问链接 复制 Tailscale Surge 尾网 私有 HTTPS HTTP"],
+  ["browser-push", "application", "浏览器通知", "browserPushSettings", "local-browser-push", "推送 系统通知 锁屏 订阅 设备 日报 采集 助手 文章问答"],
+  ["display", "application", "新闻流显示", "sourceVisibility", "deletion-visibility", "阅读 来源 信源 隐藏 勾选 Reuters Bloomberg X 账号"],
+  ["shortcuts", "application", "阅读快捷键", "shortcutSettings", "local-shortcuts", "键盘 底部快捷键栏 按键 恢复默认"],
+  ["storage", "application", "数据库位置", "databaseSettings", "local-storage", "SQLite 存储路径 下次启动 文件"],
+  ["cleanup", "application", "数据清理", "dataCleanup", "deletion-cleanup", "删除信源 来源数据 清空临时会话 Agent 报告材料快照 清除快照 缓存"],
   ["pipeline", "collection", "采集排期", "collectionSchedule", "collection-schedule", "自动 定时 北京时间 每天 交易日 A股 立即采集 小时 分钟"],
   ["x", "collection", "X 账号订阅", "xAccountSettings", "collection-x-accounts", "来源 信源 抓取 twitter 推特 添加账号 移除账号 帖子 评论 总结 翻译"],
   ["translation", "collection", "正文翻译", "translationRouting", "collection-translation", "翻译并发 上限 首选 DeepSeek OpenCode Go 切换 API Pi DSH 后备 重试"],
@@ -24,16 +32,9 @@ const entries = [
   ["assistant-reminders", "research", "助手定时提醒", "personalReminderSettings", "research-assistant", "定时提醒 主动跟进 查进展 会前准备 暂停 删除"],
   ["deepseek", "services", "API 密钥与连接", "translationSettings", "services-api", "API key 钥匙串 密钥 服务商 连接测试 获取模型 搜索 抓取 DeepSeek"],
   ["environment", "services", "采集环境检查", "collectionEnvironment", "collection-environment", "opencli Chrome Chromium Browser Bridge 扩展 检查 X 登录 twitter 安装 诊断"],
-  ["appearance", "application", "主题与字号", "readingAppearance", "local-appearance", "外观主题 深色 浅色 跟随系统 墨水屏 夜间 暗色 阅读字号 正文字号 字体 大小"],
-  ["access-address", "application", "访问地址", "accessAddressSettings", "local-access-address", "手机网址 其他设备 访问链接 复制 Tailscale Surge 尾网 私有 HTTPS HTTP"],
-  ["browser-push", "application", "浏览器通知", "browserPushSettings", "local-browser-push", "推送 系统通知 锁屏 订阅 设备 日报 采集 助手 文章问答"],
-  ["display", "application", "新闻流显示", "sourceVisibility", "deletion-visibility", "阅读 来源 信源 隐藏 勾选 Reuters Bloomberg X 账号"],
-  ["shortcuts", "application", "阅读快捷键", "shortcutSettings", "local-shortcuts", "键盘 底部快捷键栏 按键 恢复默认"],
-  ["storage", "application", "数据库位置", "databaseSettings", "local-storage", "SQLite 存储路径 下次启动 文件"],
-  ["cleanup", "application", "数据清理", "dataCleanup", "deletion-cleanup", "删除信源 来源数据 清空临时会话 Agent 报告材料快照 清除快照 缓存"],
-  ["system", "application", "版本与更新", "systemSettings", "local-updates", "系统 版本记录 升级 检查更新"],
 ];
 const targets = [
+  ["system", "检查更新", "checkUpdateBtn", "检查新版本 升级"],
   ["deepseek", "测试全部 API 服务", "testAllApisBtn", "测试全部服务 测试所有服务 测试所有API服务 API测试 API连接测试 批量测试 检查所有连接"],
   ["catchup", "新闻总结模型", "summaryModelSettings", "新闻总结模型 摘要 Pi DSH Codex 推理强度"],
   ["report-models", "日报模型（早／午／晚）", "reportDailyModel", "日报模型 早报模型 午报模型 晚报模型"],

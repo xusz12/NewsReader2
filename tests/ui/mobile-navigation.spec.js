@@ -62,25 +62,27 @@ test('平板旧内核按可用宽度切换导航、新闻列表和阅读器', as
   const reader = page.locator('#detailPanelFeed');
   for (const [width, height] of [[600, 800], [1024, 768], [768, 1024]]) {
     await page.setViewportSize({ width, height });
-    await expect(menu).toBeVisible();
-    await expect(nav).toHaveJSProperty('inert', true);
-    await expect.poll(() => nav.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+    await expect(nav).toHaveJSProperty('inert', width <= 920);
     await expect(list).toHaveCSS('width', width <= 920 ? width + 'px' : '430px');
     const box = await list.boundingBox();
     const article = await card.boundingBox();
-    expect(box.x).toBe(0);
-    expect(article.x + article.width).toBeLessThanOrEqual(box.width);
+    expect(box.x).toBe(width <= 920 ? 0 : 52);
+    expect(article.x + article.width).toBeLessThanOrEqual(box.x + box.width);
     if (width <= 920) {
+      await expect(menu).toBeVisible();
+      await expect.poll(() => nav.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
       await expect(reader).toBeHidden();
       await expect(page.locator('#agentNotificationsBtn')).toBeHidden();
       const bar = await bottom.boundingBox();
       expect(box.y + box.height).toBe(bar.y);
       expect(bar.y + bar.height).toBe(height);
     } else {
+      await expect(menu).toBeHidden();
+      await expect(nav).toHaveCSS('width', '52px');
       await expect(bottom).toBeHidden();
       await expect(page.locator('#agentNotificationsBtn')).toBeVisible();
       const detail = await reader.boundingBox();
-      expect(detail.x).toBe(box.width);
+      expect(detail.x).toBe(box.x + box.width);
       expect(detail.x + detail.width).toBe(width);
     }
   }
@@ -162,6 +164,25 @@ test('edge swipe returns to the news list without resetting its scroll position'
   expect(await list.evaluate(node => node.scrollTop)).toBe(scroll);
   await expect(page.locator('#mobileReaderBackBtn')).toBeHidden();
   await expect(page.locator('#openNavBtn')).toBeVisible();
+});
+
+test('中间单栏只接受从图标轨右侧开始的边缘返回', async ({page}) => {
+  await page.setViewportSize({width:1024,height:768});
+  await page.goto('/');
+  await page.locator('#feedCardList .news-card-title').first().click();
+  await page.locator('#personalAssistantBtn').click();
+  await expect(page.locator('#mobileReaderBackBtn')).toBeVisible();
+  const detail = await page.locator('#detailPanelFeed').boundingBox();
+  expect(detail.x).toBe(52);
+  expect(await swipe(page,{x:20})).toBe(false);
+  expect(await swipe(page,{x:detail.x + 16})).toBe(true);
+  await expect(page.locator('#feedColFeed')).toHaveJSProperty('inert',false);
+  await expect(page.locator('#personalAssistantPanel')).toBeVisible();
+  await page.locator('#leftNavSettingsBtn').click();
+  await openSettingsItem(page,'pipeline');
+  expect((await page.locator('#detailPanelSettings').boundingBox()).x).toBe(52);
+  expect(await swipe(page,{x:68,target:'#detailPanelSettings .settings-main'})).toBe(true);
+  await expect(page.locator('#settingsSearchInput')).toBeVisible();
 });
 
 test('short, non-edge, vertical, canceled and multi-touch gestures keep the reader open', async ({ page }) => {

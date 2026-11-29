@@ -23,6 +23,7 @@ export class PersonalAssistant {
     try { draft = JSON.parse(sessionStorage.getItem(draftKey)); } catch {}
     this.quote = draft?.quote || null;
     this.pendingRequest = draft?.pendingRequest || null;
+    this.root = $(".app-root");
     this.panel = $("#personalAssistantPanel"); this.trigger = $("#personalAssistantBtn");
     this.panel.innerHTML = `<div class="agent-header"><div class="agent-title-info"><div class="agent-title-line"><strong id="personalAssistantName">个人助手</strong><span class="agent-runtime-badge" id="personalAssistantRuntime"></span></div><span class="agent-caption" id="personalAssistantCaption">独立讨论 · 长期记忆 · NR 全库</span></div></div>
       <div class="agent-context" id="personalAssistantHistory" hidden><button type="button" class="reader-tool-btn" data-personal-main>返回主对话</button></div>
@@ -80,20 +81,25 @@ export class PersonalAssistant {
     window.visualViewport?.addEventListener("resize", () => this.resize());
     window.visualViewport?.addEventListener("scroll", () => this.resize());
     new ResizeObserver(() => this.resize()).observe(this.panel);
+    const slot = this.panel.parentElement;
+    slot.addEventListener("transitionend", event => {
+      if (event.target === slot && event.propertyName === "width") this.scheduleMessageView();
+    });
   }
   get stopAction() {
     if (this.snapshot?.queued_chat) return "取消排队消息";
     if (active(this.snapshot?.job) && this.snapshot.job.kind !== "reminder") return "停止回复";
     return "";
   }
-  get open() { return !this.panel.hidden; }
+  get open() { return this.trigger.getAttribute("aria-expanded") === "true"; }
   toggle() {
     if (this.open) this.close(true);
     else void this.show();
   }
   syncWorkspace() {
     const fullscreen = this.open && mobileViewport.matches;
-    $(".app-root").classList.toggle("assistant-fullscreen", fullscreen);
+    this.root.classList.toggle("assistant-open", this.open);
+    this.root.classList.toggle("assistant-fullscreen", fullscreen);
     $("#feedView").inert = fullscreen;
     $("#mobileBottomNav").inert = fullscreen;
     this.onLayoutChange();
@@ -101,7 +107,7 @@ export class PersonalAssistant {
   openDrawer() {
     document.dispatchEvent(new CustomEvent("topbar:popover-open", {detail:this.panel.id}));
     if (this.open) return;
-    this.panel.hidden = false;
+    this.panel.inert = false;
     this.trigger.setAttribute("aria-expanded", "true");
     this.renderReplyBadge();
     this.syncWorkspace();
@@ -109,24 +115,23 @@ export class PersonalAssistant {
   }
   close(focus = false) {
     if (!this.open) return;
-    this.panel.hidden = true;
     this.trigger.setAttribute("aria-expanded", "false");
+    if (focus || this.panel.contains(document.activeElement)) this.trigger.focus({preventScroll:true});
+    this.panel.inert = true;
     this.jump.hidden = true;
     this.renderReplyBadge();
     clearTimeout(this.timer);
     ++this.sequence;
     this.loading = false;
     this.syncWorkspace();
-    if (focus) this.trigger.focus({preventScroll:true});
   }
   resize() {
     if (!this.open) return;
     const viewport = window.visualViewport;
     if (mobileViewport.matches && viewport) {
-      const root = this.panel.parentElement;
       for (const [key, value] of Object.entries({top:viewport.offsetTop, height:viewport.height, left:viewport.offsetLeft, width:viewport.width})) {
         const name = "--assistant-" + key, pixels = value + "px";
-        if (root.style.getPropertyValue(name) !== pixels) root.style.setProperty(name, pixels);
+        if (this.root.style.getPropertyValue(name) !== pixels) this.root.style.setProperty(name, pixels);
       }
     }
     const row=this.input.parentElement, rowStyle=getComputedStyle(row), inputStyle=getComputedStyle(this.input);

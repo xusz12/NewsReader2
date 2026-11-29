@@ -6,8 +6,20 @@ for (const width of [1440,390]) {
     await page.setViewportSize({width,height:844});
     await page.goto('/');
     await openSettings(page);
-    if (width <= 920) await openSettingsItem(page, 'pipeline');
+    await expect(page.locator('#settingsDirectory [data-settings-page]').first()).toHaveAccessibleName('通用');
+    const first = page.locator('#settingsOutline-application button').first();
+    await expect(first).toHaveAccessibleName('版本与更新');
+    await expect(first).toHaveAttribute('aria-current','true');
+    if (width <= 920) {
+      await expect(page.locator('#settingsListTitle')).toBeFocused();
+      await first.click();
+    }
     const visible = page.locator('#settingsContent > [data-workspace]:visible');
+    await expect(visible).toHaveAttribute('data-workspace','application');
+    await expect(visible.locator(':scope > :first-child')).toHaveAttribute('id','systemSettings');
+    await expect(visible.locator('.section-card-title #checkUpdateBtn')).toBeInViewport();
+    await expect(page.locator('.settings-main')).toHaveJSProperty('scrollTop',0);
+    await openSettingsItem(page,'pipeline');
     await expect(visible).toHaveAttribute('data-workspace','collection');
     await expect(page.locator('#settingsCollectBtn')).toBeInViewport();
     for (const selector of ['#collectionSchedule','#xAccountSettings','#translationRouting','#classificationSettings','#classificationSettingsProgress'])
@@ -21,6 +33,7 @@ for (const width of [1440,390]) {
     await expect(visible.locator('details[data-api-provider][open]')).toHaveCount(0);
     for (const [query, target, group] of [
       ['午报模型','reportDailyModel','research'], ['Jev 密钥','apiTitle-jev','services'],
+      ['检查更新','checkUpdateBtn','application'],
       ['X 登录','checkCollectionXBtn','services'], ['清理快照','reportSnapshotSettings','application'],
     ]) {
       if (width <= 920) await page.locator('#settingsCategoryBackBtn').click();
@@ -58,6 +71,7 @@ test('one save combines collection tasks and preserves drafts belonging to resea
   });
   try {
     await page.goto('/');await openSettings(page);
+    await openSettingsItem(page,'pipeline');
     const enabled = page.locator('[name="collection.enabled"]'), route = page.locator('[name="llm.translation.fallback_enabled"]');
     const manual = page.locator('[name="collection.translation_concurrency"]');
     const next = baseline.collection.translation_concurrency===3 ? 5 : 3;
@@ -134,5 +148,9 @@ test('reading preferences share values with the toolbar and save locally with th
   await expect(page.locator('#settingsSaveBtn')).toBeHidden();
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-font-size','large');
+  await openSettings(page);
+  await expect(page.locator('#settingsDetailTitle')).toHaveText('通用');
+  await expect(page.locator('#settingsCategory-appearance')).toHaveAttribute('aria-current','true');
+  await expect(panel).toBeInViewport();
   expect(writes).toEqual([]);
 });

@@ -275,7 +275,7 @@ for (const width of [320, 390, 921, 1440]) {
       await chooseTheme(page, theme);
       await openSettings(page);
       if (await page.locator('#feedColSettings').evaluate(node=>node.inert)) await page.locator('#settingsCategoryBackBtn').click();
-      await expect(page.locator('#settingsDirectory [data-settings-page] strong')).toHaveText(['采集与处理','研读与助手','API 与运行环境','阅读偏好与维护']);
+      await expect(page.locator('#settingsDirectory [data-settings-page] strong')).toHaveText(['通用','采集与处理','研读与助手','API 与运行环境']);
       await expect(page.locator('#settingsSearchInput')).toBeVisible();
       const heights = await page.locator('.settings-category-card').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
       expect(Math.max(...heights)).toBeLessThanOrEqual(40);
@@ -293,12 +293,25 @@ for (const width of [320, 390, 921, 1440]) {
       for (const category of ['classification', 'catchup']) {
         await section(page, category);
         await expect(page.locator('#settingsSaveBtn')).toBeHidden();
+        const main = page.locator('.settings-main');
+        const top = (await main.boundingBox()).y;
         if (category === 'classification') await page.locator('[name="classification.enabled"]').click();
         else {
           const days = page.locator('[name="news_summary.max_days"]');
           await days.fill(String(Number(await days.inputValue()) + 1));
         }
         const title = await page.locator('#settingsDetailTitle').boundingBox();
+        const draft = page.locator('#settingsDraftStatus');
+        await expect(draft).toHaveText('未保存');
+        await expect(page.locator('#settingsStatus')).toBeHidden();
+        expect((await main.boundingBox()).y).toBe(top);
+        if (width > 510) {
+          const box = await draft.boundingBox();
+          expect(box.x).toBeGreaterThanOrEqual(title.x + title.width);
+          expect(Math.abs(box.y + box.height / 2 - title.y - title.height / 2)).toBeLessThan(1);
+        } else {
+          await expect(draft).toHaveCSS('clip-path', 'inset(50%)');
+        }
         for (const id of ['settingsSaveBtn', 'settingsResetBtn']) {
           const button = await page.locator(`#${id}`).boundingBox();
           expect(Math.abs(button.y + button.height / 2 - title.y - title.height / 2)).toBeLessThan(1);
@@ -308,6 +321,7 @@ for (const width of [320, 390, 921, 1440]) {
         await expect(page.locator('#settingsDetailTitle')).toHaveAttribute('title', await page.locator('#settingsDetailTitle').textContent());
         await page.screenshot({ path: `.ui-artifacts/settings-inline-actions-${category}-${width}-${theme}.png` });
         await page.locator('#settingsResetBtn').click();
+        await expect(draft).toBeEmpty();
       }
       await section(page);
       await page.locator('#settingsResetBtn').click();

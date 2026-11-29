@@ -8,7 +8,7 @@ import { XAccountSettings } from "./x-account-settings.js?v=0.6.4";
 import { PersonalAssistantSettings } from "./personal-assistant-settings.js?v=0.6.15";
 import { browserPush } from "./browser-push.js?v=0.6.11";
 import { AccessAddress } from "./access-address.js?v=0.6.10";
-import { $, $$, api, escapeHTML as e, errorText, toast, busy, singlePane, drawerNavigation, formatBytes, storage, persist, resizeAutoFields } from "./ui.js";
+import { $, $$, api, escapeHTML as e, errorText, toast, busy, singlePane, mobileViewport, formatBytes, storage, persist, resizeAutoFields } from "./ui.js";
 
 import { UpdatePanel } from "./update-panel.js?v=0.3.0";
 import { visibilityText } from "./summary-panel.js?v=0.6.12";
@@ -68,8 +68,8 @@ export class SettingsPanel {
     this.navigationRevision = 0;
     this.dirty = false;
     this.directory = new SettingsDirectory($("#settingsDirectory"), $("#settingsSearchInput"), (id, target) => this.selectSection(id, {target}));
-    const previous = storage("newsreader_settings_section", "pipeline");
-    this.section = Object.hasOwn(settingsItems, previous) ? previous : "pipeline";
+    const previous = storage("newsreader_settings_section", "");
+    this.section = Object.hasOwn(settingsItems, previous) ? previous : settingsPages.application.first;
     this.savingSections = new Set();
     const main = $(".settings-main");
     main.addEventListener("scroll", () => {
@@ -88,17 +88,17 @@ export class SettingsPanel {
       getWindows: () => this.draft?.report_windows,
       onTimeChange: (kind, value) => {
         this.draft.report_schedule[kind] = value;
-        this.status("有未保存的更改");
+        this.status();
       },
       onWindowChange: (kind, window) => {
         this.draft.report_windows ||= clone(defaultReportWindows);
         this.draft.report_windows[kind] = window;
-        this.status("有未保存的更改");
+        this.status();
       },
       onCancelEdit: () => {
         this.draft.report_schedule = clone(this.saved.report_schedule);
         this.draft.report_windows = clone(this.saved.report_windows);
-        this.status("有未保存的更改");
+        this.status();
       },
     });
     this.catalogs = new Map();
@@ -129,7 +129,7 @@ export class SettingsPanel {
       }
       this.saved.keyboard = next;
       this.renderShortcuts();
-      this.status("有未保存的更改");
+      this.status();
     });
     $("#settingsSaveBtn").onclick = () => busy(null, () => this.save());
     $("#settingsHelpBtn").onclick = () => this.openSectionHelp();
@@ -230,7 +230,7 @@ export class SettingsPanel {
       const target = this.lastFocus?.getClientRects().length && !this.lastFocus.closest('[inert]')
         ? this.lastFocus
         : $(
-            drawerNavigation.matches ? "#openNavBtn" : "#leftNavSettingsBtn",
+            mobileViewport.matches ? "#openNavBtn" : "#leftNavSettingsBtn",
           );
       target.focus({ preventScroll: true });
     }
@@ -299,6 +299,9 @@ export class SettingsPanel {
       this.dirty ||= dirty;
     }
     const changed = this.pageDirty(this.page);
+    const indicator = $("#settingsDraftStatus");
+    const label = changed ? "未保存" : "";
+    if (indicator.textContent !== label) indicator.textContent = label;
     const saving = this.savingSections.has(this.page);
     const actions = $(".settings-detail-actions");
     if (!changed && actions.contains(document.activeElement)) $("#settingsDetailTitle").focus({preventScroll:true});
@@ -312,7 +315,7 @@ export class SettingsPanel {
     const changed = this.refreshActions();
     if ((settingsItems[section]?.page || section) !== this.page) return;
     const node = $("#settingsStatus");
-    node.textContent = text && text !== "有未保存的更改" ? text : changed ? "有未保存的更改" : "";
+    if (node.textContent !== text) node.textContent = text;
     node.classList.toggle("error-state", failed);
     node.classList.toggle("dirty-state", changed);
   }
@@ -378,9 +381,9 @@ export class SettingsPanel {
       this.jumpTarget = target || item.target;
       this.jumpFocus = focus;
     }
-    this.finishJump();
     this.schedules.sync();
     this.syncAccessAddress(position);
+    this.finishJump();
   }
   syncAccessAddress(revisit = false) {
     const visible = this.open && this.page === "application" &&
@@ -400,7 +403,7 @@ export class SettingsPanel {
     else main.scrollTop += anchor.getBoundingClientRect().top - main.getBoundingClientRect().top - parseFloat(getComputedStyle(main).paddingTop);
     this.anchorScroll = main.scrollTop;
     if (this.jumpFocus) {
-      const node = first ? $("#settingsDetailTitle") : anchor;
+      const node = first || anchor.matches(":disabled") ? $("#settingsDetailTitle") : anchor;
       if (!node.matches("button,input,select,textarea,summary,a[href],[tabindex]")) node.tabIndex = -1;
       node.focus({preventScroll:true});
     }
@@ -486,12 +489,12 @@ export class SettingsPanel {
       set(this.draft, input.name, input.type === "checkbox" ? input.checked : input.type === "number"
         ? input.valueAsNumber : input.value.split(/[，,、\s]+/).filter(Boolean));
       if (input.hasAttribute("data-auto-rows")) resizeAutoFields($("#collectionSchedule"));
-      this.status("有未保存的更改");
+      this.status();
       return;
     }
     if (input.name?.startsWith("keyboard.")) {
       set(this.draft, input.name, input.type === "checkbox" ? input.checked : input.value);
-      this.status("有未保存的更改");
+      this.status();
       $("#shortcutValidation").textContent = "";
       $$("#shortcutSettings [aria-invalid]").forEach(node => node.removeAttribute("aria-invalid"));
       return;
@@ -544,7 +547,7 @@ export class SettingsPanel {
       this.refreshPiCatalog(feature);
     }
     if (feature) this.renderModelNotice(feature);
-    this.status("有未保存的更改");
+    this.status();
   }
   syncModelFields(input, options) {
     const dropdown = $(`select[name="${input.name}"]`, $("#settingsContent"));
@@ -661,7 +664,39 @@ export class SettingsPanel {
     const d = this.draft;
     this.selects.close(false);
     $("#settingsContent").innerHTML =
-      `<div class="settings-sheet" data-workspace="collection">
+      `<div class="settings-sheet" data-workspace="application">
+      <section class="settings-section-card" data-section="system" id="systemSettings" aria-labelledby="systemSettingsTitle">
+      <div class="section-card-title"><span id="systemSettingsTitle">版本更新</span><div class="button-row">
+      <button class="reader-action-btn reader-action-btn--meta" id="checkUpdateBtn" type="button">检查更新</button>
+      <button class="btn-primary" id="applyUpdateBtn" type="button" hidden>确认更新</button>
+      <button class="btn-primary" id="refreshUpdateBtn" type="button" hidden>刷新使用新版本</button>
+      <button class="btn-secondary" id="resumeUpdateBtn" type="button" hidden>继续查看进度</button></div></div>
+      <div><strong id="updateCurrent"></strong><div class="field-item"><span class="field-label">更新源</span><code id="updateRepository" class="storage-path"></code></div></div>
+      <div id="updateResult" hidden role="status" aria-live="polite" aria-atomic="true"><strong id="updateConclusion"></strong><p id="updateExplanation"></p><time id="updateCheckedAt"></time></div>
+      <details><summary>版本记录</summary><div id="releaseNotes" class="muted">展开后读取</div></details></section>
+      <section class="settings-section-card" data-section="appearance" id="readingAppearance"><div class="section-card-title"><span>主题与字号</span></div>
+      <div class="form-group-grid">${Object.entries(this.appearanceControls).map(([key, control]) =>
+        select(key === "theme" ? "阅读主题" : "正文字号", "appearance." + key, d.appearance[key], Array.from(control.options, option => ({value:option.value, label:option.textContent})), null)).join("")}</div></section>
+      <section class="settings-section-card" data-section="access-address" id="accessAddressSettings" aria-labelledby="accessAddressTitle" tabindex="-1">
+      <div class="section-card-title"><span id="accessAddressTitle">访问地址</span><button class="reader-action-btn reader-action-btn--meta" data-access-refresh type="button">重新检测</button></div>
+      <div class="field-item" data-access-result hidden><span class="field-label" data-access-label>其他设备访问地址</span>
+      <code class="storage-path" data-access-url></code>
+      <div class="button-row"><button class="reader-action-btn reader-action-btn--meta" data-access-copy type="button">复制</button></div></div>
+      <p class="muted status-text" data-access-feedback role="status">尚未检测。</p></section>
+      <section class="settings-section-card" data-section="browser-push" id="browserPushSettings" aria-label="浏览器通知"></section>
+      <section class="settings-section-card" data-section="display" id="sourceVisibility"><div class="section-card-title"><span>新闻流显示</span></div><div id="settingsSources"></div></section>
+      <section class="settings-section-card" data-section="shortcuts" id="shortcutSettings"></section>
+      <section class="settings-section-card" data-section="storage" id="databaseSettings"><div class="section-card-title"><span>数据库位置</span></div>
+      <div class="field-item"><span class="field-label">当前主数据库路径</span><code class="storage-path">${e(d.database.path)}</code></div>
+      ${field("下次启动使用的数据库", "database.configured_path", d.database.configured_path, d.database.environment_override ? "disabled" : 'placeholder="已有 SQLite 文件的完整路径"')}
+      <button class="btn-secondary" id="pickDatabaseBtn" type="button" ${d.database.environment_override || !d.database.native_picker_available ? "disabled" : ""}>选择文件…</button><p class="muted">${e(d.database.notice)}</p></section>
+      <div class="settings-sheet" data-section="cleanup" id="dataCleanup">
+      <section class="settings-section-card" id="sourceCleanup"><div class="section-card-title"><span>清理来源数据</span></div><div id="settingsSourceCleanup"></div></section>
+      <div id="reportSnapshotSettings"></div>
+      <section class="settings-section-card" id="sessionCleanup"><div class="section-card-title"><span>临时问答会话</span></div>
+      <button class="reader-action-btn danger" id="clearSessionsBtn" type="button">清空全部临时 Agent 会话</button></section></div>
+      </div>
+      <div class="settings-sheet" data-workspace="collection">
       <section class="settings-section-card" data-section="pipeline" id="collectionSchedule"><div class="section-card-title"><span>采集排期</span><span class="muted">北京时间</span></div>
       <label class="settings-toggle settings-switch"><span>启用定时采集</span><input type="checkbox" role="switch" name="collection.enabled" ${d.collection.enabled ? "checked" : ""}></label>
       <div class="form-group-grid">${this.collectionTimeField("daily", "每天采集时间")}${this.collectionTimeField("trading", "A 股交易日增加")}</div>
@@ -711,30 +746,6 @@ export class SettingsPanel {
       <div class="settings-sheet" data-workspace="services">
       <div class="settings-sheet" data-section="deepseek" id="translationSettings"></div>
       ${this.collectionEnvironment.html()}
-      </div>
-      <div class="settings-sheet" data-workspace="application">
-      <section class="settings-section-card" data-section="appearance" id="readingAppearance"><div class="section-card-title"><span>主题与字号</span></div>
-      <div class="form-group-grid">${Object.entries(this.appearanceControls).map(([key, control]) =>
-        select(key === "theme" ? "阅读主题" : "正文字号", "appearance." + key, d.appearance[key], Array.from(control.options, option => ({value:option.value, label:option.textContent})), null)).join("")}</div></section>
-      <section class="settings-section-card" data-section="access-address" id="accessAddressSettings" aria-labelledby="accessAddressTitle" tabindex="-1">
-      <div class="section-card-title"><span id="accessAddressTitle">访问地址</span><button class="reader-action-btn reader-action-btn--meta" data-access-refresh type="button">重新检测</button></div>
-      <div class="field-item" data-access-result hidden><span class="field-label" data-access-label>其他设备访问地址</span>
-      <code class="storage-path" data-access-url></code>
-      <div class="button-row"><button class="reader-action-btn reader-action-btn--meta" data-access-copy type="button">复制</button></div></div>
-      <p class="muted status-text" data-access-feedback role="status">尚未检测。</p></section>
-      <section class="settings-section-card" data-section="browser-push" id="browserPushSettings" aria-label="浏览器通知"></section>
-      <section class="settings-section-card" data-section="display" id="sourceVisibility"><div class="section-card-title"><span>新闻流显示</span></div><div id="settingsSources"></div></section>
-      <section class="settings-section-card" data-section="shortcuts" id="shortcutSettings"></section>
-      <section class="settings-section-card" data-section="storage" id="databaseSettings"><div class="section-card-title"><span>数据库位置</span></div>
-      <div class="field-item"><span class="field-label">当前主数据库路径</span><code class="storage-path">${e(d.database.path)}</code></div>
-      ${field("下次启动使用的数据库", "database.configured_path", d.database.configured_path, d.database.environment_override ? "disabled" : 'placeholder="已有 SQLite 文件的完整路径"')}
-      <button class="btn-secondary" id="pickDatabaseBtn" type="button" ${d.database.environment_override || !d.database.native_picker_available ? "disabled" : ""}>选择文件…</button><p class="muted">${e(d.database.notice)}</p></section>
-      <div class="settings-sheet" data-section="cleanup" id="dataCleanup">
-      <section class="settings-section-card" id="sourceCleanup"><div class="section-card-title"><span>清理来源数据</span></div><div id="settingsSourceCleanup"></div></section>
-      <div id="reportSnapshotSettings"></div>
-      <section class="settings-section-card" id="sessionCleanup"><div class="section-card-title"><span>临时问答会话</span></div>
-      <button class="reader-action-btn danger" id="clearSessionsBtn" type="button">清空全部临时 Agent 会话</button></section></div>
-      <section class="settings-section-card" data-section="system" id="systemSettings"><div class="section-card-title"><span>版本更新</span></div><div><strong id="updateCurrent"></strong><div class="field-item"><span class="field-label">更新源</span><code id="updateRepository" class="storage-path"></code></div></div><div class="button-row"><button class="btn-secondary" id="checkUpdateBtn" type="button">检查更新</button><button class="btn-primary" id="applyUpdateBtn" type="button" hidden>确认更新</button><button class="btn-primary" id="refreshUpdateBtn" type="button" hidden>刷新使用新版本</button><button class="btn-secondary" id="resumeUpdateBtn" type="button" hidden>继续查看进度</button></div><div id="updateResult" hidden role="status" aria-live="polite" aria-atomic="true"><strong id="updateConclusion"></strong><p id="updateExplanation"></p><time id="updateCheckedAt"></time></div><details><summary>版本记录</summary><div id="releaseNotes" class="muted">展开后读取</div></details></section>
       </div>${this.helpHTML()}`;
     this.renderModels();
     this.personalAssistant.mount($("#personalAssistantSettings"));
@@ -784,7 +795,7 @@ export class SettingsPanel {
     $("#resetShortcutsBtn").onclick = () => {
       this.draft.keyboard.bindings = defaultShortcuts().bindings;
       this.renderShortcuts();
-      this.status("有未保存的更改");
+      this.status();
     };
     $$("[data-shortcut-action]", panel).forEach(input => {
       input.onkeydown = event => {
@@ -822,7 +833,7 @@ export class SettingsPanel {
     input.nextElementSibling.disabled = !key;
     $("#shortcutValidation").textContent = "";
     $$("#shortcutSettings [aria-invalid]").forEach(node => node.removeAttribute("aria-invalid"));
-    this.status("有未保存的更改");
+    this.status();
   }
   translationOptions(provider) {
     if (!this.draft.api_status?.[provider]?.configured) return [];
@@ -1581,18 +1592,6 @@ export class SettingsPanel {
     if (!this.saved) throw new Error("请先读取信源设置");
     return this.changeSources((hidden) => {
       visible ? hidden.delete(key) : hidden.add(key);
-    });
-  }
-  async toggleSourceGroup(key) {
-    if (!this.saved) await this.load(false);
-    if (!this.saved) throw new Error("请先读取信源设置");
-    return this.changeSources((hidden) => {
-      const items =
-        this.saved.feed_source_subkeys.groups.find((g) => g.source_key === key)
-          ?.items || [];
-      const enable = items.every((item) => hidden.has(item.key));
-      for (const item of items)
-        enable ? hidden.delete(item.key) : hidden.add(item.key);
     });
   }
   async changeSources(change) {

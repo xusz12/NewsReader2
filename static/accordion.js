@@ -14,7 +14,9 @@ export class Accordion {
       if (!panel) return;
       const open = trigger.getAttribute("aria-expanded") !== "true";
       trigger.setAttribute("aria-expanded", String(open));
-      panel.hidden = !open;
+      if (!open && panel.contains(document.activeElement)) trigger.focus({preventScroll:true});
+      panel.inert = !open;
+      panel.closest(".accordion-panel").classList.toggle("is-open", open);
       if (open) this.expanded.add(trigger.id);
       else this.expanded.delete(trigger.id);
     });
@@ -44,7 +46,9 @@ export class Accordion {
         <${heading} class="accordion-heading"><button class="accordion-trigger" id="${e(trigger)}" data-accordion-trigger type="button" aria-expanded="${open}" aria-controls="${e(panel)}">
           <span>${e(item.question)}</span>${disclosureChevron}
         </button></${heading}>
-        <div class="accordion-content" id="${e(panel)}" aria-labelledby="${e(trigger)}" ${open ? "" : "hidden"}>${item.paragraphs.map(paragraph => `<p>${e(paragraph)}</p>`).join("")}${(item.links || []).map(([label, href]) => `<p><a href="${e(href)}" target="_blank" rel="noopener noreferrer">${e(label)}</a></p>`).join("")}</div>
+        <div class="accordion-panel${open ? " is-open" : ""}"><div class="accordion-clip">
+          <div class="accordion-content" id="${e(panel)}" aria-labelledby="${e(trigger)}" ${open ? "" : "inert"}>${item.paragraphs.map(paragraph => `<p>${e(paragraph)}</p>`).join("")}${(item.links || []).map(([label, href]) => `<p><a href="${e(href)}" target="_blank" rel="noopener noreferrer">${e(label)}</a></p>`).join("")}</div>
+        </div></div>
       </div>`;
     }).join("")}</div>`;
   }

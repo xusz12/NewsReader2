@@ -68,6 +68,7 @@ test("page saves keep other drafts and edits made while the response is pending"
   try {
     await ready(page);
     await openSettings(page);
+    await openSettingsItem(page, 'pipeline');
     const field = page.locator('[name="collection.daily"]');
     const initialTimes = await field.inputValue();
     await field.fill("25:99");
@@ -103,7 +104,7 @@ test("mobile collection times wrap and the shared picker appends to pasted times
   await page.setViewportSize({width:390,height:844});
   await page.goto("/");
   await openSettings(page);
-  await expect(page.locator('#feedColSettings [data-settings-page] strong')).toHaveText(["采集与处理","研读与助手","API 与运行环境","阅读偏好与维护"]);
+  await expect(page.locator('#feedColSettings [data-settings-page] strong')).toHaveText(["通用","采集与处理","研读与助手","API 与运行环境"]);
   await openSettingsItem(page, 'pipeline');
   const manual = await page.locator("#settingsCollectBtn").boundingBox();
   const detail = await page.locator(".settings-main").boundingBox();
@@ -572,7 +573,6 @@ for (const [width, height] of viewports)
       await expect(page.locator("#feedColFeed")).toBeVisible();
       await openSettings(page);
     } else {
-      if (width < 1280) await page.locator("#openNavBtn").click();
       await page.locator("#leftNavSettingsBtn").click();
     }
     if (width <= 920) {
@@ -584,7 +584,7 @@ for (const [width, height] of viewports)
       });
       await openSettingsItem(page, 'models');
     } else {
-      if (width >= 1280) await expect(page.locator("#leftNavDrawer")).toBeVisible();
+      await expect(page.locator("#leftNavDrawer")).toBeInViewport();
       await expect(page.locator("#feedColSettings")).toBeVisible();
       await openSettingsItem(page, 'models');
     }

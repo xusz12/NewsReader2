@@ -1,5 +1,5 @@
 import { DatePicker, dateKey, localDate } from "./date-picker.js?v=feature-pickers-1";
-import { $, api, escapeHTML as e, errorText, toast } from "./ui.js";
+import { $, api, escapeHTML as e, errorText, toast, updateMarkup } from "./ui.js";
 import { dismissOnOutsidePress } from "./outside-dismiss.js?v=report-layout-1";
 import { classificationStatus } from "./classification-progress.js?v=0.6.4";
 import { CollectionHeatmap, heatStatus } from "./collection-heatmap.js?v=0.5.18";
@@ -203,6 +203,8 @@ export class UpstreamErrors {
     await this.show(false, day);
     const batch = $(`[data-upstream-batch="${CSS.escape(id)}"]`, this.dailyRecords);
     if (!batch || this.loadedDay !== day) return false;
+    const details = $(`[data-upstream-details="${CSS.escape(id)}"]`, batch);
+    if (details) details.open = true;
     batch.tabIndex = -1;
     batch.scrollIntoView({block:"nearest"});
     batch.focus({preventScroll:true});
@@ -417,7 +419,6 @@ export class UpstreamErrors {
   }
 
   render() {
-    const focusedView = document.activeElement?.dataset.upstreamView;
     const focusedAction = document.activeElement?.dataset.upstreamActionKey;
     const focusedLink = document.activeElement?.dataset.upstreamLink;
     const focusedDetails = document.activeElement?.closest("summary")?.parentElement?.dataset.upstreamDetails;
@@ -427,29 +428,34 @@ export class UpstreamErrors {
     const errorCount = this.stats.error_count ?? records.reduce((sum, row) => sum + (row.error_count || 0), 0);
     const batches = batchesFrom(records);
     const visible = this.view === "attention" ? batches.filter(batch => batch.records.some(needsAttention)) : batches;
-    const html = `
-      <div class="upstream-health-strip" role="group" aria-label="当日采集统计（北京时间）" tabindex="0">
+    let switcher = $(".upstream-dim-switcher", this.dailyRecords);
+    if (!switcher) {
+      this.dailyRecords.innerHTML = `<div class="upstream-health-strip" role="group" aria-label="当日采集统计（北京时间）" tabindex="0"></div>
+        <div class="upstream-classifier-bar"><div class="upstream-dim-switcher" role="group" aria-label="采集记录筛选">
+          <button class="upstream-dim-btn" type="button" data-upstream-view="all">全部信息</button>
+          <button class="upstream-dim-btn" type="button" data-upstream-view="attention">仅错误与提示</button>
+        </div></div><div class="upstream-errors-list"></div>`;
+      switcher = $(".upstream-dim-switcher", this.dailyRecords);
+    }
+    if (switcher.dataset.activeView !== this.view) {
+      switcher.dataset.activeView = this.view;
+      for (const button of switcher.querySelectorAll("[data-upstream-view]"))
+        button.setAttribute("aria-pressed", String(button.dataset.upstreamView === this.view));
+    }
+    updateMarkup($(".upstream-health-strip", this.dailyRecords), `
         <div title="所选日期各来源返回的新闻候选，包含重复内容"><span class="upstream-stat-label">抓取</span><strong class="upstream-stat-value metric-value">${countText(fetched_count)}</strong></div>
         <div title="${duplicate_unknown ? `${duplicate_unknown} 条旧记录未保存去重数，无法还原完整数量${duplicate_count > 0 ? '；仅显示已知部分' : ''}` : "已存在于新闻库、待翻译或删除账本的重复新闻；不含内容过滤"}"><span class="upstream-stat-label">去重</span><strong class="upstream-stat-value metric-value">${aggregateCountText(duplicate_count, duplicate_unknown > 0)}</strong></div>
         <div title="所选日期实际新增入库的新闻；跨日完成的批次计入实际入库日"><span class="upstream-stat-label">纳入数据库</span><strong class="upstream-stat-value metric-value">${countText(ingested_count)}</strong></div>
         <div title="所选日期失败的来源采集记录数，后续恢复不删除历史错误；翻译和入库问题在提示旁处理"><span class="upstream-stat-label">错误</span><strong class="upstream-stat-value metric-value status-text" data-status="${heatStatus(records.length ? errorCount : null)}">${errorCount} 条</strong></div>
-      </div>
-      <div class="upstream-classifier-bar">
-        <div class="upstream-dim-switcher" role="group" aria-label="采集记录筛选">
-          <button class="upstream-dim-btn" type="button" data-upstream-view="all" aria-pressed="${this.view === "all"}">全部信息</button>
-          <button class="upstream-dim-btn" type="button" data-upstream-view="attention" aria-pressed="${this.view === "attention"}">仅错误与提示</button>
-        </div>
-      </div>
-      <div class="upstream-errors-list">${this.classificationCard()}${this.activeNoticeCards()}
+    `);
+    const list = $(".upstream-errors-list", this.dailyRecords);
+    const html = `${this.classificationCard()}${this.activeNoticeCards()}
       ${visible.length ? visible.map(batch => this.card(batch)).join("")
         : records.length ? '<div class="upstream-empty"><strong>当天没有错误或提示。</strong></div>'
-        : '<div class="upstream-empty"><strong>当天没有记录采集活动。</strong><p>可切换日期查看历史记录。</p></div>'}</div>`;
-    // Commit the new view in one paint; unchanged responses keep their DOM and scroll position.
-    if (html !== this.renderedHTML) {
-      this.dailyRecords.innerHTML = html;
-      this.renderedHTML = html;
-      if (focusedView !== undefined)
-        [...this.content.querySelectorAll("[data-upstream-view]")].find(button => button.dataset.upstreamView === focusedView)?.focus({ preventScroll: true });
+        : '<div class="upstream-empty"><strong>当天没有记录采集活动。</strong><p>可切换日期查看历史记录。</p></div>'}`;
+    if (updateMarkup(list, html)) {
+      for (const details of list.querySelectorAll("[data-upstream-details]"))
+        details.open = this.expandedDetails.has(details.dataset.upstreamDetails);
       if (focusedAction !== undefined)
         [...this.content.querySelectorAll("[data-upstream-action-key]")].find(button => button.dataset.upstreamActionKey === focusedAction && !button.disabled)?.focus({ preventScroll: true });
       if (focusedLink !== undefined)
@@ -488,7 +494,7 @@ export class UpstreamErrors {
           <pre>${e(record.error || "未记录具体错误")}</pre><span class="upstream-copy-feedback" role="status"></span>
         </div>`).join("") : ""}
         ${[...notices.values()].map(({ record, notice }) => this.notice(record, notice)).join("")}
-        <details data-upstream-details="${e(batch.key)}"${this.expandedDetails.has(batch.key) ? " open" : ""}>
+        <details data-upstream-details="${e(batch.key)}">
           ${sourceDetailsSummary(`来源明细（${sources.length}）`)}
           ${sourceTable(sources, showErrorDetails)}
         </details>
@@ -519,7 +525,7 @@ export class UpstreamErrors {
         ${!item || item.status === "failed" ? `<button type="button" class="reader-tool-btn" data-upstream-action="${notice.stage}" data-upstream-action-key="${e(key)}" data-upstream-record="${record.index}" ${item ? `data-upstream-item="${e(item.item_id)}"` : ""} aria-label="${e(ariaLabel)}" aria-busy="${pending}"${pending ? " disabled" : ""}>${pending ? "正在提交…" : label}</button>` : ""}</div>
       ${translation ? `<div class="muted">${e(reason)}${item ? "其他新闻可继续入库。" : ""}</div>
         ${link ? `<div class="muted">${link}</div>` : ""}
-        ${error ? `<details data-upstream-details="${e(key)}"${this.expandedDetails.has(key) ? " open" : ""}>
+        ${error ? `<details data-upstream-details="${e(key)}">
           ${sourceDetailsSummary("技术详情")}<div class="upstream-log-box"><pre>${e(error)}</pre></div></details>` : ""}`
         : `<div class="muted">${e(error).replace(/\n/g, "<br>")}</div>`}
       ${this.actionFeedback.has(key) ? `<div class="inline-error" role="alert">${e(this.actionFeedback.get(key))}</div>` : ""}

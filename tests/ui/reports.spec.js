@@ -547,6 +547,7 @@ test('尚未结束的日报周报和月报不能提前生成',async({page})=>{
 });
 
 test('按覆盖月份和年份归档，默认展开当期，历史分组分页且轮询保留收折',async({page,request})=>{
+  await page.emulateMedia({reducedMotion:'no-preference'});
   await request.post('/__test/reports',{data:{archive:true}});
   await page.goto('/');await openReports(page);
   const october = page.locator('[data-report-group="2026-10"]'), september = page.locator('[data-report-group="2026-09"]');
@@ -554,8 +555,23 @@ test('按覆盖月份和年份归档，默认展开当期，历史分组分页�
   await expect(september).toHaveAttribute('aria-expanded','false');
   await expect(september).toContainText('35份');
   await expect(page.locator('[data-report-id]:visible')).toHaveCount(3);
-  await september.click();
+  const arrow = await september.locator('svg').elementHandle();
+  const angle = await september.evaluate(button => {
+    const icon = button.querySelector('svg');
+    getComputedStyle(icon).transform;
+    button.focus();
+    button.click();
+    const rotation = icon.getAnimations().find(animation => animation.transitionProperty === 'transform');
+    rotation.pause();
+    rotation.currentTime = rotation.effect.getTiming().duration / 2;
+    const matrix = new DOMMatrixReadOnly(getComputedStyle(icon).transform);
+    rotation.play();
+    return Math.atan2(matrix.b, matrix.a) * 180 / Math.PI;
+  });
+  expect(angle).toBeGreaterThan(0);
+  expect(angle).toBeLessThan(90);
   await expect(page.locator('#report-group-daily-2026-09 [data-report-id]')).toHaveCount(30);
+  await expect(september).toBeFocused();
   await page.locator('[data-report-more="2026-09"]').click();
   await expect(page.locator('#report-group-daily-2026-09 [data-report-id]')).toHaveCount(35);
   await expect(page.locator('[data-report-more]')).toHaveCount(0);
@@ -563,6 +579,7 @@ test('按覆盖月份和年份归档，默认展开当期，历史分组分页�
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
   await expect(september).toHaveAttribute('aria-expanded','false');
   await expect(page.locator('[data-report-id]:visible')).toHaveCount(3);
+  expect(await arrow.evaluate(icon => icon.isConnected)).toBe(true);
   await page.locator('[data-report-kind="weekly"]').click();
   await expect(october).toHaveAttribute('aria-expanded','true');
   await expect(september).toHaveAttribute('aria-expanded','false');
@@ -571,8 +588,11 @@ test('按覆盖月份和年份归档，默认展开当期，历史分组分页�
   await page.locator('[data-report-kind="monthly"]').click();
   await expect(page.locator('[data-report-group="2026"]')).toHaveAttribute('aria-expanded','true');
   await expect(page.locator('[data-report-group="2025"]')).toHaveAttribute('aria-expanded','false');
-  await page.locator('[data-report-group="2025"]').click();
+  const year = page.locator('[data-report-group="2025"]');
+  const yearArrow = await year.locator('svg').elementHandle();
+  await year.click();
   await expect(page.locator('#report-group-monthly-2025 [data-report-id="archive-monthly"]')).toBeVisible();
+  expect(await yearArrow.evaluate(icon => icon.isConnected)).toBe(true);
 });
 
 test('浮层保留阅读位置，日历支持七天范围和月份，Esc分层关闭且外部首次点击不穿透',async({page})=>{

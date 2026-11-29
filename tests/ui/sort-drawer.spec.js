@@ -96,9 +96,11 @@ for (const [theme, scheme] of [['light', 'light'], ['dark', 'dark'], ['system', 
     for (const width of [390, 920, 921, 1279, 1280, 921]) {
       await page.setViewportSize({ width, height: 844 });
       await expect(drawer).toHaveCSS('box-shadow', 'none');
-      await expect(drawer).toHaveJSProperty('inert', width < 1280);
-      if (width === 1280) {
+      await expect(drawer).toHaveJSProperty('inert', width <= 920);
+      if (width > 920) {
         await expect(drawer).toBeInViewport();
+        await expect(drawer).toHaveCSS('width', width >= 1280 ? '248px' : '52px');
+        await expect(page.locator('#openNavBtn')).toBeHidden();
         continue;
       }
       await expect(drawer).not.toBeInViewport();
@@ -113,7 +115,7 @@ for (const [theme, scheme] of [['light', 'light'], ['dark', 'dark'], ['system', 
       await page.locator('.drawer-close-btn').click();
       await expect(drawer).toHaveCSS('box-shadow', 'none');
       await expect(drawer).not.toBeInViewport();
-      if (width === 390 || width === 921) {
+      if (width === 390) {
         await page.screenshot({ path: `.ui-artifacts/drawer-closed-${width}-${theme}-${scheme}.png` });
       }
       await page.locator('#openNavBtn').click();

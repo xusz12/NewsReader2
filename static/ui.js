@@ -1,26 +1,19 @@
 // Keep these boundaries aligned with the responsive rules in style.css.
 export const mobileViewport = matchMedia("(max-width: 920px)");
-function workspaceBreakpoint(limit, className) {
-  const workspace = document.querySelector(".workspace-view");
-  const breakpoint = new EventTarget();
-  function sync() {
-    const matches = workspace.clientWidth <= limit;
-    if (matches === breakpoint.matches) return;
-    breakpoint.matches = matches;
-    document.documentElement.classList.toggle(className, matches);
-    breakpoint.dispatchEvent(new Event("change"));
-  }
-  sync();
-  new ResizeObserver(sync).observe(workspace);
-  return breakpoint;
-}
-export const singlePane = workspaceBreakpoint(920, "single-pane");
-export const drawerNavigation = workspaceBreakpoint(1279, "drawer-navigation");
+export const singlePane = new EventTarget();
+singlePane.matches = mobileViewport.matches;
 // Shared presentation helpers. News, notes and model output are untrusted text.
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [
   ...root.querySelectorAll(selector),
 ];
+const renderedMarkup = new WeakMap();
+export function updateMarkup(element, html) {
+  if (renderedMarkup.get(element) === html) return false;
+  element.innerHTML = html;
+  renderedMarkup.set(element, html);
+  return true;
+}
 export const quoteSourceLabel = (source, paragraph) =>
   source === "conclusion" ? "引用精读结论" : source === "points" ? `引用精读要点${paragraph ? `第 ${paragraph} 条` : ""}` :
     `引用${source === "translated" ? "译文" : "原文"}${paragraph ? `第 ${paragraph} 段` : ""}`;
@@ -238,8 +231,13 @@ export function sourceKey(item) {
     return "other";
   }
 }
-export const sourceBadge = (key) =>
-  `<span class="source-icon-badge ${key === "x" ? "twitter" : escapeHTML(key)}">${{ reuters: "R", bloomberg: "B", techcrunch: "TC", ars: "AT", x: "𝕏" }[key] || "N"}</span>`;
+export function sourceBadge(key) {
+  const symbols = { reuters: "R", bloomberg: "B", techcrunch: "TC", ars: "AT", x: "𝕏" };
+  const name = /^(?:host:|name:)(.+)/u.exec(key)?.[1]?.replace(/^www\./i, "");
+  const initial = name?.match(/[\p{L}\p{N}]/u)?.[0].toLocaleUpperCase();
+  const symbol = Object.hasOwn(symbols, key) ? symbols[key] : initial || "N";
+  return `<span aria-hidden="true" class="source-icon-badge ${key === "x" ? "twitter" : escapeHTML(key)}">${escapeHTML(symbol)}</span>`;
+}
 export function inlineMarkdown(text) {
   return escapeHTML(text)
     .replace(/`([^`]+)`/g, "<code>$1</code>")

@@ -147,18 +147,17 @@ test("工作区按剩余宽度折叠导航和列表，单栏可返回另选新�
   const first = page.locator('#feedCardList .news-card').first();
   await first.locator('.news-card-title').click();
   await open(page);
-  const menu = page.locator("#openNavBtn"), back = page.locator("#mobileReaderBackBtn");
-  await expect(menu).toBeHidden();
+  const nav = page.locator("#leftNavDrawer"), back = page.locator("#mobileReaderBackBtn");
+  await expect(nav).toHaveCSS("width","248px");
   await page.setViewportSize({width:1719,height:900});
-  await expect(menu).toBeVisible();
-  await menu.click();
-  await expect(page.locator("#leftNavDrawer")).toHaveClass(/drawer-open/);
-  await page.keyboard.press("Escape");
+  await expect(nav).toHaveCSS("width","52px");
   await expect(page.locator("#personalAssistantPanel")).toBeVisible();
-  await page.setViewportSize({width:1361,height:900});
+  await page.setViewportSize({width:1100,height:900});
   await expect(back).toBeHidden();
+  await expect(page.locator("#feedColFeed")).toHaveCSS("width","340px");
+  await expect(page.locator("#detailPanelFeed")).toHaveCSS("width","348px");
   await expect(page.locator("#feedColFeed")).toHaveJSProperty("inert",false);
-  await page.setViewportSize({width:1360,height:900});
+  await page.setViewportSize({width:1099,height:900});
   await expect(back).toBeVisible();
   await expect(page.locator("#feedColFeed")).toHaveJSProperty("inert",true);
   await back.click();
@@ -168,13 +167,13 @@ test("工作区按剩余宽度折叠导航和列表，单栏可返回另选新�
   await expect(back).toBeVisible();
   await expect(page.locator("#personalAssistantPanel")).toBeVisible();
   await page.keyboard.press("Control+q");
-  await expect(menu).toBeHidden();
+  await expect(page.locator("#openNavBtn")).toBeHidden();
   await expect(back).toBeHidden();
   await expect(next).toHaveAttribute("aria-current","true");
 });
 
 test("Esc 逐层关闭左侧设置和文章问答，返回单栏列表时保留助手与草稿", async ({page}) => {
-  await page.setViewportSize({width:1280,height:900});
+  await page.setViewportSize({width:1024,height:900});
   await ready(page);
   await page.locator("#feedCardList .news-card-title").first().click();
   await open(page);
@@ -495,14 +494,14 @@ for (const width of [390,1440]) test(`已停止的空回复不会在下一轮重
   await expect(page.locator("#personalAssistantStatus")).toContainText("已停止");
 });
 
-for (const width of [320,390,920,921,1279,1280,1440]) test(`个人助手在主题与屏宽 ${width} 下可操作`,async({page})=>{
+for (const [width,assistantWidth] of [[320,320],[390,390],[920,920],[921,360],[1024,360],[1279,400],[1280,400],[1440,403.2],[1512,423.36],[1720,440]]) test(`个人助手在主题与屏宽 ${width} 下可操作`,async({page})=>{
   await page.setViewportSize({width,height:900});await ready(page);
   for(const [theme,colorScheme] of [["light","light"],["dark","dark"],["system","light"],["system","dark"],["eink","light"]]) {
     await page.emulateMedia({colorScheme});await chooseTheme(page,theme);await open(page);
     const panel=page.locator("#personalAssistantPanel");
     const bounds=await panel.boundingBox();
     expect(bounds.x + bounds.width).toBe(width);
-    expect(bounds.width).toBe(width <= 920 ? width : 440);
+    expect(bounds.width).toBeCloseTo(assistantWidth,1);
     expect(bounds.y).toBe(await page.locator(".topbar").evaluate(el => el.getBoundingClientRect().bottom));
     expect(bounds.y + bounds.height).toBe(900);
     expect(await page.locator(".topbar-right").evaluate(el => el.lastElementChild.id)).toBe("personalAssistantBtn");

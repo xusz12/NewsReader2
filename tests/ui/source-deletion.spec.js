@@ -115,7 +115,7 @@ test('loading is guarded, leaving settings suppresses a late preview, and readin
   await openSettingsItem(page, 'system');
   release();
   await expect(button(page)).toBeEnabled();
-  await expect(page.locator('#settingsDetailTitle')).toHaveText('阅读偏好与维护');
+  await expect(page.locator('#settingsDetailTitle')).toHaveText('通用');
   await expect(dialog(page)).toHaveCount(0);
   expect(reads).toBe(1);
 });

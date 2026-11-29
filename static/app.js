@@ -1,8 +1,8 @@
 import { confirmAction } from "./confirm-dialog.js";
+import { WorkspaceLayout } from "./workspace-layout.js";
 import {
   singlePane,
   mobileViewport,
-  drawerNavigation,
   $,
   $$,
   api,
@@ -41,6 +41,7 @@ import { ItemStateQueue, ReadBatchWriter } from "./item-state.js";
 import { readLaterPending, readLaterState } from "./read-later.js";
 import { keyboard } from "./keyboard-shortcuts.js";
 
+const layout = new WorkspaceLayout();
 const state = {
   collection: "feed",
   filter: "unread",
@@ -175,6 +176,7 @@ const settings = new SettingsPanel({
   },
   onViewChange: () => {
     resetDetailSwipe();
+    layout.sync({restorePanels:true});
     syncMobileLayers();
     if (state.collection === "reports") {
       if (settings.open) reports.deactivate();
@@ -275,6 +277,7 @@ function updateResearchNotes(id, result) {
 }
 const personalAssistant = new PersonalAssistant({
   onLayoutChange: () => {
+    layout.sync();
     closeNav();
     syncMobileLayers();
     trackFeedReading();
@@ -939,12 +942,21 @@ const countsAreCurrent = snapshot => snapshot.clean && !stateWrites.pending.size
 
 function renderNavCounts() {
   if (!navSummary) return;
-  const topicsUnseen = Math.max(0, Number(navSummary.topics_unseen) || 0);
-  $("#topicsNavBadge").hidden = topicsUnseen === 0;
-  $("#topicsNavBadge").textContent = topicsUnseen > 99 ? "99+" : topicsUnseen || "";
-  $("#navTopicsBtn").setAttribute("aria-label", topicsUnseen ? `主题追踪，${topicsUnseen} 个主题有更新` : "主题追踪");
-  $("#unreadBadge").textContent = navSummary.feed_unread || "";
-  $("#readLaterNavBadge").textContent = navSummary.read_later_unread || "";
+  for (const [id, value, unit, updates] of [
+    ["unreadBadge", navSummary.feed_unread, "条未浏览", true],
+    ["readLaterNavBadge", navSummary.read_later_unread, "条待阅读", true],
+    ["topicsNavBadge", navSummary.topics_unseen, "个主题有更新", true],
+    ["starredNavBadge", navSummary.favorites, "条收藏", false],
+  ]) {
+    const badge = document.getElementById(id), button = badge.closest("button");
+    const count = Math.max(0, Number(value) || 0);
+    badge.hidden = count === 0;
+    badge.textContent = id === "topicsNavBadge" && count > 99 ? "99+" : count || "";
+    button.classList.toggle("has-updates", updates && count > 0);
+    const label = labels[button.dataset.collection];
+    button.title = count ? `${label}，${count} ${unit}` : label;
+    button.setAttribute("aria-label", button.title);
+  }
   for (const [id, count, label] of [
     ["mobUnreadBadge", navSummary.feed_unread, "新闻流"],
     ["mobReadLaterBadge", navSummary.read_later_unread, "稍后再看"],
@@ -955,7 +967,6 @@ function renderNavCounts() {
     badge.textContent = unread > 99 ? "99+" : unread || "";
     badge.closest("button").setAttribute("aria-label", unread ? `${label}，${unread} 条未读` : label);
   }
-  $("#starredNavBadge").textContent = navSummary.favorites || "";
   state.favoritesTotal = navSummary.favorites;
   renderFavoritesAction();
 }
@@ -1131,18 +1142,21 @@ function renderSources() {
   const groups = sourceGroups.length ? sourceGroups : settings.saved?.feed_source_subkeys?.groups || [];
   const sourceCounts = sourceCountsByCollection.get(state.collection) || [];
   const showCount = ["feed", "read_later", "favorites"].includes(state.collection) && sourceCountsByCollection.has(state.collection);
-  const badge = count => showCount && count > 0 ? `<span class="nav-badge">${count}</span>` : "";
   const counts = new Map(sourceCounts.map(source => [source.key, source]));
   const sources = groups.map(group => counts.get(group.source_key) || { key: group.source_key, label: group.label, count: 0 });
   for (const source of sourceCatalogByCollection.get(state.collection) || [])
     if (!sources.some(item => item.key === source.key)) sources.push({ ...source, count: counts.get(source.key)?.count || 0 });
-  $("#sourceFilters").innerHTML =
-    `<div class="source-row"><button class="source-filter-button ${state.source === "all" ? "selected" : ""}" type="button" data-source="all"><span class="source-row-info"><span class="source-icon-badge all-sources">${icon("sources")}</span><span>全部来源</span></span>${badge(sourceCounts.reduce((n, s) => n + s.count, 0))}</button></div>` +
-    sources
-      .map((source) => {
-        return `<div class="source-row"><button class="source-filter-button ${state.source === source.key ? "selected" : ""}" type="button" data-source="${e(source.key)}"><span class="source-row-info">${sourceBadge(source.key)}<span>${e(source.label)}</span></span>${badge(source.count)}</button></div>`;
-      })
-      .join("");
+  sources.unshift({key: "all", label: "全部来源", count: sourceCounts.reduce((n, s) => n + s.count, 0)});
+  const list = $("#sourceFilters");
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.source : null;
+  list.innerHTML = sources.map(({key, label, count}) => {
+    const name = e(showCount ? `${label}，${count} 条新闻` : label);
+    const selected = state.source === key;
+    const mark = key === "all" ? `<span class="source-icon-badge all-sources" aria-hidden="true">${icon("sources")}</span>` : sourceBadge(key);
+    const badge = showCount && count > 0 ? `<span class="nav-badge">${count}</span>` : "";
+    return `<div class="source-row"><button class="source-filter-button ${selected ? "selected" : ""}" type="button" data-source="${e(key)}" title="${name}" aria-label="${name}" aria-pressed="${selected}"><span class="source-row-info">${mark}<span>${e(label)}</span></span>${badge}</button></div>`;
+  }).join("");
+  if (focused) list.querySelector(`[data-source="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
 }
 function switchCollection(collection, { restoreReader = true } = {}) {
   if (!labels[collection]) return;
@@ -1873,7 +1887,8 @@ for (const panel of $$("#detailPanelFeed, #detailPanelIdeas, #detailPanelSummari
     if (!canSwipeDetail(panel) || event.touches.length !== 1 ||
         event.target.closest('input,textarea,select,button,a,[contenteditable="true"],#agentDock,.topic-timeline')) return;
     const touch = event.touches[0];
-    if (touch.clientX > 40) return;
+    const edge = touch.clientX - panel.getBoundingClientRect().left;
+    if (edge < 0 || edge > 40) return;
     detailSwipe = { panel, id: touch.identifier, x: touch.clientX, y: touch.clientY, dx: 0, dy: 0, horizontal: false };
   }, { passive: true });
   panel.addEventListener("touchmove", event => {
@@ -1896,7 +1911,7 @@ for (const panel of $$("#detailPanelFeed, #detailPanelIdeas, #detailPanelSummari
     event.preventDefault();
     detailSwipe.dx = dx;
     detailSwipe.dy = dy;
-    const offset = Math.max(0, Math.min(dx, innerWidth * 0.9));
+    const offset = Math.max(0, Math.min(dx, panel.clientWidth * 0.9));
     panel.style.transition = "none";
     panel.style.transform = `translateX(${offset}px)`;
   }, { passive: false });
@@ -1912,9 +1927,9 @@ for (const panel of $$("#detailPanelFeed, #detailPanelIdeas, #detailPanelSummari
   }, { passive: true });
   panel.addEventListener("touchcancel", resetDetailSwipe, { passive: true });
 }
-singlePane.addEventListener("change", () => {
+singlePane.addEventListener("change", event => {
   resetDetailSwipe();
-  if (singlePane.matches && !mobileViewport.matches && personalAssistant.open) {
+  if (singlePane.matches && !mobileViewport.matches && !event.detail.restorePanels) {
     if (settings.open) {
       $("#feedView").classList.add("settings-detail-active");
     } else {
@@ -1930,14 +1945,20 @@ singlePane.addEventListener("change", () => {
   syncMobileLayers();
 });
 function openNav() {
+  if (!mobileViewport.matches) return;
   $("#leftNavDrawer").inert = false;
   $("#leftNavDrawer").classList.add("drawer-open");
   $("#navDrawerBackdrop").classList.add("active");
+  $("#openNavBtn").setAttribute("aria-expanded", "true");
+  $(".drawer-close-btn").focus({preventScroll:true});
 }
 function closeNav() {
-  $("#leftNavDrawer").inert = drawerNavigation.matches;
+  const nav = $("#leftNavDrawer");
+  if (mobileViewport.matches && nav.contains(document.activeElement)) $("#openNavBtn").focus({preventScroll:true});
+  nav.inert = mobileViewport.matches;
   $("#leftNavDrawer").classList.remove("drawer-open");
   $("#navDrawerBackdrop").classList.remove("active");
+  $("#openNavBtn").setAttribute("aria-expanded", "false");
 }
 function shortcutsDialog(open) {
   const dialog = $("#shortcutsModal");
@@ -1975,8 +1996,6 @@ document.addEventListener("click", (event) => {
     closeNav();
     loadFeed();
   }
-  if (button?.dataset.sourceToggle)
-    busy(button, () => settings.toggleSourceGroup(button.dataset.sourceToggle));
   if (button?.dataset.state && button.closest("#feedCardList, #detailPanelFeed .detail-toolbar")) {
     const id = button.closest("[data-id]")?.dataset.id;
     toggleState(
@@ -2205,9 +2224,13 @@ window.addEventListener("beforeunload", (event) => {
   }
 });
 $("#navFeedBtn").setAttribute("aria-current", "page");
+for (const button of $$(".nav-item[data-collection]")) {
+  button.title = labels[button.dataset.collection];
+  button.setAttribute("aria-label", button.title);
+}
 closeNav();
 syncMobileLayers();
-drawerNavigation.addEventListener("change", closeNav);
+mobileViewport.addEventListener("change", closeNav);
 singlePane.addEventListener("change", () => {
   if (singlePane.matches || settings.open) return;
   if (state.collection === "reports") {
