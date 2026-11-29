@@ -391,10 +391,11 @@ test('OpenCode Go 订阅 filtered catalog and 429 reason preserve model drafts',
 test('service help and feature defaults open from API connections without saving other drafts', async ({page, request}) => {
   await setup(page, request);
   await expect(page.locator('[data-api-usage]')).toHaveCount(0);
-  await page.locator('#settingsHelpBtn').click();
+  await openSettingsItem(page,'help');
+  await page.locator('#help-services-api').click();
   await expect(page.locator('#help-services-api-content')).toBeVisible();
-  await expect(page.locator('#help-services-api-content')).toContainText('Pi 后备');
-  await page.locator('#settingsHelpBtn').click();
+  await expect(page.locator('#help-services-api-content')).toContainText('翻译后备按所选的 Pi 或 DSH');
+  await openSettingsItem(page,'deepseek');
   await expect(page.locator('#settingsDetailTitle')).toHaveText('API 与运行环境');
   await openSettingsItem(page,'translation');
   await page.locator('#apiFeatureSettingsBtn').click();
@@ -476,7 +477,7 @@ test('translation preference and fallback switches preserve both models and pers
   await expect(page.locator('#translationRouteDescription')).toContainText('OpenCode Go 订阅 → DeepSeek → Pi');
   await expect(card(page,'deepseek').locator('input[name]')).toHaveValue('deepseek-saved');
   await expect(card(page,'opencode-go').locator('input[name]')).toHaveValue('opencode-go-saved');
-  await page.getByRole('switch', {name:'API 均失败后尝试 Pi',exact:true}).uncheck();
+  await page.getByRole('switch', {name:'API 均失败后使用后备运行时',exact:true}).uncheck();
   await expect(page.locator('#translationRouteDescription')).toHaveText('调用顺序：OpenCode Go 订阅 → DeepSeek。');
   await openSettingsItem(page,'deepseek');
   await card(page,'jev').locator('input[name]').fill('jev-independent');

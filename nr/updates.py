@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import sqlite3
 import ssl
 import subprocess
 import sys
 import threading
 import time
 import uuid
-from urllib.error import HTTPError, URLError
+from contextlib import closing
+from datetime import datetime
+from http.client import HTTPException
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 
 import certifi
 from flask import jsonify, request
@@ -28,6 +33,7 @@ from updater import (
 )
 
 
+BEIJING = ZoneInfo("Asia/Shanghai")
 UPDATE_CHECK_TTL = 300
 UPDATE_TOKEN_TTL = 600
 RELEASE_NOTE_HEADING_RE = re.compile(r"^###\s+(?P<date>\d{4}-\d{2}-\d{2})\s+—\s+(?P<title>.+?)\s*$")
@@ -46,7 +52,8 @@ def categorize_release_note(title: str) -> str:
 def _stable_version(tag: object) -> tuple[int, ...] | None:
     if not isinstance(tag, str) or not re.fullmatch(r"v\d+(?:\.\d+){2,3}", tag):
         return None
-    return tuple(int(part) for part in tag[1:].split("."))
+    parts = tuple(int(part) for part in tag[1:].split("."))
+    return parts + (0,) * (4 - len(parts))
 
 
 class Updates:
@@ -57,6 +64,7 @@ class Updates:
         self.check_url = github_tags_url(UPDATE_REPOSITORY_URL)
         self.check_lock = threading.Lock()
         self.check_cache = None
+        self.daily_thread = None
         self.tokens = {}
         self.launch_lock = threading.Lock()
         self.process = None
@@ -157,6 +165,88 @@ class Updates:
         return {"managed_launcher": managed, "can_update": not blockers,
                 "blockers": blockers, "worktree": state}
 
+    def _check_tags(self):
+        stable = []
+        # Some macOS Python installs have no default CA bundle. Add trusted
+        # public roots while retaining system / SSL_CERT_FILE certificates.
+        context = ssl.create_default_context()
+        context.load_verify_locations(cafile=certifi.where())
+        # Do not assume the API order matches numeric versions. Read all pages.
+        for page in range(1, 11):
+            req = Request(self.check_url + f"&page={page}", headers={
+                "Accept": "application/vnd.github+json", "User-Agent": "news-reader-updater"})
+            with urlopen(req, timeout=8, context=context) as response:
+                tags = json.loads(response.read().decode("utf-8"))
+            if not isinstance(tags, list):
+                raise ValueError("invalid_update_manifest")
+            for item in tags:
+                if not isinstance(item, dict):
+                    continue
+                tag = item.get("name")
+                parsed = _stable_version(tag)
+                commit = ((item.get("commit") or {}).get("sha") if isinstance(item.get("commit"), dict) else "")
+                if parsed and isinstance(commit, str) and re.fullmatch(r"[0-9a-fA-F]{40}", commit):
+                    stable.append({"tag": tag, "version": tag, "commit": commit.lower(),
+                                   "numeric": parsed})
+            if len(tags) < 100:
+                break
+        else:
+            raise ValueError("too_many_update_tags")
+        latest = max(stable, key=lambda item: item["numeric"], default=None)
+        checked_at = time.time()
+        day = datetime.fromtimestamp(checked_at, BEIJING).date().isoformat()
+        with closing(self.db.connect()) as conn, conn:
+            conn.execute("""
+                INSERT INTO application_update_checks(repository, attempt_day, checked_at, latest_version)
+                VALUES (?,?,?,?) ON CONFLICT(repository) DO UPDATE SET
+                attempt_day=max(attempt_day, excluded.attempt_day), checked_at=excluded.checked_at,
+                latest_version=excluded.latest_version
+                WHERE checked_at IS NULL OR checked_at <= excluded.checked_at
+            """, (UPDATE_REPOSITORY_URL, day, checked_at, latest["version"] if latest else None))
+        self.check_cache = {"checked_at": checked_at, "repository": UPDATE_REPOSITORY_URL, "latest": latest}
+
+    def check_daily(self):
+        if not self.check_url:
+            return
+        with self.check_lock:
+            day = datetime.fromtimestamp(time.time(), BEIJING).date().isoformat()
+            with closing(self.db.connect()) as conn, conn:
+                claimed = conn.execute("""
+                    INSERT INTO application_update_checks(repository, attempt_day) VALUES (?,?)
+                    ON CONFLICT(repository) DO UPDATE SET attempt_day=excluded.attempt_day
+                    WHERE attempt_day < excluded.attempt_day
+                """, (UPDATE_REPOSITORY_URL, day)).rowcount
+            if claimed:
+                self._check_tags()
+
+    def _daily_loop(self):
+        while True:
+            try:
+                self.check_daily()
+            except (OSError, ValueError, HTTPException, sqlite3.Error) as error:
+                logging.getLogger(__name__).warning("每日版本检查失败：%s", error)
+            time.sleep(300)
+
+    def start(self):
+        with self.launch_lock:
+            if self.check_url and not (self.daily_thread and self.daily_thread.is_alive()):
+                self.daily_thread = threading.Thread(target=self._daily_loop, name="daily-update-check", daemon=True)
+                self.daily_thread.start()
+
+    def notice(self, seen=None):
+        row = None
+        if self.check_url:
+            with closing(self.db.connect()) as conn, conn:
+                if seen:
+                    conn.execute("""UPDATE application_update_checks SET seen_version=?
+                        WHERE repository=? AND latest_version=?""", (seen, UPDATE_REPOSITORY_URL, seen))
+                row = conn.execute("""SELECT latest_version, seen_version FROM application_update_checks
+                    WHERE repository=?""", (UPDATE_REPOSITORY_URL,)).fetchone()
+        version = row["latest_version"] if row else None
+        current = _stable_version(self._version_manifest()["version"]) or (0,)
+        available = bool(version and (_stable_version(version) or ()) > current)
+        return {"available": available, "latest_version": version, "unseen": available and version != row["seen_version"]}
+
     def _fetch_update_check(self, *, force: bool = False) -> dict:
         now = time.time()
         current = self._version_manifest()["version"]
@@ -173,38 +263,9 @@ class Updates:
                       and self.check_cache.get("repository") == UPDATE_REPOSITORY_URL
                       and now - self.check_cache.get("checked_at", 0) < UPDATE_CHECK_TTL)
             if not cached:
-                stable = []
-                # Some macOS Python installs have no default CA bundle. Add trusted
-                # public roots while retaining system / SSL_CERT_FILE certificates.
-                context = ssl.create_default_context()
-                context.load_verify_locations(cafile=certifi.where())
-                # Do not assume the API order matches numeric versions. Read all pages.
-                for page in range(1, 11):
-                    req = Request(self.check_url + f"&page={page}", headers={
-                        "Accept": "application/vnd.github+json", "User-Agent": "news-reader-updater"})
-                    with urlopen(req, timeout=8, context=context) as response:
-                        tags = json.loads(response.read().decode("utf-8"))
-                    if not isinstance(tags, list):
-                        raise ValueError("invalid_update_manifest")
-                    for item in tags:
-                        if not isinstance(item, dict):
-                            continue
-                        tag = item.get("name")
-                        parsed = _stable_version(tag)
-                        commit = ((item.get("commit") or {}).get("sha") if isinstance(item.get("commit"), dict) else "")
-                        if parsed and isinstance(commit, str) and re.fullmatch(r"[0-9a-fA-F]{40}", commit):
-                            stable.append({"tag": tag, "version": tag, "commit": commit.lower(),
-                                           "numeric": parsed + (0,) * (4 - len(parsed))})
-                    if len(tags) < 100:
-                        break
-                else:
-                    raise ValueError("too_many_update_tags")
-                latest = max(stable, key=lambda item: item["numeric"], default=None)
-                self.check_cache = {"checked_at": time.time(), "repository": UPDATE_REPOSITORY_URL,
-                                      "latest": latest}
+                self._check_tags()
             latest = self.check_cache["latest"]
             current_numeric = _stable_version(current) or (0,)
-            current_numeric += (0,) * (4 - len(current_numeric))
             available = bool(latest and latest["numeric"] > current_numeric)
             status = ("no_releases" if latest is None else "update_available" if available
                       else "ahead" if latest["numeric"] < current_numeric else "up_to_date")
@@ -252,7 +313,7 @@ def register(app, db, updates):
     def api_update_check():
         try:
             payload = updates._fetch_update_check(force=request.args.get("force") == "1")
-        except (OSError, ValueError, HTTPError, URLError, TimeoutError) as exc:
+        except (OSError, ValueError, HTTPException, sqlite3.Error) as exc:
             return jsonify({"ok": False, "error": "update_check_failed", "detail": preferences.trim_settings_error(exc)}), 502
         if not payload.get("enabled") or not payload.get("available") or not payload.get("can_update"):
             return jsonify(payload)
@@ -266,6 +327,16 @@ def register(app, db, updates):
                 updates.tokens.pop(next(iter(updates.tokens)))
             updates.tokens[token] = {"expires_at": now + UPDATE_TOKEN_TTL, "payload": payload}
         return jsonify({**payload, "check_token": token, "token_expires_in": UPDATE_TOKEN_TTL})
+
+    @app.route("/api/update/notice", methods=["GET", "POST"])
+    def api_update_notice():
+        seen = None
+        if request.method == "POST":
+            body = request.get_json(silent=True)
+            seen = body.get("version") if isinstance(body, dict) else None
+            if not _stable_version(seen):
+                return jsonify(ok=False, error="invalid_version"), 400
+        return jsonify(ok=True, **updates.notice(seen)), 200, {"Cache-Control": "no-store"}
 
     @app.get("/api/update/status")
     def api_update_status():

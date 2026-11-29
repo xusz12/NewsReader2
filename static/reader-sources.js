@@ -1,4 +1,4 @@
-import { escapeHTML as e, safeURL, icon } from "./ui.js";
+import { escapeHTML as e, safeURL, icon, renderDisclosureChevron } from "./ui.js";
 
 export function sourceURL(value) {
   try {
@@ -60,7 +60,7 @@ export function bindSourceGroups(scrollArea) {
 }
 
 export function sourceDetailsSummary(label) {
-  return `<summary class="reader-tool-btn reader-sources-summary">${e(label)}<svg class="reader-source-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>`;
+  return `<summary class="reader-tool-btn reader-sources-summary">${e(label)}${renderDisclosureChevron("reader-source-chevron")}</summary>`;
 }
 
 export function readerSources(sources, {className = "", name = "", label = "来源", dateLabel,

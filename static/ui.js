@@ -183,6 +183,7 @@ const paths = {
   sources: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   send: '<path d="M12 20V4m-7 7 7-7 7 7"/>',
   arrowDown: '<path d="M12 4v16m-7-7 7 7 7-7"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor"/>',
   trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
   read: '<polyline points="20 6 9 17 4 12"/>',
@@ -202,6 +203,14 @@ const paths = {
 };
 export const icon = (name) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">${paths[name] || paths.note}</svg>`;
+
+export function renderDisclosureChevron(className = "", direction = "down") {
+  const right = direction === "right";
+  const classes = ["disclosure-chevron", className, right && "disclosure-chevron--right"].filter(Boolean).join(" ");
+  const path = right ? "m9 5 7 7-7 7" : "m6 9 6 6 6-6";
+  return `<svg class="${escapeHTML(classes)}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="${path}"/></svg>`;
+}
+
 export function bindAgentWindowSize(panel, button, onResize) {
   function render() {
     const maximized = panel.classList.contains("maximized");

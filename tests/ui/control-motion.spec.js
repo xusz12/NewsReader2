@@ -121,6 +121,65 @@ for (const mode of ["标准动效", "减少动态效果", "墨水屏"]) {
   });
 }
 
+test("个人助手三项标签可用键盘跨项滑动，滑块、焦点和面板同步", async ({page}) => {
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.goto("/");
+  await page.locator("#personalAssistantBtn").click();
+  await page.locator("#personalAssistantSettingsBtn").click();
+  const tabs = page.getByRole("tablist", {name:"个人助手设置"});
+  const first = tabs.getByRole("tab", {name:"通用"});
+  const last = tabs.getByRole("tab", {name:"提醒"});
+  await expect(first).toBeFocused();
+  const result = await tabs.evaluate(group => {
+    const [first, , last] = group.querySelectorAll('[role="tab"]');
+    const slide = window.sampleTransition(group, "transform", () => {
+      first.dispatchEvent(new KeyboardEvent("keydown", {key:"End", bubbles:true}));
+    }, () => window.sliderOffset(group));
+    const distance = last.getBoundingClientRect().left - first.getBoundingClientRect().left;
+    const width = parseFloat(getComputedStyle(group, "::before").width);
+    return {slide, distance, width, buttonWidth:last.getBoundingClientRect().width};
+  });
+  expect(result.slide.duration).toBe(200);
+  expect(result.slide.before).toBe(0);
+  expect(result.slide.middle).toBeGreaterThan(0);
+  expect(result.slide.middle).toBeLessThan(result.distance);
+  expect(result.slide.end).toBeCloseTo(result.distance, 1);
+  expect(result.width).toBeCloseTo(result.buttonWidth, 1);
+  await expect(last).toBeFocused();
+  await expect(tabs.getByRole("tab", {selected:true})).toHaveText("提醒");
+  await expect(page.getByRole("tabpanel", {name:"提醒"})).toBeVisible();
+  await expect(first).toHaveAttribute("tabindex", "-1");
+  await last.press("Home");
+  await expect(first).toBeFocused();
+  await expect(page.getByRole("tabpanel", {name:"通用"})).toBeVisible();
+});
+
+test("设置目录按钮与原生详情的展开箭头共用时长并保持各自朝向", async ({page}) => {
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.goto("/");
+  await openSettings(page);
+  const directory = page.locator('[data-settings-page="services"]');
+  const summary = page.locator("details[data-api-provider]:not([open]) > summary").first();
+  for (const [trigger, degrees] of [[directory, 90], [summary, 180]]) {
+    await expect(trigger).toBeVisible();
+    const sample = await trigger.evaluate(node => {
+      const arrow = node.querySelector(".disclosure-chevron");
+      const angle = () => {
+        const transform = getComputedStyle(arrow).transform;
+        if (transform === "none") return 0;
+        const matrix = new DOMMatrixReadOnly(transform);
+        return Math.abs(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI);
+      };
+      return window.sampleTransition(arrow, "transform", () => node.click(), angle);
+    });
+    expect(sample.duration).toBe(120);
+    expect(sample.before).toBe(0);
+    expect(sample.middle).toBeGreaterThan(0);
+    expect(sample.middle).toBeLessThan(degrees);
+    expect(sample.end).toBeCloseTo(degrees);
+  }
+});
+
 test("帮助展开中途反向操作，回到帮助页时直接呈现保存的展开项", async ({page}) => {
   await page.emulateMedia({reducedMotion:"no-preference"});
   await page.goto("/");

@@ -47,13 +47,70 @@ export class UpdatePanel {
     this.runId = storage(RUN_KEY, "");
     this.message = "";
     this.resultState = "idle";
+    this.noticeSequence = 0;
+    this.resultObserver = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.target === this.conclusion && entry.isIntersecting)) this.acknowledgeVisible();
+    });
+    const sync = () => {
+      if (!document.hidden && !this.acknowledgeVisible()) void this.syncNotice();
+    };
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    setInterval(sync, 60000);
+    sync();
+  }
+  async syncNotice(seen) {
+    if (this.acknowledging || (!seen && (this.readingNotice || this.checking))) return;
+    const seq = ++this.noticeSequence;
+    if (seen) this.acknowledging = seen;
+    else this.readingNotice = true;
+    try {
+      const notice = await request("/api/update/notice", seen ? {method:"POST", body:{version:seen}} : {});
+      if (seq !== this.noticeSequence) return;
+      this.notice = notice;
+      if (seen === this.pendingVersion) this.pendingVersion = null;
+      this.renderNotice();
+    } catch {} finally {
+      if (seen) this.acknowledging = null;
+      else this.readingNotice = false;
+    }
+  }
+  renderNotice() {
+    const notice = this.notice;
+    const label = notice?.available ? `有新版本 ${notice.latest_version}` : "";
+    for (const dot of document.querySelectorAll("[data-update-dot]")) {
+      dot.textContent = notice?.unseen ? "1" : "";
+      if (notice?.unseen) dot.parentElement.setAttribute("aria-description", label);
+      else dot.parentElement.removeAttribute("aria-description");
+    }
+    const check = $("#checkUpdateBtn");
+    if (!check) return;
+    check.classList.toggle("update-available", !!notice?.available);
+    if (label) check.setAttribute("aria-description", label);
+    else check.removeAttribute("aria-description");
+    check.title = label;
+  }
+  acknowledgeVisible() {
+    if (!this.pendingVersion || document.hidden || !document.hasFocus() || !this.conclusion?.getClientRects().length ||
+        this.conclusion.closest("[inert]") || !this.conclusion.textContent.includes(this.pendingVersion)) return false;
+    const bounds = this.conclusion.getBoundingClientRect();
+    const viewport = this.conclusion.closest(".settings-main").getBoundingClientRect();
+    if (bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) return false;
+    void this.syncNotice(this.pendingVersion);
+    return true;
   }
   result(message, state, explanation = "", checkedAt = null) {
     this.message = message; this.resultState = state;
     this.explanation = explanation; this.checkedAt = checkedAt;
   }
   render() {
+    this.renderNotice();
     if (!$("#updateResult")) return;
+    if (this.conclusion !== $("#updateConclusion")) {
+      this.resultObserver.disconnect();
+      this.conclusion = $("#updateConclusion");
+      this.resultObserver.observe(this.conclusion);
+    }
     $("#updateResult").hidden = !this.message;
     $("#updateConclusion").textContent = this.message;
     $("#updateExplanation").textContent = this.explanation || "";
@@ -99,12 +156,18 @@ export class UpdatePanel {
     if (this.running || this.checking || this.runId) return;
     this.sequence++;
     this.checking = true;
+    ++this.noticeSequence;
+    this.pendingVersion = null;
     this.data = null;
     this.result("正在检查最新稳定版本…", "checking");
     this.render();
     try {
       const data = this.data = await request("/api/update/check?force=1");
       this.version = { version: data.current_version, repository: data.repository };
+      const version = data.latest?.version;
+      this.pendingVersion = data.available ? version : null;
+      this.notice = {available:data.available, latest_version:version,
+        unseen:data.available && (this.notice?.latest_version !== version || this.notice.unseen)};
       const canUpdate = data.can_update && data.check_token && !data.blockers?.length;
       const details = (data.blockers || []).map(explain).join("\n");
       if (data.enabled === false) this.result("在线更新未启用", "blocked", data.message, data.checked_at);
@@ -121,6 +184,7 @@ export class UpdatePanel {
     } finally {
       this.checking = false;
       this.render();
+      this.acknowledgeVisible();
     }
   }
   async apply() {
@@ -182,6 +246,8 @@ export class UpdatePanel {
                   continue;
                 }
                 this.version = version;
+                this.pendingVersion = null;
+                await this.syncNotice();
                 this.refreshReady = version.version !== $(".brand-version").textContent;
                 if (this.refreshReady) this.message += " 点击「刷新使用新版本」加载最新界面。";
               }

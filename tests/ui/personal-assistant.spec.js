@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { chooseTheme, answerConfirm, openSettings, openSettingsItem } from "./helpers.js";
+import { chooseTheme, answerConfirm, openSettings } from "./helpers.js";
 
 test.beforeEach(async ({request}) => {
   await request.post("/__test/personal-assistant", {data:{reset:true}});
@@ -14,6 +14,7 @@ async function ready(page) {
 async function open(page, name="测试助手") {
   const trigger = page.locator("#personalAssistantBtn");
   if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
+  if (await page.locator("[data-personal-back]").isVisible()) await page.locator("[data-personal-back]").click();
   await expect(page.locator("#personalAssistantPanel")).toBeVisible();
   await expect(page.locator("#personalAssistantName")).toHaveText(name);
   await expect(page.locator("#personalAssistantStatus")).not.toContainText("正在读取");
@@ -25,10 +26,9 @@ async function send(page, text) {
   await expect(page.locator("#personalAssistantStatus")).toContainText("本轮已完成");
 }
 async function openAssistantSettings(page, name="测试助手") {
-  if (await page.locator("#feedView").evaluate(view => view.inert)) await page.locator("#personalAssistantBtn").click();
-  await openSettings(page);
-  await openSettingsItem(page, "personal-assistant");
-  await expect(page.locator("#settingsDetailTitle")).toHaveText("研读与助手");
+  if (await page.locator("#personalAssistantBtn").getAttribute("aria-expanded") !== "true") await page.locator("#personalAssistantBtn").click();
+  await page.locator("#personalAssistantSettingsBtn").click();
+  await expect(page.getByRole("tab",{name:"通用"})).toHaveAttribute("aria-selected","true");
   await expect(page.locator('[data-personal-field="name"]')).toHaveValue(name);
 }
 
@@ -104,7 +104,18 @@ for (const width of [390,1440]) test(`翻看旧对话时保留位置，浮动按
   await expect(page.locator("#personalAssistantStatus")).toHaveText("正在整理上下文");
   await stream.evaluate(el => {el.scrollTop = 0;});
   await expect(jump).toBeVisible();
+  const input = page.locator("#personalAssistantInput");
+  await input.fill("留给下一轮的草稿");
+  await page.locator("#personalAssistantSettingsBtn").click();
+  await expect(page.getByRole("tab",{name:"通用"})).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab",{name:"工作区"})).toBeFocused();
   await request.post("/__test/personal-assistant",{data:{mode:"success"}});
+  await expect.poll(async () => (await (await request.get("/api/personal-assistant/reply-notice")).json()).unread_job_id).toBeTruthy();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.locator("#personalAssistantDot")).toBeVisible();
+  await page.locator("[data-personal-back]").click();
+  await expect(input).toHaveValue("留给下一轮的草稿");
   await expect(page.locator("#personalAssistantStatus")).toContainText("本轮已完成");
   expect(await stream.evaluate(el => el.scrollTop)).toBe(0);
   const notice = async () => (await (await request.get("/api/personal-assistant/reply-notice")).json()).unread_job_id;
@@ -184,9 +195,13 @@ test("Esc 逐层关闭左侧设置和文章问答，返回单栏列表时保留�
 
   await openAssistantSettings(page);
   await expect(panel).toBeVisible();
+  await expect(input).toBeHidden();
+  await page.locator('[data-personal-field="name"]').press("Escape");
+  await expect(input).toBeVisible();
+  await openSettings(page);
   await input.press("Escape");
   await expect(workspace).toHaveClass(/settings-active/);
-  await page.locator('[data-personal-field="name"]').press("Escape");
+  await page.locator("#settingsListTitle").press("Escape");
   await expect(workspace).not.toHaveClass(/settings-active/);
   await expect(workspace).toHaveClass(/mobile-reader-active/);
   await expect(panel).toBeVisible();
@@ -241,7 +256,7 @@ for (const width of [390,1440]) test(`首次未命名即可开始讨论，之后
   await expect(name).toHaveValue("");
   await expect(page.locator("#personalSettingsStatus")).not.toContainText("名字不能为空");
   await name.fill("我取的名字");
-  await page.getByRole("button",{name:"保存本页",exact:true}).click();
+  await page.getByRole("button",{name:"保存",exact:true}).click();
   await expect(page.locator("#personalSettingsStatus")).toHaveText("个人助手已保存");
   await open(page,"我取的名字");
   await expect(page.locator("#personalAssistantInput")).toBeEnabled();
@@ -266,6 +281,7 @@ test("独立讨论跨新闻、重载保留，自动记忆可查看修改删除",
   await expect(page.locator("#personalAssistantMessages")).toContainText("查看最近的新闻");
   await expect(page.locator("#personalAssistantMessages")).toContainText("而不是只看当天价格");
   await openAssistantSettings(page);
+  await page.getByRole("tab",{name:"工作区"}).click();
   await page.getByRole("combobox",{name:"记忆文件",exact:true}).click();
   await page.getByRole("option",{name:"关注方向",exact:true}).click();
   const editor=page.getByRole("textbox",{name:"记忆内容"});
@@ -289,7 +305,7 @@ test("名字与 runtime 独立保存，原有模型设置不被改动", async ({
   await page.locator("#personalAssistantSettings").getByRole("combobox",{name:"Runtime",exact:true}).click();
   await page.getByRole("option",{name:"Codex",exact:true}).click();
   await expect(page.locator('[data-personal-field="codex.profile"], [data-personal-field="codex.provider"], input[name="personal.codex.model"]')).toHaveCount(0);
-  await page.getByRole("button",{name:"保存本页",exact:true}).click();
+  await page.getByRole("button",{name:"保存",exact:true}).click();
   await expect(page.locator("#personalSettingsStatus")).toHaveText("个人助手已保存");
   await expect(page.locator("#personalAssistantPanel")).toBeVisible();
   await expect(page.locator("#personalAssistantName")).toHaveText("望远");
@@ -510,18 +526,50 @@ for (const [width,assistantWidth] of [[320,320],[390,390],[920,920],[921,360],[1
     await expect(page.locator("#personalAssistantInput")).toBeVisible();
     const input=page.locator("#personalAssistantInput");
     await input.fill("正在整理的草稿");
-    await expect(panel.locator(".agent-header button")).toHaveCount(0);
+    await expect(panel.getByRole("button",{name:"个人助手设置",exact:true})).toBeVisible();
     if (width > 920) {
       expect(await page.locator(".workspace-view").evaluate(el=>el.getBoundingClientRect().right)).toBe(bounds.x);
     } else {
       expect(await page.locator("#feedView").evaluate(el=>el.inert)).toBe(true);
     }
     await expect(input).toHaveValue("正在整理的草稿");
-    if(width===390||width===1440) await page.screenshot({path:`.ui-artifacts/personal-${width}-${theme}-${colorScheme}.png`});
+    if (width === 390 || width === 1440) {
+      await page.screenshot({path:`.ui-artifacts/personal-${width}-${theme}-${colorScheme}.png`});
+      await openAssistantSettings(page);
+      const tabs = page.getByRole("tablist",{name:"个人助手设置"});
+      const bounds = await tabs.getByRole("tab").evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().width));
+      expect(Math.max(...bounds) - Math.min(...bounds)).toBeLessThan(1);
+      await expect(page.locator("#feedView")).not.toHaveClass(/settings-active/);
+      if (theme === "light") await page.screenshot({path:`.ui-artifacts/assistant-general-${width}.png`});
+      await tabs.getByRole("tab",{name:"工作区"}).click();
+      await expect(page.getByRole("textbox",{name:"记忆内容"})).toBeVisible();
+      expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.locator("[data-personal-back]").click();
+      await expect(input).toHaveValue("正在整理的草稿");
+    }
     await page.locator("#personalAssistantBtn").click();
     await expect(page.locator("#personalAssistantBtn")).toBeFocused();
   }
   await open(page);await openAssistantSettings(page);
+  const back = page.getByRole("button",{name:"返回对话",exact:true});
+  await expect(back).toHaveText("");
+  await expect(back).toHaveClass(/topbar-ghost-btn/);
+  await expect(back.locator("svg")).toBeVisible();
+  const tabs = page.getByRole("tablist",{name:"个人助手设置"});
+  for (const name of ["工作区","提醒","通用"]) {
+    await tabs.getByRole("tab",{name,exact:true}).click();
+    const area = page.getByRole("tabpanel",{name,exact:true});
+    await expect(area.locator(".settings-section-card").first()).toBeVisible();
+    await expect.poll(() => area.evaluate(node => {
+      const slider = node.parentElement.querySelector("[role=tablist]").getBoundingClientRect();
+      const cards = [...node.querySelectorAll(".settings-sheet > .settings-section-card")];
+      if (!cards.length) return Infinity;
+      return Math.max(...cards.map(card => {
+        const rect = card.getBoundingClientRect();
+        return Math.max(Math.abs(rect.left - slider.left), Math.abs(rect.right - slider.right));
+      }));
+    })).toBeLessThan(0.1);
+  }
   await page.locator('[data-personal-field="name"]').fill("等待保存的名字");
   expect(await page.locator("#personalAssistantSettings").evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
   await page.screenshot({path:`.ui-artifacts/personal-settings-${width}.png`});

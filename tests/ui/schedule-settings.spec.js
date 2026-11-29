@@ -320,9 +320,10 @@ test('排期独立展示固定窗口，早于窗口结束的时间不能保存',
   await expect(evening.locator('[data-schedule-window]')).toHaveText('新闻窗口：前日 21:30—当日 21:30');
   await expect(page.locator('[data-schedule-kind="noon"] [data-schedule-window]')).toContainText('08:30—14:30');
   await page.locator('[data-schedule-edit]').click();
-  await page.locator('#settingsHelpBtn').click();
+  await section(page,'help');
+  await page.locator('#help-research-reports').click();
   await expect(page.locator('#help-research-reports-content')).toContainText('开始生成和新闻窗口分别设置');
-  await page.locator('#settingsHelpBtn').click();
+  await section(page,'schedules');
   await choosePicker(page,'晚报小时','21 时');await choosePicker(page,'晚报分钟','29 分');
   await page.locator('#settingsSaveBtn').click();
   await expect(page.locator('#settingsStatus')).toHaveText('晚报生成时间不能早于新闻窗口结束（21:30）');

@@ -442,3 +442,11 @@ CREATE TABLE IF NOT EXISTS classification_progress_items (
   title_hash TEXT NOT NULL,
   rule_version TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS application_update_checks (
+  repository TEXT PRIMARY KEY,
+  attempt_day TEXT NOT NULL,
+  checked_at REAL,
+  latest_version TEXT,
+  seen_version TEXT
+);

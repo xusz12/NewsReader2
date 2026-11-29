@@ -171,7 +171,8 @@ test('a retired Codex thinking level requires selection before connection testin
   await expect(page.locator('#testConnectionBtn')).toBeEnabled();
 });
 
-test('custom menus support keyboard selection, cancel, typeahead and normal Tab order', async ({ page, request }) => {
+test('custom menus support keyboard selection, cancel, typeahead and normal Tab order', async ({ page, request, browserName }) => {
+  const nextControl = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
   await settings(page, request);
   await modelBox(page).focus();
   await page.keyboard.press('ArrowDown');
@@ -185,7 +186,7 @@ test('custom menus support keyboard selection, cancel, typeahead and normal Tab 
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
   await expect(modelBox(page)).toHaveText('目录模型 B');
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(nextControl);
   const effort = page.locator('[data-model-feature="chat"]').getByRole('combobox', { name: '推理强度', exact: true });
   await expect(effort).toBeFocused();
   await page.keyboard.press('m');
@@ -193,7 +194,7 @@ test('custom menus support keyboard selection, cancel, typeahead and normal Tab 
   await page.keyboard.press('Enter');
   await expect(effort).toHaveText('medium');
   await effort.click();
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(nextControl);
   await expect(page.getByRole('listbox')).toBeHidden();
   await expect(page.locator('#refreshModelsBtn')).toBeFocused();
 });

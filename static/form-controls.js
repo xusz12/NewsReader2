@@ -1,6 +1,23 @@
-import { escapeHTML as e } from "./ui.js";
+import { $$, escapeHTML as e } from "./ui.js";
 
 export const runtimeOptions = [{value:"codex",label:"Codex"}, {value:"pi",label:"Pi"}, {value:"dsh",label:"DSH"}];
+
+export function selectSegment(selected) {
+  const group = selected.parentElement;
+  const buttons = $$(":scope > .segmented-button", group);
+  const tabs = group.getAttribute("role") === "tablist";
+  group.style.setProperty("--segment-count", buttons.length);
+  group.style.setProperty("--selected-index", buttons.indexOf(selected));
+  for (const button of buttons) {
+    const active = button === selected;
+    button.setAttribute(tabs ? "aria-selected" : "aria-pressed", String(active));
+    if (tabs) {
+      button.tabIndex = active ? 0 : -1;
+      const panel = group.ownerDocument.getElementById(button.getAttribute("aria-controls"));
+      if (panel) panel.hidden = !active;
+    }
+  }
+}
 
 export function selectField(label, path, value, options, placeholder = "沿用默认", { preserveUnknown = true } = {}) {
   const values = options.map((x) =>

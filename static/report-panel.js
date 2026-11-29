@@ -1,6 +1,6 @@
 import { bindSourceGroups, readerSources, sourceURL, updateSourceState } from "./reader-sources.js?v=0.5.18";
 import { readerText } from "./reader-highlights.js?v=0.6.16";
-import { $, api, escapeHTML as e, downloadMarkdown, singlePane, errorText, toast, busy, copyText, icon, updateMarkup } from "./ui.js";
+import { $, api, escapeHTML as e, downloadMarkdown, singlePane, errorText, toast, busy, copyText, icon, renderDisclosureChevron, updateMarkup } from "./ui.js";
 import { confirmAction } from "./confirm-dialog.js";
 import { AnchoredPopover } from "./anchored-popover.js";
 import { selectField, runtimeOptions } from "./form-controls.js?v=0.6.6";
@@ -260,7 +260,7 @@ export class ReportPanel {
         const label = this.kind === "monthly" ? `${group.key}年` : `${group.key.slice(0,4)}年${Number(group.key.slice(5))}月`;
         section = document.createElement("section");
         section.className = "feed-date-group";
-        section.innerHTML = `<button class="feed-date-heading feed-group-toggle" type="button" data-report-group="${e(group.key)}" aria-controls="${e(id)}"><span class="feed-date-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>${e(label)}</span><span class="feed-date-count"></span></button><div class="feed-date-cards" id="${e(id)}"></div>`;
+        section.innerHTML = `<button class="feed-date-heading feed-group-toggle" type="button" data-report-group="${e(group.key)}" aria-controls="${e(id)}"><span class="feed-date-title">${renderDisclosureChevron("feed-group-chevron", "right")}${e(label)}</span><span class="feed-date-count"></span></button><div class="feed-date-cards" id="${e(id)}"></div>`;
       }
       sections.delete(id);
       if (section !== previous.nextElementSibling) host.insertBefore(section, previous.nextElementSibling);

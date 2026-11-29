@@ -2,10 +2,10 @@ import { SettingsDirectory, settingsPages, settingsItems } from "./settings-dire
 import { selectField as select, runtimeOptions, timePickers } from "./form-controls.js?v=0.6.6";
 import { confirmAction } from "./confirm-dialog.js";
 import { Accordion, disclosureChevron } from "./accordion.js?v=0.6.4";
+import { ReleaseNotes } from "./release-notes.js";
 import { settingsHelpHTML } from "./settings-help.js?v=0.6.15";
 import { CollectionEnvironment } from "./collection-environment.js?v=0.6.4";
 import { XAccountSettings } from "./x-account-settings.js?v=0.6.4";
-import { PersonalAssistantSettings } from "./personal-assistant-settings.js?v=0.6.15";
 import { browserPush } from "./browser-push.js?v=0.6.11";
 import { AccessAddress } from "./access-address.js?v=0.6.10";
 import { $, $$, api, escapeHTML as e, errorText, toast, busy, singlePane, mobileViewport, formatBytes, storage, persist, resizeAutoFields } from "./ui.js";
@@ -55,7 +55,7 @@ const field = (label, path, value, extra = "") =>
   `<label class="field-item"><span class="field-label">${label}</span><input class="field-input" name="${path}" value="${e(value)}" ${extra}></label>`;
 
 export class SettingsPanel {
-  constructor({ onSaved, onSources, onSourceDeleted, onOpen, onViewChange, selects, appearanceControls, onClassificationRefresh, onClassificationRetry }) {
+  constructor({ personalAssistant, onSaved, onSources, onSourceDeleted, onOpen, onViewChange, selects, appearanceControls, onClassificationRefresh, onClassificationRetry }) {
     this.onOpen = onOpen;
     this.onViewChange = onViewChange;
     this.onSaved = onSaved;
@@ -67,17 +67,19 @@ export class SettingsPanel {
     this.open = false;
     this.navigationRevision = 0;
     this.dirty = false;
-    this.directory = new SettingsDirectory($("#settingsDirectory"), $("#settingsSearchInput"), (id, target) => this.selectSection(id, {target}));
+    this.directory = new SettingsDirectory($("#settingsDirectory"), $("#settingsSearchInput"),
+      (id, target) => this.selectSection(id, {target}), tab => personalAssistant.openSettings(tab));
     const previous = storage("newsreader_settings_section", "");
     this.section = Object.hasOwn(settingsItems, previous) ? previous : settingsPages.application.first;
     this.savingSections = new Set();
-    const main = $(".settings-main");
+    const main = $("#detailPanelSettings .settings-main");
     main.addEventListener("scroll", () => {
       if (this.scrollFrame) return;
       this.scrollFrame = requestAnimationFrame(() => { this.scrollFrame = 0; this.followScroll(); });
     });
-    this.personalAssistant = new PersonalAssistantSettings(selects, () => { this.refreshActions(); if (this.jumpTarget) this.finishJump(); });
-    this.helpAccordion = new Accordion($("#settingsContent"));
+    this.assistantSettings = personalAssistant.settings;
+    this.accordion = new Accordion($("#settingsContent"));
+    this.releaseNotes = new ReleaseNotes(this.accordion);
     this.collectionEnvironment = new CollectionEnvironment();
     this.xAccounts = new XAccountSettings(this);
     this.schedules = new ScheduleObserver({
@@ -113,8 +115,8 @@ export class SettingsPanel {
     this.scheduleFieldsObserver = new ResizeObserver(() => {
       if (this.open && this.page === "collection" && $("#collectionSchedule")) resizeAutoFields($("#collectionSchedule"));
     });
-    this.scheduleFieldsObserver.observe($(".settings-main"));
-    this.updater = new UpdatePanel({ hasUnsavedChanges: () => this.hasUnsavedChanges(), contextStamp: () => JSON.stringify([this.draft, this.personalAssistant.draft, [...this.personalAssistant.editors], [...this.apiStates], this.open]) });
+    this.scheduleFieldsObserver.observe(main);
+    this.updater = new UpdatePanel({ hasUnsavedChanges: () => this.hasUnsavedChanges(), contextStamp: () => JSON.stringify([this.draft, this.assistantSettings.draft, [...this.assistantSettings.editors], [...this.apiStates], this.open]) });
     $("#closeSettingsBtn").onclick = () => this.close();
     $("#settingsResetBtn").onclick = () => this.resetDraft();
     $("#settingsCategoryBackBtn").onclick = () => this.showCategories();
@@ -132,7 +134,6 @@ export class SettingsPanel {
       this.status();
     });
     $("#settingsSaveBtn").onclick = () => busy(null, () => this.save());
-    $("#settingsHelpBtn").onclick = () => this.openSectionHelp();
     $("#settingsContent").addEventListener("input", (event) =>
       this.updateDraft(event),
     );
@@ -272,7 +273,7 @@ export class SettingsPanel {
     }
   }
   hasUnsavedChanges() {
-    return this.dirty || [...this.personalAssistant.editors.values()].some(editor => editor.draft !== editor.content)
+    return this.dirty || this.assistantSettings.hasUnsavedChanges
       || [...this.apiStates.values()].some(state => !!state.secretDraft);
   }
   appearanceChanged(key, value) {
@@ -288,8 +289,7 @@ export class SettingsPanel {
   }
   get page() { return settingsItems[this.section].page; }
   pageDirty(page) {
-    return (page === "research" && !!this.personalAssistant.dirty) ||
-      (!!this.draft && (pagePaths[page] || []).some(path => !matchesPath(this.draft, this.saved, path)));
+    return !!this.draft && (pagePaths[page] || []).some(path => !matchesPath(this.draft, this.saved, path));
   }
   refreshActions() {
     this.dirty = false;
@@ -303,7 +303,7 @@ export class SettingsPanel {
     const label = changed ? "未保存" : "";
     if (indicator.textContent !== label) indicator.textContent = label;
     const saving = this.savingSections.has(this.page);
-    const actions = $(".settings-detail-actions");
+    const actions = $("#detailPanelSettings .settings-detail-actions");
     if (!changed && actions.contains(document.activeElement)) $("#settingsDetailTitle").focus({preventScroll:true});
     actions.hidden = !changed;
     $("#settingsResetBtn").disabled = !changed || !!saving;
@@ -319,14 +319,7 @@ export class SettingsPanel {
     node.classList.toggle("error-state", failed);
     node.classList.toggle("dirty-state", changed);
   }
-  openSectionHelp(target = settingsItems[this.section].help) {
-    if (this.section === "help") {
-      const section = this.helpOrigin;
-      this.selectSection(section);
-      $("#settingsHelpBtn").focus();
-      return;
-    }
-    this.helpOrigin = this.section;
+  openSectionHelp(target) {
     this.selectSection("help");
     const question = document.getElementById(target);
     if (!question) return;
@@ -341,7 +334,6 @@ export class SettingsPanel {
     if (position) this.navigationRevision++;
     if (section !== this.section) this.selects.close(false);
     this.section = section;
-    if (section !== "help") this.helpOrigin = null;
     persist("newsreader_settings_section", section);
     if (section === "help" && !$("#settingsHelp")) $("#settingsContent").insertAdjacentHTML("beforeend", this.helpHTML());
     const loadMessage = $("#settingsContent > .list-message");
@@ -351,9 +343,6 @@ export class SettingsPanel {
     const title = settingsPages[this.page]?.title || item.title;
     $("#settingsDetailTitle").textContent = title;
     $("#settingsDetailTitle").title = title;
-    const help = $("#settingsHelpBtn");
-    help.hidden = section === "help" && !this.helpOrigin;
-    help.textContent = section === "help" ? "返回设置项" : "帮助";
     if (reveal && singlePane.matches) {
       $("#feedView").classList.add("settings-detail-active");
       this.onViewChange?.();
@@ -367,8 +356,6 @@ export class SettingsPanel {
       }
       if (this.page === "services") void this.collectionEnvironment.load();
       if (this.page === "research") {
-        if (section === "assistant-reminders") void this.personalAssistant.reminders.load();
-        if (this.personalAssistant.host && (!this.personalAssistant.draft || section === "personal-assistant" || section === "memory" || section === "assistant-reminders")) void this.personalAssistant.load();
         if (previousPage !== this.page || section === "catchup" || !this.catchupScopeSequence) this.loadCatchupScope();
         this.refreshPiCatalog();
       }
@@ -398,7 +385,7 @@ export class SettingsPanel {
     if (!anchor.getClientRects().length) return;
     const first = this.jumpTarget === settingsItems[settingsPages[this.page]?.first]?.target || this.page === "help";
     this.jumpTarget = null;
-    const main = $(".settings-main");
+    const main = $("#detailPanelSettings .settings-main");
     if (first) main.scrollTop = 0;
     else main.scrollTop += anchor.getBoundingClientRect().top - main.getBoundingClientRect().top - parseFloat(getComputedStyle(main).paddingTop);
     this.anchorScroll = main.scrollTop;
@@ -409,7 +396,7 @@ export class SettingsPanel {
     }
   }
   followScroll() {
-    const main = $(".settings-main");
+    const main = $("#detailPanelSettings .settings-main");
     if (!this.open || this.page === "help" || this.jumpTarget || Math.abs(main.scrollTop - this.anchorScroll) < 2 || !main.clientHeight) return;
     this.anchorScroll = main.scrollTop;
     const bounds = main.getBoundingClientRect();
@@ -444,7 +431,6 @@ export class SettingsPanel {
     for (const path of pagePaths[page]) set(this.draft, path, clone(get(this.saved, path)));
     if (page === "collection") this.xAccounts.reset();
     if (page === "research") {
-      this.personalAssistant.reset();
       this.schedules.editing = false;
       this.modelStates.clear();
     }
@@ -484,7 +470,6 @@ export class SettingsPanel {
   }
   updateDraft(event) {
     const input = event.target;
-    if (input.closest("#personalAssistantSettings")) return;
     if (input.name?.startsWith("collection.")) {
       set(this.draft, input.name, input.type === "checkbox" ? input.checked : input.type === "number"
         ? input.valueAsNumber : input.value.split(/[，,、\s]+/).filter(Boolean));
@@ -673,7 +658,7 @@ export class SettingsPanel {
       <button class="btn-secondary" id="resumeUpdateBtn" type="button" hidden>继续查看进度</button></div></div>
       <div><strong id="updateCurrent"></strong><div class="field-item"><span class="field-label">更新源</span><code id="updateRepository" class="storage-path"></code></div></div>
       <div id="updateResult" hidden role="status" aria-live="polite" aria-atomic="true"><strong id="updateConclusion"></strong><p id="updateExplanation"></p><time id="updateCheckedAt"></time></div>
-      <details><summary>版本记录</summary><div id="releaseNotes" class="muted">展开后读取</div></details></section>
+      <div id="releaseNotes"></div></section>
       <section class="settings-section-card" data-section="appearance" id="readingAppearance"><div class="section-card-title"><span>主题与字号</span></div>
       <div class="form-group-grid">${Object.entries(this.appearanceControls).map(([key, control]) =>
         select(key === "theme" ? "阅读主题" : "正文字号", "appearance." + key, d.appearance[key], Array.from(control.options, option => ({value:option.value, label:option.textContent})), null)).join("")}</div></section>
@@ -741,14 +726,13 @@ export class SettingsPanel {
       <div data-section="report-status" id="reportTaskStatus"></div>
       ${modelEditor("topics","topicModelSettings")}
       ${modelEditor("chat","modelSettings")}
-      <div class="settings-sheet section-stack" data-section="personal-assistant" id="personalAssistantSettings"></div>
       </div>
       <div class="settings-sheet" data-workspace="services">
       <div class="settings-sheet" data-section="deepseek" id="translationSettings"></div>
       ${this.collectionEnvironment.html()}
       </div>${this.helpHTML()}`;
+    this.releaseNotes.mount($("#releaseNotes"));
     this.renderModels();
-    this.personalAssistant.mount($("#personalAssistantSettings"));
     this.xAccounts.render();
     this.renderTranslation();
     this.renderShortcuts();
@@ -762,13 +746,10 @@ export class SettingsPanel {
     this.schedules.mount($("#scheduleSettings"), $("#reportTaskStatus"), $("#reportSnapshotSettings"));
     this.selects.refresh($("#settingsContent"));
     this.selectSection(this.section, {reveal:false, position:false});
-    $("#releaseNotes").closest("details").ontoggle = (event) => {
-      if (event.target.open) this.loadReleaseNotes();
-    };
     this.status();
   }
   helpHTML() {
-    return `<div class="settings-sheet" data-workspace="help" data-section="help" id="settingsHelp">${settingsHelpHTML(this.helpAccordion)}</div>`;
+    return `<div class="settings-sheet" data-workspace="help" data-section="help" id="settingsHelp">${settingsHelpHTML(this.accordion)}</div>`;
   }
   renderLoadState(failed = false) {
     let message = $("#settingsContent > .list-message");
@@ -1324,8 +1305,6 @@ export class SettingsPanel {
     const page = this.page;
     if (!this.pageDirty(page) || this.savingSections.has(page)) return;
     const paths = pagePaths[page].filter(path => !matchesPath(this.draft, this.saved, path));
-    const profile = page === "research" && this.personalAssistant.dirty ? clone(this.personalAssistant.draft) : null;
-    if (profile && !this.personalAssistant.validate()) return;
     if (paths.includes("x_accounts") && this.xAccounts.pending) return this.status("请先完成账号移除操作", true);
     if (paths.some(path => path === "report_schedule" || path === "report_windows")) {
       const times = this.draft.report_schedule;
@@ -1362,11 +1341,10 @@ export class SettingsPanel {
     const sources = this.saved.feed_source_subkeys, apiStatus = {...this.saved.api_status};
     this.savingSections.add(page);
     this.status("正在保存…");
-    let written = false, message, failed = false;
+    let message, failed = false;
     try {
       if (Object.keys(body).length) {
         const data = await api("/api/settings", {method:"PUT", body});
-        written = true;
         for (const path of paths.filter(path => path !== "keyboard" && !path.startsWith("appearance."))) {
           if (matchesPath(this.draft, submitted, path)) set(this.draft, path, clone(get(data, path)));
           set(this.saved, path, clone(get(data, path)));
@@ -1416,12 +1394,11 @@ export class SettingsPanel {
         if (unchanged) this.draft.keyboard = clone(saved);
         this.renderShortcuts();
       }
-      if (profile) await this.personalAssistant.save(profile);
       message = this.pageDirty(page) ? "已保存提交的配置，仍有新的更改未保存" : "设置已保存";
       toast("设置已保存");
     } catch (error) {
       failed = true;
-      message = written && profile ? "其他设置已保存，个人助手保存失败。" + errorText(error) : errorText(error);
+      message = errorText(error);
       throw new Error(message);
     } finally {
       this.savingSections.delete(page);
@@ -1629,20 +1606,6 @@ export class SettingsPanel {
     } catch (error) {
       this.onSources();
       throw error;
-    }
-  }
-  async loadReleaseNotes() {
-    try {
-      const data = await api("/api/release-notes");
-      $("#releaseNotes").textContent =
-        data.items
-          .map(
-            (item) =>
-              `${item.version || item.title || ""}\n${item.body || (item.lines || item.items || []).join("\n")}`,
-          )
-          .join("\n\n") || "暂无版本记录";
-    } catch (error) {
-      $("#releaseNotes").textContent = errorText(error);
     }
   }
 }

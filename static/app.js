@@ -158,7 +158,17 @@ const topbarObserver = new ResizeObserver(() => {
 });
 topbarSides.forEach(node => topbarObserver.observe(node));
 const appearanceControls = {theme:$("#themeSelect"), fontSize:$("#fontSizeSelect")};
+const personalAssistant = new PersonalAssistant({
+  selects,
+  onLayoutChange: () => {
+    layout.sync();
+    closeNav();
+    syncMobileLayers();
+    trackFeedReading();
+  },
+});
 const settings = new SettingsPanel({
+  personalAssistant,
   appearanceControls,
   selects,
   onClassificationRefresh: () => classification.refresh(),
@@ -275,14 +285,6 @@ function updateResearchNotes(id, result) {
   renderFeed();
   refreshBadges();
 }
-const personalAssistant = new PersonalAssistant({
-  onLayoutChange: () => {
-    layout.sync();
-    closeNav();
-    syncMobileLayers();
-    trackFeedReading();
-  },
-});
 const agent = new AgentPanel({
   selects,
   onArchive: (id, result) => {
@@ -326,7 +328,7 @@ const notifications = new AgentNotifications({
 
 function viewedPushReplies() {
   const receipts = [];
-  if (personalAssistant.open && personalAssistant.snapshot?.thread) {
+  if (personalAssistant.chatVisible && personalAssistant.snapshot?.thread) {
     for (const message of personalAssistant.snapshot.messages.slice(-12)) {
       if (message.role === "assistant" && message.status === "done" && replyIsVisible($(`#personalAssistantMessages [data-message-id="${CSS.escape(String(message.id))}"]`)))
         receipts.push({kind:"personal_reply", id:message.job_id});
@@ -2123,13 +2125,19 @@ document.addEventListener("keydown", (event) => {
     closeNav();
     return;
   }
-  const action = keyboard.action(event, event.target === personalAssistant.input);
+  const action = keyboard.action(event, personalAssistant.panel.contains(event.target));
   if (action === "personalAssistant") {
     event.preventDefault();
     if (!event.repeat) personalAssistant.toggle();
     return;
   }
-  if (personalAssistant.open && (mobileViewport.matches || personalAssistant.panel.contains(event.target))) return;
+  if (personalAssistant.open && (mobileViewport.matches || personalAssistant.panel.contains(event.target))) {
+    if (event.key === "Escape" && !personalAssistant.preferences.hidden) {
+      event.preventDefault();
+      personalAssistant.backToChat();
+    }
+    return;
+  }
   if (action === "help") {
     event.preventDefault();
     shortcutsDialog(true);

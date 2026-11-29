@@ -90,6 +90,7 @@ class Workbench:
 
     def start(self):
         self.initialize()
+        self.updates.start()
         trading_calendar.SERVICE.start()
         self.details.start_detail_worker()
         self.agent.start_agent_worker()

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { answerConfirm, openSettings, openSettingsItem } from "./helpers.js";
+import { answerConfirm, openSettings } from "./helpers.js";
 
 const base = "/api/personal-assistant";
 const quote = {item_id:"n1", title:"会议公告", url:"https://example.test/meeting", quote_text:"周四公布议程",
@@ -31,8 +31,9 @@ async function drawer(page) {
 
 async function settings(page) {
   await page.goto("/");
-  await openSettings(page);
-  await openSettingsItem(page,"assistant-reminders");
+  await page.locator("#personalAssistantBtn").click();
+  await page.locator("#personalAssistantSettingsBtn").click();
+  await page.getByRole("tab",{name:"提醒"}).click();
   await expect(page.locator("#personalReminderSettings")).toContainText("会前核查");
 }
 
@@ -183,18 +184,21 @@ test("目录搜索可定位提醒；轮询和操作保留两处草稿与焦点",
   const card=page.locator("#personalReminderSettings");
   await expect(card).toContainText("会前核查");
   const name=page.locator('[data-personal-field="name"]'), memory=page.locator("[data-personal-memory]");
+  await page.getByRole("tab",{name:"通用"}).click();
   await name.fill("暂存的名字");
+  await page.getByRole("tab",{name:"工作区"}).click();
   await memory.fill("暂存的长期记忆。");
+  const reminders = page.getByRole("tab",{name:"提醒"});
+  await reminders.click();
   await card.getByRole("button",{name:"暂停",exact:true}).click();
   await expect(card.getByRole("button",{name:"恢复",exact:true})).toBeFocused();
   await card.getByRole("button",{name:"恢复",exact:true}).click();
   await expect(card.getByRole("button",{name:"暂停",exact:true})).toBeFocused();
   const id = (await list(request))[0].id;
-  await memory.focus();
-  await card.scrollIntoViewIfNeeded();
+  await reminders.focus();
   await request.patch(base+"/reminders/"+id,{data:{action:"pause"}});
   await expect(card).toContainText("已暂停",{timeout:15000});
-  await expect(memory).toBeFocused();
+  await expect(reminders).toBeFocused();
   await expect(memory).toHaveValue("暂存的长期记忆。");
   await expect(name).toHaveValue("暂存的名字");
   await card.getByRole("button",{name:"删除",exact:true}).click();
@@ -213,6 +217,9 @@ test("目录搜索可定位提醒；轮询和操作保留两处草稿与焦点",
   await answerConfirm(page);
   await expect(card.locator("details")).toHaveCount(0);
   await expect.poll(async () => (await list(request)).length).toBe(0);
+  await page.getByRole("tab",{name:"工作区"}).click();
+  await expect(memory).toHaveValue("暂存的长期记忆。");
+  await page.getByRole("tab",{name:"通用"}).click();
   await expect(name).toHaveValue("暂存的名字");
   await expect(memory).toHaveValue("暂存的长期记忆。");
 });

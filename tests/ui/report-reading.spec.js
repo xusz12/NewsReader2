@@ -160,6 +160,7 @@ for(const width of [390,1440]) test('Agent 面板直接切换模型与推理，�
   await page.goto('/'); await openReports(page); await page.locator('#agentDockToggleBtn').click();
   await expect(page.locator('#agentDock [role="combobox"]')).toHaveCount(0);
   await openAgentModels(page);
+  await choosePicker(page,'Agent Runtime','Pi');
   await expect(page.getByRole('combobox',{name:'Agent 模型',exact:true})).toBeEnabled();
   await choosePicker(page,'Agent 模型','comparison-model · test');
   await expect(page.locator('#agentRuntimeBadge')).toContainText('comparison-model');
@@ -324,7 +325,8 @@ test('切换 Runtime 等待目录时阻止旧模型发送，完成后使用新�
   await page.goto('/'); await openReports(page); await page.locator('#agentDockToggleBtn').click();
   await page.locator('#agentPromptInput').fill('切换后再发送');
   await openAgentModels(page);
-  await expect(page.getByRole('combobox',{name:'Agent Runtime',exact:true})).toBeEnabled();
+  await choosePicker(page,'Agent Runtime','Pi');
+  await expect(page.locator('#agentRuntimeBadge')).toContainText('pi');
   await choosePicker(page,'Agent Runtime','Codex'); await entry;
   await expect(page.locator('#agentSendBtn')).toBeDisabled();
   release();

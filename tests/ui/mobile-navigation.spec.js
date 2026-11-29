@@ -97,7 +97,7 @@ test('平板旧内核按可用宽度切换导航、新闻列表和阅读器', as
   await expect(back).toBeHidden();
   await expect(card).toBeVisible();
   await openSettings(page);
-  await openSettingsItem(page, 'personal-assistant');
+  await openSettingsItem(page, 'models');
   await expect(page.locator('#detailPanelSettings')).toBeVisible();
   await page.locator('#settingsCategoryBackBtn').click();
   await expect(page.locator('#settingsSearchInput')).toBeVisible();

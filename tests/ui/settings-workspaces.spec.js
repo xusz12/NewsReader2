@@ -97,7 +97,7 @@ test('one save combines collection tasks and preserves drafts belonging to resea
   }
 });
 
-test('research retries only the assistant profile after the summary configuration was saved', async ({page,request}) => {
+test('assistant settings can be retried independently of an unsaved research configuration', async ({page,request}) => {
   const baseline = await (await request.get('/api/settings')).json();
   const profile = (await (await request.get('/api/personal-assistant/profile')).json()).profile;
   let profiles = 0, settings = 0;
@@ -115,14 +115,20 @@ test('research retries only the assistant profile after the summary configuratio
     await openSettingsItem(page,'catchup');
     const days = baseline.news_summary.max_days === 5 ? 6 : 5;
     await page.locator('[name="news_summary.max_days"]').fill(String(days));
-    await openSettingsItem(page,'personal-assistant');
+    await page.locator('#personalAssistantBtn').click();
+    await page.locator('#personalAssistantSettingsBtn').click();
     await page.locator('[data-personal-field="name"]').fill('研读测试助手');
-    await page.locator('#settingsSaveBtn').click();
-    await expect(page.locator('#settingsStatus')).toContainText('其他设置已保存，个人助手保存失败');
-    expect((await (await request.get('/api/settings')).json()).news_summary.max_days).toBe(days);
+    const save = page.locator('[data-personal-action="save"]');
+    await save.click();
+    await expect(page.locator('#personalSettingsStatus')).toContainText('资料保存失败');
+    expect(settings).toBe(0);
     await expect(page.locator('[data-personal-field="name"]')).toHaveValue('研读测试助手');
+    await save.click();
+    await expect(page.locator('#personalSettingsStatus')).toHaveText('个人助手已保存');
+    await page.locator('#personalAssistantBtn').click();
     await page.locator('#settingsSaveBtn').click();
     await expect(page.locator('#settingsStatus')).toHaveText('设置已保存');
+    expect((await (await request.get('/api/settings')).json()).news_summary.max_days).toBe(days);
     expect([settings,profiles]).toEqual([1,2]);
   } finally {
     await request.put('/api/settings',{data:{news_summary:baseline.news_summary}});

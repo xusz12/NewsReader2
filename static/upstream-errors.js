@@ -1,5 +1,6 @@
 import { DatePicker, dateKey, localDate } from "./date-picker.js?v=feature-pickers-1";
 import { $, api, escapeHTML as e, errorText, toast, updateMarkup } from "./ui.js";
+import { selectSegment } from "./form-controls.js?v=0.6.6";
 import { dismissOnOutsidePress } from "./outside-dismiss.js?v=report-layout-1";
 import { classificationStatus } from "./classification-progress.js?v=0.6.4";
 import { CollectionHeatmap, heatStatus } from "./collection-heatmap.js?v=0.5.18";
@@ -431,16 +432,15 @@ export class UpstreamErrors {
     let switcher = $(".upstream-dim-switcher", this.dailyRecords);
     if (!switcher) {
       this.dailyRecords.innerHTML = `<div class="upstream-health-strip" role="group" aria-label="当日采集统计（北京时间）" tabindex="0"></div>
-        <div class="upstream-classifier-bar"><div class="upstream-dim-switcher" role="group" aria-label="采集记录筛选">
-          <button class="upstream-dim-btn" type="button" data-upstream-view="all">全部信息</button>
-          <button class="upstream-dim-btn" type="button" data-upstream-view="attention">仅错误与提示</button>
+        <div class="upstream-classifier-bar"><div class="upstream-dim-switcher segmented-control" role="group" aria-label="采集记录筛选">
+          <button class="upstream-dim-btn segmented-button" type="button" data-upstream-view="all">全部信息</button>
+          <button class="upstream-dim-btn segmented-button" type="button" data-upstream-view="attention">仅错误与提示</button>
         </div></div><div class="upstream-errors-list"></div>`;
       switcher = $(".upstream-dim-switcher", this.dailyRecords);
     }
     if (switcher.dataset.activeView !== this.view) {
       switcher.dataset.activeView = this.view;
-      for (const button of switcher.querySelectorAll("[data-upstream-view]"))
-        button.setAttribute("aria-pressed", String(button.dataset.upstreamView === this.view));
+      selectSegment(switcher.querySelector(`[data-upstream-view="${this.view}"]`));
     }
     updateMarkup($(".upstream-health-strip", this.dailyRecords), `
         <div title="所选日期各来源返回的新闻候选，包含重复内容"><span class="upstream-stat-label">抓取</span><strong class="upstream-stat-value metric-value">${countText(fetched_count)}</strong></div>

@@ -1,6 +1,6 @@
-import { escapeHTML as e } from "./ui.js";
+import { escapeHTML as e, renderDisclosureChevron } from "./ui.js";
 
-export const disclosureChevron = '<svg class="accordion-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+export const disclosureChevron = renderDisclosureChevron("accordion-chevron");
 
 // Shared, multi-open accordion. Expansion belongs to the view, not settings data.
 export class Accordion {
@@ -29,7 +29,8 @@ export class Accordion {
         return;
       }
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-      const triggers = [...trigger.closest("[data-accordion]").querySelectorAll("[data-accordion-trigger]")];
+      const group = trigger.closest("[data-accordion]");
+      const triggers = [...group.querySelectorAll(":scope > .accordion-item > .accordion-heading > [data-accordion-trigger]")];
       const index = triggers.indexOf(trigger);
       const next = event.key === "Home" ? 0 : event.key === "End" ? triggers.length - 1
         : (index + (event.key === "ArrowDown" ? 1 : -1) + triggers.length) % triggers.length;
@@ -38,16 +39,18 @@ export class Accordion {
     });
   }
 
-  html(id, items, { headingLevel = 3 } = {}) {
+  html(id, items, { headingLevel = 3, renderContent } = {}) {
     const heading = `h${Math.min(6, Math.max(2, headingLevel))}`;
     return `<div class="accordion" data-accordion>${items.map(item => {
       const trigger = `${id}-${item.id}`, panel = `${trigger}-content`, open = this.expanded.has(trigger);
+      const content = renderContent ? renderContent(item) : item.paragraphs.map(paragraph => `<p>${e(paragraph)}</p>`).join("") +
+        (item.links || []).map(([label, href]) => `<p><a href="${e(href)}" target="_blank" rel="noopener noreferrer">${e(label)}</a></p>`).join("");
       return `<div class="accordion-item">
         <${heading} class="accordion-heading"><button class="accordion-trigger" id="${e(trigger)}" data-accordion-trigger type="button" aria-expanded="${open}" aria-controls="${e(panel)}">
           <span>${e(item.question)}</span>${disclosureChevron}
         </button></${heading}>
         <div class="accordion-panel${open ? " is-open" : ""}"><div class="accordion-clip">
-          <div class="accordion-content" id="${e(panel)}" aria-labelledby="${e(trigger)}" ${open ? "" : "inert"}>${item.paragraphs.map(paragraph => `<p>${e(paragraph)}</p>`).join("")}${(item.links || []).map(([label, href]) => `<p><a href="${e(href)}" target="_blank" rel="noopener noreferrer">${e(label)}</a></p>`).join("")}</div>
+          <div class="accordion-content" id="${e(panel)}" aria-labelledby="${e(trigger)}" ${open ? "" : "inert"}>${content}</div>
         </div></div>
       </div>`;
     }).join("")}</div>`;

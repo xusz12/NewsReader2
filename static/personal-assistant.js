@@ -1,6 +1,7 @@
 import { $, api, escapeHTML as e, errorText, icon, markdown, quoteSourceLabel, mobileViewport, resizeAutoFields } from "./ui.js";
 import { keyboard, displayKey } from "./keyboard-shortcuts.js";
 import { replyIsVisible } from "./agent-notifications.js?v=browser-push-1";
+import { PersonalAssistantSettings } from "./personal-assistant-settings.js";
 
 const base = "/api/personal-assistant", active = job => job && ["queued", "running"].includes(job.status);
 const draftKey = "nr_personal_assistant_draft";
@@ -14,7 +15,7 @@ const requestId = () => crypto.randomUUID?.() || "10000000-1000-4000-8000-100000
   (Number(c) ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> Number(c) / 4).toString(16));
 
 export class PersonalAssistant {
-  constructor({onLayoutChange}) {
+  constructor({onLayoutChange, selects}) {
     this.onLayoutChange = onLayoutChange;
     this.sequence = 0;
     this.noticeRevision = 0;
@@ -25,13 +26,18 @@ export class PersonalAssistant {
     this.pendingRequest = draft?.pendingRequest || null;
     this.root = $(".app-root");
     this.panel = $("#personalAssistantPanel"); this.trigger = $("#personalAssistantBtn");
-    this.panel.innerHTML = `<div class="agent-header"><div class="agent-title-info"><div class="agent-title-line"><strong id="personalAssistantName">个人助手</strong><span class="agent-runtime-badge" id="personalAssistantRuntime"></span></div><span class="agent-caption" id="personalAssistantCaption">独立讨论 · 长期记忆 · NR 全库</span></div></div>
+    this.panel.innerHTML = `<div class="personal-assistant-view" id="personalAssistantChat"><div class="agent-header"><div class="agent-title-info"><div class="agent-title-line"><strong id="personalAssistantName">个人助手</strong><span class="agent-runtime-badge" id="personalAssistantRuntime"></span></div><span class="agent-caption" id="personalAssistantCaption">独立讨论 · 长期记忆 · NR 全库</span></div><button type="button" class="agent-btn" id="personalAssistantSettingsBtn" aria-label="个人助手设置" title="个人助手设置" aria-controls="personalAssistantPreferences">${icon("settings")}</button></div>
       <div class="agent-context" id="personalAssistantHistory" hidden><button type="button" class="reader-tool-btn" data-personal-main>返回主对话</button></div>
       <div class="agent-body agent-message-area"><div class="agent-chat-stream" id="personalAssistantMessages" role="log" aria-label="个人助手讨论" aria-live="off" tabindex="0"></div>
         <button type="button" class="agent-btn agent-jump-latest" id="personalAssistantJump" aria-controls="personalAssistantMessages" aria-label="回到底部" title="回到底部" hidden>${icon("arrowDown")}</button></div>
       <div class="agent-context"><p id="personalAssistantStatus" role="status" aria-live="polite"></p><button type="button" class="reader-tool-btn" id="personalAssistantReload" hidden>重新读取</button><button type="button" class="reader-tool-btn" id="personalAssistantRetry" hidden>重试本轮</button></div>
       <div class="agent-context" id="personalAssistantQuote" hidden></div>
-      <div class="agent-input-row"><textarea class="agent-input" rows="1" data-auto-rows data-auto-min-rows="1" data-auto-max-rows="5" id="personalAssistantInput" aria-label="与个人助手对话" aria-describedby="personalAssistantInputHint" placeholder="聊聊新闻，或继续之前的想法…" maxlength="20000"></textarea><span class="sr-only" id="personalAssistantInputHint">电脑按 Enter 发送，Shift Enter 换行；手机按发送按钮或 Ctrl / Command Enter 发送。</span><button type="button" class="agent-send-btn" id="personalAssistantSend" aria-label="发送消息">${icon("send")}</button></div>`;
+      <div class="agent-input-row"><textarea class="agent-input" rows="1" data-auto-rows data-auto-min-rows="1" data-auto-max-rows="5" id="personalAssistantInput" aria-label="与个人助手对话" aria-describedby="personalAssistantInputHint" placeholder="聊聊新闻，或继续之前的想法…" maxlength="20000"></textarea><span class="sr-only" id="personalAssistantInputHint">电脑按 Enter 发送，Shift Enter 换行；手机按发送按钮或 Ctrl / Command Enter 发送。</span><button type="button" class="agent-send-btn" id="personalAssistantSend" aria-label="发送消息">${icon("send")}</button></div></div>
+      <div class="personal-assistant-view settings-detail" id="personalAssistantPreferences" hidden></div>`;
+    this.chat = $("#personalAssistantChat");
+    this.preferences = $("#personalAssistantPreferences");
+    this.settings = new PersonalAssistantSettings(selects);
+    $("#personalAssistantSettingsBtn").onclick = () => this.openSettings();
     this.input = $("#personalAssistantInput");
     this.stream = $("#personalAssistantMessages");
     this.jump = $("#personalAssistantJump");
@@ -40,11 +46,12 @@ export class PersonalAssistant {
     this.trigger.onclick = () => this.toggle();
     this.jump.onclick = () => this.jumpToLatest();
     this.stream.addEventListener("scroll", () => {
+      if (!this.chatVisible) return;
       this.followLatest = this.atBottom();
       this.scheduleMessageView();
     }, {passive:true});
     new ResizeObserver(() => {
-      if (this.open && this.followLatest) this.stream.scrollTop = this.stream.scrollHeight;
+      if (this.chatVisible && this.followLatest) this.stream.scrollTop = this.stream.scrollHeight;
       this.scheduleMessageView();
     }).observe(this.stream);
     this.lastMessageObserver = new IntersectionObserver(() => this.scheduleMessageView(), {root:this.stream, threshold:[0,1]});
@@ -92,6 +99,44 @@ export class PersonalAssistant {
     return "";
   }
   get open() { return this.trigger.getAttribute("aria-expanded") === "true"; }
+  get chatVisible() { return this.open && !this.chat.hidden; }
+  openSettings(tab = "general") {
+    this.openDrawer();
+    if (!this.chat.hidden) {
+      this.chatScroll = this.stream.scrollTop;
+      this.followLatest = this.atBottom();
+      const top = this.stream.getBoundingClientRect().top;
+      this.chatAnchor = !this.followLatest && [...this.stream.children].find(node => node.getBoundingClientRect().bottom > top);
+      this.chatOffset = this.chatAnchor ? this.chatAnchor.getBoundingClientRect().top - top : 0;
+    }
+    clearTimeout(this.timer);
+    this.chat.hidden = true;
+    this.preferences.hidden = false;
+    this.panel.setAttribute("aria-labelledby", "personalAssistantSettingsTitle");
+    if (!this.settings.host) this.settings.mount(this.preferences, () => this.backToChat());
+    this.settings.selectTab(tab);
+    this.renderReplyBadge();
+  }
+  displayChat() {
+    if (this.preferences.hidden) return;
+    this.preferences.hidden = true;
+    this.chat.hidden = false;
+    this.panel.setAttribute("aria-labelledby", "personalAssistantName");
+    this.resize();
+    this.stream.scrollTop = this.followLatest ? this.stream.scrollHeight : this.chatScroll;
+    if (!this.followLatest && this.chatAnchor?.isConnected) {
+      this.stream.scrollTop += this.chatAnchor.getBoundingClientRect().top - this.stream.getBoundingClientRect().top - this.chatOffset;
+    }
+    this.chatAnchor = null;
+    this.renderReplyBadge();
+    this.scheduleMessageView();
+    document.dispatchEvent(new Event("personal-assistant:rendered"));
+  }
+  backToChat() {
+    this.displayChat();
+    $("#personalAssistantSettingsBtn").focus({preventScroll:true});
+    if (!this.replyTarget) void this.refresh();
+  }
   toggle() {
     if (this.open) this.close(true);
     else void this.show();
@@ -134,12 +179,13 @@ export class PersonalAssistant {
         if (this.root.style.getPropertyValue(name) !== pixels) this.root.style.setProperty(name, pixels);
       }
     }
+    if (!this.chatVisible) return;
     const row=this.input.parentElement, rowStyle=getComputedStyle(row), inputStyle=getComputedStyle(this.input);
     const line=parseFloat(inputStyle.lineHeight), padding=parseFloat(inputStyle.paddingTop)+parseFloat(inputStyle.paddingBottom)+2;
-    const fixed=[...this.panel.children].filter(node=>node!==row && node!==this.stream.parentElement).reduce((sum,node)=>sum+node.getBoundingClientRect().height,0);
+    const fixed=[...this.chat.children].filter(node=>node!==row && node!==this.stream.parentElement).reduce((sum,node)=>sum+node.getBoundingClientRect().height,0);
     const available=this.panel.clientHeight-fixed-parseFloat(rowStyle.paddingTop)-parseFloat(rowStyle.paddingBottom)-line*2;
     this.input.dataset.autoMaxRows=Math.max(1,Math.min(5,Math.floor((available-padding)/line)));
-    resizeAutoFields(this.panel);
+    resizeAutoFields(this.chat);
   }
   saveDraft() {
     try {
@@ -168,7 +214,7 @@ export class PersonalAssistant {
     const fromHistory = !!this.replyTarget;
     if (fromHistory) this.snapshot = null;
     this.replyTarget = null;
-    this.openDrawer();
+    this.openDrawer(); this.displayChat();
     this.renderQuote(); this.renderStatus(); this.resize();
     if (!mobileViewport.matches) this.input.focus({preventScroll:true});
     else this.stream.focus({preventScroll:true});
@@ -205,7 +251,7 @@ export class PersonalAssistant {
     else this.trigger.removeAttribute("aria-keyshortcuts");
   }
   renderReplyBadge() {
-    const unread = !!this.unreadJob && this.unreadJob !== this.readingNotice && !this.open;
+    const unread = !!this.unreadJob && this.unreadJob !== this.readingNotice && !this.chatVisible;
     this.trigger.classList.toggle("has-unread", unread);
     this.trigger.setAttribute("aria-label", unread ? "个人助手，有新回复" : "个人助手");
     $("#personalAssistantDot").textContent = unread ? "1" : "";
@@ -227,7 +273,7 @@ export class PersonalAssistant {
       const data = await api(base+"/reply-notice");
       if (revision !== this.noticeRevision) return;
       this.setReplyNotice(data.unread_job_id);
-      if (this.unreadJob && this.open && !this.loading && !this.sending && !this.replyTarget &&
+      if (this.unreadJob && this.chatVisible && !this.loading && !this.sending && !this.replyTarget &&
           !active(this.snapshot?.job) && !this.snapshot?.messages.some(message => message.job_id === this.unreadJob)) {
         await this.refresh();
       }
@@ -235,7 +281,7 @@ export class PersonalAssistant {
   }
   async confirmReplySeen() {
     const id = this.unreadJob;
-    if (!id || this.readingNotice || !this.open || document.hidden || !document.hasFocus()) return;
+    if (!id || this.readingNotice || !this.chatVisible || document.hidden || !document.hasFocus()) return;
     const messages = this.snapshot?.messages;
     const message = messages?.find(message => message.job_id === id && message.role === "assistant" && message.status === "done");
     if (!message) return;
@@ -257,9 +303,9 @@ export class PersonalAssistant {
   async openReply(threadId, messageId) {
     const target = {threadId, messageId};
     this.replyTarget = target; this.snapshot = null;
-    this.openDrawer(); this.renderQuote();
+    this.openDrawer(); this.displayChat(); this.renderQuote();
     await this.load(true);
-    if (!this.open || this.replyTarget !== target || this.snapshot?.thread?.id !== threadId ||
+    if (!this.chatVisible || this.replyTarget !== target || this.snapshot?.thread?.id !== threadId ||
         !this.snapshot.messages.some(m=>String(m.id) === String(messageId) && m.role === "assistant" && m.status === "done")) return false;
     const reply = $(`#personalAssistantMessages [data-message-id="${CSS.escape(String(messageId))}"]`);
     if (!reply) return false;
@@ -272,10 +318,10 @@ export class PersonalAssistant {
     return this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight <= 2;
   }
   scheduleMessageView() {
-    if (!this.open || this.viewFrame) return;
+    if (!this.chatVisible || this.viewFrame) return;
     this.viewFrame = requestAnimationFrame(() => {
       this.viewFrame = null;
-      if (!this.open) return;
+      if (!this.chatVisible) return;
       const last = this.stream.lastElementChild;
       const below = last?.hasAttribute("data-message-id") && last.getBoundingClientRect().bottom > this.stream.getBoundingClientRect().bottom + 2;
       this.jump.hidden = !(this.snapshot?.has_newer || below);
@@ -315,7 +361,7 @@ export class PersonalAssistant {
     }
   }
   renderMessages(scroll = false) {
-    const host=this.stream, nearBottom=this.atBottom();
+    const host=this.stream, nearBottom=this.chatVisible ? this.atBottom() : this.followLatest;
     const messages=[...(this.snapshot?.messages || [])], queued=this.snapshot?.queued_chat;
     if (queued) {
       messages.push({id:"pending-user-"+queued.request_id,role:"user",content:queued.text,quote:queued.quote,status:"done"},
@@ -370,8 +416,10 @@ export class PersonalAssistant {
     }
     this.lastMessageObserver.disconnect();
     this.lastMessageObserver.observe(host.lastElementChild);
-    this.followLatest = scroll || nearBottom;
-    if(this.followLatest) host.scrollTop=host.scrollHeight;
+    if (this.chatVisible) {
+      this.followLatest = scroll || nearBottom;
+      if (this.followLatest) host.scrollTop = host.scrollHeight;
+    }
     this.scheduleMessageView();
     document.dispatchEvent(new Event("personal-assistant:rendered"));
   }
@@ -448,12 +496,12 @@ export class PersonalAssistant {
   }
   schedule() {
     clearTimeout(this.timer);
-    if (this.open && !this.replyTarget && !document.hidden) {
+    if (this.chatVisible && !this.replyTarget && !document.hidden) {
       this.timer = setTimeout(() => this.refresh(true), active(this.snapshot?.job) ? 1100 : 3000);
     }
   }
   refresh(poll = false) {
-    if (!this.open || this.replyTarget || document.hidden || this.loading || this.sending || this.stopping) return;
+    if (!this.chatVisible || this.replyTarget || document.hidden || this.loading || this.sending || this.stopping) return;
     if (!this.snapshot) return this.load(true);
     const seq = this.sequence;
     if (this.syncing?.seq === seq) return this.syncing.promise;
@@ -514,8 +562,11 @@ export class PersonalAssistant {
       if(seq!==this.sequence || this.snapshot?.thread?.id!==id || this.snapshot?.messages[0]?.id!==first)return;
       const host=this.stream, height=host.scrollHeight, top=host.scrollTop;
       this.snapshot.messages=[...data.messages,...this.snapshot.messages];this.snapshot.has_more=data.has_more;
-      this.renderMessages();host.scrollTop=top+host.scrollHeight-height;
-      this.followLatest=this.atBottom();
+      this.renderMessages();
+      if (this.chatVisible) {
+        host.scrollTop=top+host.scrollHeight-height;
+        this.followLatest=this.atBottom();
+      }
     } catch(error){if(seq===this.sequence){this.notice=errorText(error);this.renderStatus();}}
     finally {if (this.olderPage === page) this.olderPage = null;}
   }

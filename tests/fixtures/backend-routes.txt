@@ -81,6 +81,7 @@ GET /api/topics/<topic_id> api_event_topic
 GET /api/tracked-topics api_tracked_topics
 GET /api/tracked-topics/<int:topic_id>/items api_tracked_topic_items
 GET /api/update/check api_update_check
+GET /api/update/notice api_update_notice
 GET /api/update/status api_update_status
 GET /api/version api_version
 GET /push-sw.js browser_push_worker
@@ -167,6 +168,7 @@ POST /api/tracked-topics api_tracked_topics_create
 POST /api/tracked-topics/<int:topic_id>/backfill api_tracked_topic_backfill
 POST /api/tracked-topics/<int:topic_id>/items api_tracked_topic_item_create
 POST /api/update/apply api_update_apply
+POST /api/update/notice api_update_notice
 PUT /api/browser-push/device browser_push_device
 PUT /api/market-trend-note api_market_trend_note_create
 PUT /api/market-trends/note api_market_trend_note_create

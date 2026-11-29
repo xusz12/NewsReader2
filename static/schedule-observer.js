@@ -97,7 +97,7 @@ export class ScheduleObserver {
     if (!this.active) {this.active = true; void this.refresh();}
   }
   stop() {
-    this.active = false; this.sequence++;
+    this.active = false; this.loading = false; this.sequence++;
     clearTimeout(this.timer); this.controller?.abort();
   }
   async changePause() {
@@ -167,9 +167,10 @@ export class ScheduleObserver {
       if (sequence !== this.sequence || error.name === "AbortError") return;
       this.failed = true;
     } finally {
-      if (sequence === this.sequence && this.visible()) {
+      if (sequence === this.sequence) {
+        this.active = this.visible();
         this.loading = false; this.render();
-        this.timer = setTimeout(() => this.refresh(), 10000);
+        if (this.active) this.timer = setTimeout(() => this.refresh(), 10000);
       }
     }
   }

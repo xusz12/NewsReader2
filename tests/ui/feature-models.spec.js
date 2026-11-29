@@ -7,7 +7,10 @@ async function openModels(page) {
 }
 
 async function saveModels(request,data) {
-  const result=await request.put('/api/settings',{data:{llm:data.llm,agent:data.agent,feature_models:data.feature_models}});
+  const llm={...data.llm,pi_chat:{reasoning_effort:'',...data.llm.pi_chat}};
+  const features=Object.fromEntries(Object.entries(data.feature_models).map(([key,config])=>
+    [key,{...config,pi:{reasoning_effort:'',...config.pi}}]));
+  const result=await request.put('/api/settings',{data:{llm,agent:data.agent,feature_models:features}});
   expect(result.ok(),await result.text()).toBeTruthy();
 }
 

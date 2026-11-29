@@ -1,4 +1,4 @@
-import { openSettingsItem, expandProvider, answerConfirm, openSettings } from './helpers.js';
+import { openSettingsItem, expandProvider, answerConfirm, openSettings, chooseTheme, contrast } from './helpers.js';
 import { test, expect } from '@playwright/test';
 
 const current = { ok: true, version: 'v0.0.6', commit: 'a'.repeat(40), repository: 'https://github.com/xusz12/NewsReader2.git' };
@@ -20,6 +20,85 @@ async function openSystem(page) {
   await openSettingsItem(page, 'system');
   await expect(page.locator('#updateRepository')).toHaveText(current.repository);
 }
+
+for (const width of [320, 1440]) test(`版本记录每页十版，按标题展开分类与条目 ${width}`, async ({page}) => {
+  await page.setViewportSize({width,height:800});
+  await page.addInitScript(() => localStorage.setItem('newsreader_workbench_font_size','extra-large'));
+  const items = Array.from({length:11}, (_,index) => ({
+    version:`v1.2.${10-index}`, lines:['新增功能','支持本地查询','支持跨页阅读','体验优化','保留展开位置','问题修复','修复窄屏换行'],
+  }));
+  let reads = 0;
+  await page.route('**/api/release-notes', route => { reads++; return route.fulfill({json:{items}}); });
+  await setup(page);
+  const history = page.locator('#releaseNotes'), toggle = history.getByRole('button',{name:'版本记录',exact:true});
+  await expect(page.locator('.settings-detail-header').getByRole('button',{name:'帮助',exact:true})).toHaveCount(0);
+  await expect(toggle).toHaveAttribute('aria-expanded','false');
+  expect(reads).toBe(0);
+  await toggle.press('Enter');
+  const versions = history.locator('.release-versions .accordion-trigger');
+  await expect(versions).toHaveText(items.slice(0,10).map(item=>item.version));
+  await expect(history.getByRole('listitem')).toHaveCount(0);
+  await toggle.press('End');
+  await expect(toggle).toBeFocused();
+  await versions.first().press('End');
+  await expect(versions.last()).toBeFocused();
+  await versions.last().press('Home');
+  await versions.first().press('Space');
+  const headings = history.getByRole('heading',{level:5});
+  await expect(headings).toHaveText(['新增功能','体验优化','问题修复']);
+  await expect(history.getByRole('list').first().getByRole('listitem')).toHaveText(['支持本地查询','支持跨页阅读']);
+  for (const [theme,scheme] of [['light','light'],['dark','dark'],['system','dark'],['system','light'],['eink','light']]) {
+    await page.emulateMedia({colorScheme:scheme});
+    await chooseTheme(page, theme);
+    await expect(versions.first()).toHaveCSS('font-weight','700');
+    await expect(headings.first()).toHaveCSS('font-weight','700');
+    await expect(history.getByRole('list').first()).toHaveCSS('list-style-type','disc');
+    expect(await page.locator('#systemSettings').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    const gaps = await history.evaluate(node => {
+      const title = node.querySelector('#release-history');
+      const card = node.closest('.settings-section-card');
+      const last = node.querySelector('.release-versions .accordion-item:last-child');
+      return {
+        arrow: title.querySelector('svg').getBoundingClientRect().left - title.querySelector('span').getBoundingClientRect().right,
+        bottom: card.getBoundingClientRect().bottom - parseFloat(getComputedStyle(card).borderBottomWidth) - last.getBoundingClientRect().bottom,
+      };
+    });
+    expect(gaps.arrow).toBeCloseTo(8,1);
+    expect(gaps.bottom).toBeCloseTo(12,1);
+  }
+  const previous = history.getByRole('button',{name:'上一页'}), next = history.getByRole('button',{name:'下一页'});
+  await expect(previous).toBeDisabled();
+  await next.click();
+  await expect(versions).toHaveText(['v1.2.0']);
+  await expect(next).toBeDisabled();
+  await expect(previous).toBeFocused();
+  await toggle.click(); await toggle.click();
+  await expect(history.getByText('第 2 / 2 页')).toBeVisible();
+  await previous.click();
+  await expect(versions.first()).toHaveAttribute('aria-expanded','true');
+  await expect(history.getByRole('listitem')).toHaveCount(4);
+  expect(reads).toBe(1);
+});
+
+test('版本记录读取失败可重试，空记录及单页隐藏分页',async({page})=>{
+  let response = {status:503,json:{error:'暂时无法读取'}};
+  await page.route('**/api/release-notes', route => route.fulfill(response));
+  await setup(page);
+  const history = page.locator('#releaseNotes');
+  await history.getByRole('button',{name:'版本记录'}).click();
+  const retry = history.getByRole('button',{name:'重新读取'});
+  await expect(retry).toBeVisible();
+  response = {status:200,json:{items:[]}};
+  await retry.click();
+  await expect(history.getByText('暂无版本记录')).toBeVisible();
+  await expect(history.getByRole('navigation')).toHaveCount(0);
+  response.json.items = Array.from({length:10}, (_,index) => ({version:`v0.0.${10-index}`,lines:['历史说明']}));
+  await page.reload(); await openSystem(page);
+  await history.getByRole('button',{name:'版本记录'}).click();
+  await history.getByRole('button',{name:'v0.0.1',exact:true}).click();
+  await expect(history.getByRole('listitem')).toHaveText('历史说明');
+  await expect(history.getByRole('navigation')).toHaveCount(0);
+});
 
 test('update results stay hidden until checking, then show progress and the result', async ({ page }) => {
   await setup(page);
@@ -148,3 +227,43 @@ for (const width of [360, 1440]) {
     await page.screenshot({ path: `.ui-artifacts/v006-update-success-${width}.png`, animations: 'disabled' });
   });
 }
+
+for (const width of [390, 1440]) test(`daily update badges acknowledge only the viewed version at ${width}`, async ({page}) => {
+  await page.setViewportSize({width, height:844});
+  let version = latest.version, seen, manual = 0, applied = 0;
+  await page.route('**/api/update/notice', async route => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({version});
+      seen = version;
+    }
+    await route.fulfill({json:{ok:true, available:true, latest_version:version, unseen:seen !== version}});
+  });
+  await page.route('**/api/update/apply', route => { applied++; return route.abort(); });
+  page.on('request', req => { if (req.url().includes('/api/update/check')) manual++; });
+  await setup(page);
+  const check = page.locator('#checkUpdateBtn');
+  const dots = page.locator('[data-update-dot]');
+  await expect(dots).toHaveText(['1','1']);
+  await expect(check).toHaveClass(/update-available/);
+  await expect(page.locator('#applyUpdateBtn')).toBeHidden();
+  for (const theme of ["light","dark","system","eink"]) {
+    await chooseTheme(page, theme);
+    await expect.poll(() => contrast(check)).toBeGreaterThanOrEqual(4.5);
+  }
+  expect(manual).toBe(0);
+  await check.click();
+  await expect(page.locator('#updateConclusion')).toContainText(version);
+  await expect(dots).toHaveText(['','']);
+  await expect(check).toHaveClass(/update-available/);
+  await expect(page.locator('#applyUpdateBtn')).toBeVisible();
+  await page.reload();
+  await openSystem(page);
+  await expect(dots).toHaveText(['','']);
+  await expect(check).toHaveClass(/update-available/);
+  version = 'v0.0.8';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(dots).toHaveText(['1','1']);
+  await expect(check).toHaveAttribute('aria-description', /v0\.0\.8/);
+  expect(manual).toBe(1);
+  expect(applied).toBe(0);
+});

@@ -1,4 +1,4 @@
-import { escapeHTML as e } from "./ui.js";
+import { escapeHTML as e, renderDisclosureChevron } from "./ui.js";
 
 let nextMenuId = 0;
 let nextSelectId = 0;
@@ -57,7 +57,9 @@ export class SelectControls {
     });
   }
   refresh(scope = this.root) {
-    if (this.button && !this.button.isConnected) this.close(false);
+    const replaced = this.button && !this.button.isConnected ? this.button : null;
+    const highlighted = replaced && this.options[this.index]?.value;
+    if (replaced) this.close(false);
     for (const select of scope.querySelectorAll("select")) {
       let button = select.nextElementSibling;
       if (!button?.hasAttribute("data-select-trigger")) {
@@ -77,7 +79,7 @@ export class SelectControls {
         button.setAttribute("aria-expanded", "false");
         if (select.hasAttribute("aria-labelledby")) button.setAttribute("aria-labelledby", select.getAttribute("aria-labelledby"));
         else if (select.hasAttribute("aria-label")) button.setAttribute("aria-label", select.getAttribute("aria-label"));
-        button.innerHTML = '<span class="select-value"></span><svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+        button.innerHTML = `<span class="select-value"></span>${renderDisclosureChevron("select-chevron")}`;
         if (select.classList.contains("theme-select")) {
           button.insertAdjacentHTML("afterbegin", '<svg class="theme-symbol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg>');
         }
@@ -98,6 +100,11 @@ export class SelectControls {
       if (symbol) {
         symbol.innerHTML = themeSymbols[select.value] || themeSymbols.system;
         button.setAttribute("aria-description", label);
+      }
+      if (replaced?.id === button.id && button.getClientRects().length && !button.matches(":disabled") && !button.closest("[inert]")) {
+        button.focus({preventScroll:true});
+        this.open(select, button);
+        this.highlight(this.options.findIndex(option => option.value === highlighted));
       }
     }
   }

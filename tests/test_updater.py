@@ -1,5 +1,6 @@
 
 import ssl
+from datetime import datetime
 import time
 
 from nr import updates
@@ -225,6 +226,9 @@ def update_api(monkeypatch, tmp_path):
     monkeypatch.setattr(updates, 'UPDATE_REPOSITORY_URL', "https://github.com/example/workbench.git")
     monkeypatch.setattr(app.runtime.updates, 'check_url', "https://api.github.com/repos/example/workbench/tags?per_page=100")
     monkeypatch.setattr(app.runtime.updates, 'check_cache', None)
+    monkeypatch.setattr(app.runtime.db, "path", tmp_path / "updates.sqlite3")
+    with app.runtime.db.connect() as conn:
+        conn.executescript(app.runtime.db.schema_path.read_text())
     monkeypatch.setattr(app.runtime.updates, 'tokens', {})
     monkeypatch.setattr(updates, 'UPDATE_STATE_PATH', tmp_path / "state.json")
     monkeypatch.setattr(app.runtime.updates, '_version_manifest', lambda: {"version": "v0.0.6"})
@@ -378,3 +382,45 @@ def test_supervisor_records_unexpected_updater_exit(tmp_path):
     state = json.loads((tmp_path / "news-reader-updater-state.json").read_text())
     assert state["run_id"] == "interrupted-run"
     assert state["error"] == "update_interrupted" and state["status"] == "failed"
+
+def test_daily_checks_share_persistent_notices_and_only_fetch_tags(update_api, monkeypatch):
+    app, client, _ = update_api
+    service = app.runtime.updates
+    stamp = datetime(2026, 11, 29, 23, 59, tzinfo=updates.BEIJING).timestamp()
+    monkeypatch.setattr(updates.time, "time", lambda: stamp)
+    fetch = Mock(side_effect=[tag_response([tag("v0.0.7")]), TimeoutError(), tag_response([tag("v0.0.8")])])
+    monkeypatch.setattr(updates, "urlopen", fetch)
+    monkeypatch.setattr(service, "_current_commit", lambda: pytest.fail("daily check ran git"))
+    monkeypatch.setattr(service, "_update_preflight", lambda: pytest.fail("daily check ran preflight"))
+
+    service.check_daily()
+    service.check_daily()
+    fresh = updates.Updates(app.runtime.db)
+    monkeypatch.setattr(fresh, "_version_manifest", service._version_manifest)
+    fresh.check_daily()
+    assert fresh.notice()["unseen"]
+    assert fetch.call_count == 1
+    assert service.tokens == {}
+    notice = "/api/update/notice"
+    assert client.get(notice).json["latest_version"] == "v0.0.7"
+    for value in (None, {}, {"version": "broken"}):
+        assert client.post(notice, json=value).status_code == 400
+    assert client.post(notice, json={"version": "v0.0.6"}).json["unseen"]
+    acknowledged = client.post(notice, json={"version": "v0.0.7"}).json
+    assert acknowledged["available"] and not acknowledged["unseen"]
+    assert not fresh.notice()["unseen"]
+
+    stamp += 61
+    with pytest.raises(TimeoutError):
+        service.check_daily()
+    fresh.check_daily()
+    assert fetch.call_count == 2
+    assert client.get(notice).json == acknowledged
+    stamp += 86400
+    service.check_daily()
+    assert client.post(notice, json={"version": "v0.0.7"}).json["unseen"]
+    assert client.get(notice).json["latest_version"] == "v0.0.8"
+    monkeypatch.setattr(service, "_version_manifest", lambda: {"version": "v0.0.8"})
+    assert not client.get(notice).json["available"]
+    assert not client.get(notice).json["unseen"]
+    assert len(fetch.call_args_list) == 3 and not service.tokens

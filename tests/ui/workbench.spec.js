@@ -46,12 +46,14 @@ test("independent release shows its version and disabled update source", async (
     "独立项目尚未配置更新仓库",
   );
   await expect(page.locator("#applyUpdateBtn")).toBeHidden();
-  await page.getByText("版本记录",{exact:true}).click();
-  await expect(page.locator("#releaseNotes")).toContainText(version);
-  await expect(page.locator("#releaseNotes")).toContainText("v0.0.1");
-  await expect(page.locator("#releaseNotes")).toContainText(
-    "作为独立项目开始版本管理",
-  );
+  const history = page.locator("#releaseNotes");
+  await history.getByRole("button", {name:"版本记录", exact:true}).click();
+  await expect(history.locator(".release-versions .accordion-trigger")).toHaveCount(10);
+  await expect(history.getByRole("button", {name:version, exact:true})).toBeVisible();
+  const next = history.getByRole("button", {name:"下一页"});
+  while (await next.isEnabled()) await next.click();
+  await history.getByRole("button", {name:"v0.0.1", exact:true}).click();
+  await expect(history.getByRole("listitem").filter({hasText:"作为独立项目开始版本管理"})).toBeVisible();
 });
 
 test("page saves keep other drafts and edits made while the response is pending", async ({page, request}) => {
