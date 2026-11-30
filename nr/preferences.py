@@ -5,13 +5,14 @@ import os
 import re
 import shutil
 import sqlite3
+import ssl
 import subprocess
 import sys
 import time
 from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from flask import jsonify, request
 
@@ -34,6 +35,7 @@ from feed_sources import (
 )
 from llm_client import resolve_translation_default_model
 from nr import configuration, tracked_rules
+from nr.https_client import urlopen
 from secret_store import SecretStoreError, delete_secret, has_secret, read_secret, write_secret
 from settings import (
     normalize_classification,
@@ -137,6 +139,15 @@ def trim_settings_error(value: object, limit: int = 160) -> str:
     return f"{text[:limit - 1]}…"
 
 
+def model_network_failure(exc, service: str, timeout: int) -> tuple[str, str]:
+    cause = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(cause, ssl.SSLCertVerificationError):
+        return "tls_certificate_error", "HTTPS 证书验证失败，请检查本机或代理使用的受信任根证书。"
+    if isinstance(cause, TimeoutError):
+        return "connection_timeout", f"{service}请求超时（{timeout} 秒，含连接、HTTPS 握手或响应读取），请检查网络后重试。"
+    return "network_error", f"无法连接{service}，请检查网络或代理设置后重试。"
+
+
 def fallback_model_options(values: list[str], *, source: str) -> list[dict]:
     return [build_model_option(value, source=source) for value in values]
 
@@ -173,6 +184,7 @@ def deepseek_settings_snapshot(saved_model: str) -> dict:
     options = fallback_model_options(DEEPSEEK_MODEL_FALLBACKS, source="fallback") if configured else []
     status_text = "尚未配置 API 密钥，保存密钥后可获取模型。"
     last_error = ""
+    network_reason = ""
     models_endpoint_reachable = None
     used_fallback = configured
     source = "fallback" if configured else "unavailable"
@@ -206,10 +218,11 @@ def deepseek_settings_snapshot(saved_model: str) -> dict:
                 models_endpoint_reachable = False
                 last_error = f"http_{exc.code}"
                 status_text = f"官方 /models 访问失败（HTTP {exc.code}），使用默认候选。"
-            except URLError as exc:
+            except (URLError, OSError) as exc:
                 models_endpoint_reachable = False
-                last_error = trim_settings_error(getattr(exc, "reason", exc))
-                status_text = "官方 /models 暂不可达，使用默认候选。"
+                network_reason, message = model_network_failure(exc, "模型目录服务", 5)
+                last_error = network_reason
+                status_text = f"{message} 已使用默认候选。"
             except Exception as exc:  # pragma: no cover - env-specific
                 models_endpoint_reachable = False
                 last_error = trim_settings_error(exc)
@@ -223,6 +236,7 @@ def deepseek_settings_snapshot(saved_model: str) -> dict:
             "models_endpoint_reachable": models_endpoint_reachable,
             "used_fallback": used_fallback,
             "last_error": last_error,
+            **({"reason": network_reason} if network_reason else {}),
             "status_text": status_text,
         },
         "catalog": {
@@ -296,15 +310,8 @@ def managed_api_snapshot(provider: str, saved_model: str = "", *, refresh: bool 
             service.update(status_text=f"获取模型失败（HTTP {exc.code}）。{details['message']}",
                            **{name: value for name, value in details.items() if name != "message"})
         except (URLError, OSError) as exc:
-            # urllib wraps connect/TLS timeouts in URLError.reason; reads may
-            # raise TimeoutError directly. Neither indicates invalid credentials.
-            cause = exc.reason if isinstance(exc, URLError) else exc
-            if isinstance(cause, TimeoutError):
-                service.update(reason="connection_timeout", status_text=(
-                    f"模型目录请求超时（{model_apis.MODEL_CATALOG_TIMEOUT_SECONDS} 秒，"
-                    "含连接、HTTPS 握手或响应读取），请检查网络后重试。"))
-            else:
-                service.update(reason="network_error", status_text="无法连接模型目录服务，请检查网络或代理设置后重试。")
+            reason, message = model_network_failure(exc, "模型目录服务", model_apis.MODEL_CATALOG_TIMEOUT_SECONDS)
+            service.update(reason=reason, status_text=message)
         except ValueError:
             service.update(reason="response_parse_failed", status_text="模型目录响应解析失败：返回内容不是有效的 JSON 或模型目录格式，请稍后重试。")
         except Exception:
@@ -770,8 +777,11 @@ def register(app, db, jobs, preferences, store, worker):
             details = model_apis.http_error_details(exc)
             details["message"] = f"模型测试失败（HTTP {exc.code}）。{details['message']}"
             return jsonify(ok=False, error="api_test_failed", **details), 502
-        except TimeoutError:
-            return jsonify(ok=False, error="api_test_timeout", message="模型连接测试超时。"), 504
+        except (URLError, OSError) as exc:
+            reason, message = model_network_failure(exc, "模型服务", 30)
+            if reason == "connection_timeout":
+                return jsonify(ok=False, error="api_test_timeout", reason=reason, message=message), 504
+            return jsonify(ok=False, error="api_test_failed", reason=reason, message=message), 502
         except Exception:
             return jsonify(ok=False, error="api_test_failed", message="模型连接测试失败。"), 502
 

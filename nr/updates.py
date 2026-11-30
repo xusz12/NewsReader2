@@ -5,7 +5,6 @@ import logging
 import os
 import re
 import sqlite3
-import ssl
 import subprocess
 import sys
 import threading
@@ -17,11 +16,11 @@ from http.client import HTTPException
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-import certifi
 from flask import jsonify, request
 
 from network_access import discover_address_candidates, service_matches, verified_remote_addresses
 from nr import preferences
+from nr.https_client import verified_context
 from updater import (
     REPOSITORY_URL as UPDATE_REPOSITORY_URL,
     STATE_PATH as UPDATE_STATE_PATH,
@@ -167,10 +166,7 @@ class Updates:
 
     def _check_tags(self):
         stable = []
-        # Some macOS Python installs have no default CA bundle. Add trusted
-        # public roots while retaining system / SSL_CERT_FILE certificates.
-        context = ssl.create_default_context()
-        context.load_verify_locations(cafile=certifi.where())
+        context = verified_context()
         # Do not assume the API order matches numeric versions. Read all pages.
         for page in range(1, 11):
             req = Request(self.check_url + f"&page={page}", headers={

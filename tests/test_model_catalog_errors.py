@@ -2,9 +2,10 @@
 
 from nr import configuration
 
-from nr import preferences
+from nr import https_client, preferences
 import io
 import json
+import ssl
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,6 +16,74 @@ from urllib.request import ProxyHandler, build_opener
 import pytest
 import model_apis
 from test_model_apis import api_fixture
+
+
+@pytest.mark.parametrize('has_local_root', [False, True])
+def test_catalogs_and_model_probes_trust_public_and_configured_roots(api_fixture, monkeypatch, tmp_path, has_local_root):
+    _, client, secrets = api_fixture
+    available = ssl.create_default_context(cafile=https_client.certifi.where()).get_ca_certs(binary_form=True)
+    local_root, public_root = available[:2]
+    bundle = tmp_path / 'public.pem'
+    bundle.write_text(ssl.DER_cert_to_PEM_cert(public_root))
+    seen = []
+
+    def default_context():
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        if has_local_root:
+            context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(local_root))
+        return context
+
+    def respond(req, *, timeout, context):
+        seen.append(context)
+        payload = {'data': [{'id': 'test-model'}]} if req.get_method() == 'GET' else {'choices': [{'message': {'content': 'OK'}}]}
+        return io.BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr(https_client.certifi, 'where', lambda: str(bundle))
+    monkeypatch.setattr(ssl, 'create_default_context', default_context)
+    monkeypatch.setattr(preferences, 'urlopen', https_client.urlopen)
+    monkeypatch.setattr(https_client.urllib.request, 'urlopen', respond)
+    for provider in ('deepseek', 'opencode-go'):
+        secrets[model_apis.API_PROVIDERS[provider]['secret_name']] = 'isolated-key'
+        for action in ('models', 'test'):
+            response = client.post(f'/api/settings/apis/{provider}/{action}', json={'model': 'test-model'})
+            assert response.status_code == 200, response.json
+    assert len(seen) == 4
+    for context in seen:
+        expected = {local_root, public_root} if has_local_root else {public_root}
+        assert set(context.get_ca_certs(binary_form=True)) == expected
+        assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+
+
+@pytest.mark.parametrize('provider', ['deepseek', 'jev', 'openai-decisions', 'opencode-go'])
+def test_probe_and_catalog_explain_certificate_errors_before_authentication(api_fixture, monkeypatch, provider):
+    _, client, secrets = api_fixture
+    config = model_apis.API_PROVIDERS[provider]
+    secrets[config['secret_name']] = 'PRIVATE_KEY'
+
+    def fail(*args, **kwargs):
+        raise URLError(ssl.SSLCertVerificationError('PRIVATE_KEY'))
+
+    monkeypatch.setattr(preferences, 'urlopen', fail)
+    for action in ('models', 'test'):
+        response = client.post(f'/api/settings/apis/{provider}/{action}', json={'model': config.get('default_model') or 'text-model'})
+        assert response.status_code == 502
+        assert response.json['reason'] == 'tls_certificate_error'
+        assert 'HTTPS 证书验证失败' in response.json['message']
+        assert 'PRIVATE_KEY' not in response.text
+
+
+def test_probe_explains_wrapped_connection_timeout(api_fixture, monkeypatch):
+    _, client, secrets = api_fixture
+    secrets['OPENCODE_API_KEY'] = 'isolated-key'
+
+    def fail(*args, **kwargs):
+        raise URLError(TimeoutError('timeout'))
+
+    monkeypatch.setattr(preferences, 'urlopen', fail)
+    result = client.post('/api/settings/apis/opencode-go/test', json={'model': 'text-model'})
+    assert result.status_code == 504
+    assert result.json['reason'] == 'connection_timeout'
+    assert result.json['error'] == 'api_test_timeout'
 
 
 def test_opencode_catalog_accepts_response_slower_than_five_seconds(api_fixture, monkeypatch):
