@@ -607,16 +607,6 @@ export class SettingsPanel {
         void this.refreshModels({feature, automatic:true}).catch(() => {});
     }
   }
-  renderCodexSelection(feature) {
-    const path = this.modelPaths(feature).codex, current = $(`select[name="${path}.model"]`);
-    if (!current) return;
-    const options = this.codexOptions(feature), value = this.modelConfig(feature).codex.model;
-    const container = document.createElement("div");
-    container.innerHTML = select("模型", path+".model", value, options, "沿用本机默认", {preserveUnknown:false});
-    current.closest(".field-item").replaceWith(container.firstElementChild);
-    this.renderModelNotice(feature);
-    this.renderReasoning(feature);
-  }
   renderReasoning(feature) {
     const runtime = this.modelConfig(feature).runtime, path = this.modelPaths(feature)[runtime], current = $(`select[name="${path}.reasoning_effort"]`);
     if (!current) return;

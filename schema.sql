@@ -89,6 +89,9 @@ CREATE TABLE IF NOT EXISTS ai_jobs (
   queued_at TEXT,
   started_at TEXT,
   finished_at TEXT,
+  worker_pid INTEGER,
+  worker_start TEXT,
+  claim_id TEXT,
   updated_at TEXT NOT NULL
 );
 

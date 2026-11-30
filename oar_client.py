@@ -102,6 +102,19 @@ def _group_finished(pid: int) -> bool:
         return False
 
 
+def process_start(pid):
+    try:
+        r = subprocess.run(
+            ["ps", "-p", str(int(pid)), "-o", "lstart="],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return ""
+
+
 def terminate_group(proc) -> None:
     """The session leader may exit before its tools; always reap the group."""
     pid = int(getattr(proc, "pid", 0) or 0)

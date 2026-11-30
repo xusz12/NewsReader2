@@ -9,11 +9,10 @@ DATE_SQL = "COALESCE(NULLIF(items.date, ''), substr(items.published_at, 1, 10))"
 
 def filter_joins(collection, *, search=False):
     # An inner join lets SQLite start with the small, indexed saved collection.
-    state_join = "JOIN" if collection in {"favorites", "important"} else "LEFT JOIN"
+    state_join = "JOIN" if collection in {"favorites", "important", "read_later"} else "LEFT JOIN"
     joins = f"{state_join} item_state st ON st.item_id=items.id"
-    if collection == "read_later" or search:
-        joins += " LEFT JOIN news_item_details ad ON ad.item_id=items.id"
     if search:
+        joins += " LEFT JOIN news_item_details ad ON ad.item_id=items.id"
         joins += " LEFT JOIN news_item_ai aa ON aa.item_id=items.id LEFT JOIN article_notes an ON an.url=items.url"
     return joins
 
@@ -38,8 +37,11 @@ def select_page(conn, joins, where, args, *, category="all", categories=False,
             AND facet.status='done' AND facet.title=items.title AND facet.rule_version=?"""
         args.insert(0, news_classification.RULE_VERSION)
         category_sql = "facet.category"
-    scope = "WHERE category=?" if category != "all" else ""
-    if scope:
+    scope = "filtered"
+    category_scope = ""
+    if category != "all":
+        scope = "scoped"
+        category_scope = ", scoped AS MATERIALIZED (SELECT * FROM filtered WHERE category=?)"
         args.append(category)
     page_where = ""
     if cursor:
@@ -53,19 +55,20 @@ def select_page(conn, joins, where, args, *, category="all", categories=False,
             SELECT items.id, {DATE_SQL} AS date_key, items.published_at,
                    {category_sql} AS category
             FROM items {joins} {where}
-        ), scoped AS MATERIALIZED (SELECT * FROM filtered {scope}),
+        ){category_scope},
         page AS (
-            SELECT id FROM scoped {page_where}
+            SELECT id FROM {scope} {page_where}
             ORDER BY date_key {direction}, published_at {direction}, id {direction}
             LIMIT ? OFFSET ?
         )
-        SELECT (SELECT COUNT(*) FROM scoped) AS total,
-               (SELECT COUNT(*) FROM filtered) AS filter_total,
+        SELECT (SELECT COUNT(*) FROM {scope}) AS total,
+               {"(SELECT COUNT(*) FROM filtered)" if category_scope else "NULL"} AS filter_total,
                (SELECT json_group_array(id) FROM page) AS ids,
-               {"(SELECT json_group_object(date_key,total) FROM (SELECT COALESCE(NULLIF(date_key,''),'unknown') AS date_key, COUNT(*) AS total FROM scoped GROUP BY 1))" if dates else "'{}'"} AS date_counts,
+               {f"(SELECT json_group_object(date_key,total) FROM (SELECT COALESCE(NULLIF(date_key,''),'unknown') AS date_key, COUNT(*) AS total FROM {scope} GROUP BY 1))" if dates else "'{}'"} AS date_counts,
                {"(SELECT json_group_object(category,total) FROM (SELECT category, COUNT(*) AS total FROM filtered WHERE category IS NOT NULL GROUP BY category))" if categories else "'{}'"} AS category_counts
         """, args).fetchone()
-    result = {"total": row["total"], "filter_total": row["filter_total"], "ids": json.loads(row["ids"])}
+    result = {"total": row["total"], "filter_total": row["filter_total"] if category_scope else row["total"],
+              "ids": json.loads(row["ids"])}
     if dates:
         result["date_counts"] = json.loads(row["date_counts"])
     if categories:
@@ -92,14 +95,15 @@ def select_idea_page(conn, idea_type, *, reading_only=False, query="", ascending
         return {"total": 0, "ids": [], "date_counts": {}}
     direction = "ASC" if ascending else "DESC"
     page_where = ""
-    args = [query]
+    search = "WHERE instr(lower(COALESCE(title,'') || ' ' || note),lower(?))>0" if query else ""
+    args = [query] if query else []
     if cursor:
         page_where = f"WHERE (updated_at,idea_id) {'>' if ascending else '<'} (?,?)"
         args.extend([cursor["updated_at"], cursor["idea_id"]])
     args.extend([limit, offset])
     row = conn.execute(f"""WITH base AS ({' UNION ALL '.join(parts)}),
         matched AS MATERIALIZED (
-            SELECT idea_id,updated_at FROM base WHERE instr(lower(COALESCE(title,'') || ' ' || note),lower(?))>0
+            SELECT idea_id,updated_at FROM base {search}
         ), page AS (
             SELECT idea_id FROM matched {page_where}
             ORDER BY updated_at {direction},idea_id {direction} LIMIT ? OFFSET ?

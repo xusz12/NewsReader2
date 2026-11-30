@@ -10,10 +10,8 @@ export function readLaterState(item, saving = false) {
   else if (!item.read_later_at) phase = "idle";
   else if (item.detail_ready) phase = "ready";
   else if (item.detail_status === "running") phase = "running";
-  else if (saving) phase = item.read_later_at ? "pending" : "idle";
-  else if (item.detail_status === "pending") phase = "pending";
-  else if (item.read_later_at || ["failed", "skipped", "success"].includes(item.detail_status)) phase = "failed";
-  else phase = "idle";
+  else if (saving || item.detail_status === "pending") phase = "pending";
+  else phase = "failed";
   const [label, hint] = {
     idle: ["稍后再看", "点击加入待看并抓取全文"],
     pending: ["排队中", "点击取消排队"],

@@ -1298,5 +1298,7 @@ def test_news_new_marker_shares_global_read_state_and_captures_all_unread_ids(en
     with closing(connect()) as conn, conn:
         conn.execute("DELETE FROM items WHERE id='unread-report'")
     data = service.detail(first)
+    listed = next(topic for topic in service.listing() if topic['id'] == first)
+    assert listed['news_count'] == data['total'] and listed['new_count'] == 0
     assert data['unread_ids'] == [] and data['topic']['new_count'] == 0
     assert not next(item for item in data['items'] if item['id']=='unread-report')['is_new']

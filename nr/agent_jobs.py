@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import selectors
 import subprocess
 import tempfile
@@ -30,44 +29,6 @@ from settings import DEFAULT_PI_CHAT_MODEL, DEFAULT_PI_CHAT_PROVIDER
 AGENT_JOB_TIMEOUT_SECONDS = 300
 AGENT_STREAM_POLL_SECONDS = 1.1
 AGENT_WORKER_COUNT = 2
-
-
-def _agent_error_text(value: object) -> str:
-    text = str(value or "").replace("\x00", " ").strip()
-    text = re.sub(r"(?i)(api[_ -]?key|token|authorization)\s*[:=]\s*\S+", r"\1=[已隐藏]", text)
-    return text[:agent_sessions.AGENT_ERROR_MAX_LENGTH] or "agent_failed"
-
-
-def _agent_stream_text_delta(payload: dict) -> str:
-    event_type = str(payload.get("type") or "")
-    if event_type == "message_update":
-        event = payload.get("assistantMessageEvent") or {}
-        if event.get("type") == "text_delta" and isinstance(event.get("delta"), str):
-            return event["delta"]
-        if event.get("type") == "text_end" and isinstance(event.get("content"), str):
-            return event["content"]
-    if event_type in {"response.output_text.delta", "output_text.delta", "text_delta"}:
-        return payload.get("delta") if isinstance(payload.get("delta"), str) else ""
-    if event_type in {"item.completed", "message.completed", "assistant_message"}:
-        item = payload.get("item") or payload.get("message") or payload
-        if isinstance(item, dict):
-            content = item.get("text") or item.get("output_text")
-            if isinstance(content, str):
-                return content
-            chunks = item.get("content")
-            if isinstance(chunks, list):
-                return "".join(
-                    str(chunk.get("text") or chunk.get("value") or "")
-                    for chunk in chunks
-                    if isinstance(chunk, dict)
-                )
-    return ""
-
-
-def _agent_stream_session_id(payload: dict) -> str:
-    if payload.get("type") == "session":
-        return str(payload.get("id") or "").strip()
-    return ""
 
 
 def _agent_oar_request(job: dict, session: dict, context: dict, history: list[dict], runtime_dir: Path) -> dict:

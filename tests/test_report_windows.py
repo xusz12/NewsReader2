@@ -91,7 +91,7 @@ def test_settings_save_windows_preserves_launches_old_clients_and_rejects_invali
 def test_open_form_binds_its_window_and_comparisons_share_snapshot_after_settings_change(db,monkeypatch):
     monkeypatch.setattr(pr,"now",lambda:pr.local("2026-10-31T12:00:00+08:00"))
     config=changed(evening={"start_day":0,"start":"00:00","end":"21:00"})
-    service=pr.Service(db,lambda:config,lambda:None,runner)
+    service=pr.Service(db,lambda:config, runner=runner)
     options=service.manual_options();window=options["windows"]["evening"]
     config=changed(config,at="2026-10-31T11:00:00+08:00",evening={"end":"20:00"})
     with closing(db()) as conn:
@@ -113,7 +113,7 @@ def test_open_form_binds_its_window_and_comparisons_share_snapshot_after_setting
 def test_monthly_manual_and_automatic_titles_remain_in_the_covered_month(db,monkeypatch):
     monkeypatch.setattr(pr,"now",lambda:pr.local("2026-11-01T10:00:00+08:00"))
     config=changed(monthly={"start":"01:00","end":"04:00"})
-    service=pr.Service(db,lambda:config,lambda:None)
+    service=pr.Service(db,lambda:config)
     options=service.manual_options()
     report=service.create_selected("monthly","2026-10",uuid.uuid4().hex,options["database_token"],window=options["windows"]["monthly"])
     assert report["title"] == "2026年10月月报"

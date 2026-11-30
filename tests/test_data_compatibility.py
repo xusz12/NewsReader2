@@ -105,3 +105,6 @@ def test_existing_database_and_daily_input_keep_history(tmp_path: Path, monkeypa
         assert conn.execute("SELECT title FROM items WHERE id=?", (ITEM_ID,)).fetchone()[0] == expected_title
     verify_reading_data()
     assert {p: p.read_bytes() for p in daily_dir.iterdir()} == original_inputs
+    assert client.patch(f"/api/news/{ITEM_ID}/state", json={"favorite": False}).status_code == 200
+    app.ensure_db()
+    assert client.get(f"/api/news/{ITEM_ID}/detail").get_json()["favorite_at"] is None

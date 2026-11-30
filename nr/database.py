@@ -44,14 +44,8 @@ class Database:
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=15)
         conn.row_factory = sqlite3.Row
-        try:
-            conn.create_function("feed_source_subkey", 4, feed_source_subkey_sql, deterministic=True)
-        except TypeError:  # pragma: no cover - older sqlite/python fallback
-            conn.create_function("feed_source_subkey", 4, feed_source_subkey_sql)
-        try:
-            conn.create_function("is_bloomberg_video_url", 1, lambda url: int(is_bloomberg_video_url(url)), deterministic=True)
-        except TypeError:  # pragma: no cover - older sqlite/python fallback
-            conn.create_function("is_bloomberg_video_url", 1, lambda url: int(is_bloomberg_video_url(url)))
+        conn.create_function("feed_source_subkey", 4, feed_source_subkey_sql, deterministic=True)
+        conn.create_function("is_bloomberg_video_url", 1, is_bloomberg_video_url, deterministic=True)
         return conn
 
     def agent_connect(self) -> sqlite3.Connection:

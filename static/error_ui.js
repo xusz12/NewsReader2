@@ -130,6 +130,7 @@
   register('unknown', 'FETCH_FAILED', '正文抓取失败。');
   register('unknown', 'FETCH_ERROR DETAIL_JOB_ERROR', '正文抓取失败。');
   register('unknown', 'INTERRUPTED', '抓取任务已中断。');
+  register('unknown', 'AI_INTERRUPTED', '正文翻译已中断，可以重新翻译。');
   register('unknown', 'COMMAND_EXEC', '抓取命令执行失败。');
   register('unknown', 'SUBPROCESS_ERROR OPENCLI_ERROR', '抓取程序执行失败。');
   register('unknown', 'request_failed unknown', '请求失败。');

@@ -12,6 +12,7 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
     if "archived_at" not in {r[1] for r in conn.execute("PRAGMA table_info(event_topics)")}:
         conn.execute("ALTER TABLE event_topics ADD COLUMN archived_at TEXT")
     for table, additions in {
+        "ai_jobs": (("worker_pid", "INTEGER"), ("worker_start", "TEXT"), ("claim_id", "TEXT")),
         "item_classifications": (("provider", "TEXT NOT NULL DEFAULT 'jev'"),),
         "event_topics": (("horizontal_rule", "TEXT NOT NULL DEFAULT ''"), ("rules_revision", "INTEGER NOT NULL DEFAULT 1")),
         "topic_checks": (("rules_json", "TEXT NOT NULL DEFAULT '{}'"),),
@@ -55,24 +56,15 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
         conn.execute("ALTER TABLE item_state ADD COLUMN read_later_done_at TEXT")
     if "favorite_at" not in cols:
         conn.execute("ALTER TABLE item_state ADD COLUMN favorite_at TEXT")
+        if "bookmarked" in cols:
+            conn.execute("""UPDATE item_state SET favorite_at=COALESCE(
+                updated_at,read_at,important_at,read_later_at,datetime('now','localtime'))
+                WHERE bookmarked=1""")
     # Install after legacy columns have been migrated, including on old databases.
     conn.execute("CREATE INDEX IF NOT EXISTS idx_state_favorites ON item_state(item_id) WHERE favorite_at IS NOT NULL")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_state_important ON item_state(item_id) WHERE important_at IS NOT NULL")
-    if "bookmarked" in cols:
-        conn.execute(
-            """
-            UPDATE item_state
-            SET favorite_at = COALESCE(
-              favorite_at,
-              updated_at,
-              read_at,
-              important_at,
-              read_later_at,
-              datetime('now', 'localtime')
-            )
-            WHERE bookmarked = 1 AND favorite_at IS NULL
-            """
-        )
+    conn.execute("""CREATE INDEX IF NOT EXISTS idx_state_read_later ON item_state(item_id)
+                    WHERE read_later_at IS NOT NULL OR read_later_done_at IS NOT NULL""")
     tracked_topic_cols = {
         r[1]
         for r in conn.execute("PRAGMA table_info(tracked_topics)").fetchall()

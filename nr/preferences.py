@@ -36,8 +36,6 @@ from llm_client import resolve_translation_default_model
 from nr import configuration, tracked_rules
 from secret_store import SecretStoreError, delete_secret, has_secret, read_secret, write_secret
 from settings import (
-    DEFAULT_PI_CHAT_MODEL,
-    DEFAULT_PI_CHAT_PROVIDER,
     normalize_classification,
     normalize_feature_models,
     save_app_settings,
@@ -236,46 +234,6 @@ def deepseek_settings_snapshot(saved_model: str) -> dict:
             "options": merge_model_options(options, saved_model),
         },
     }
-
-
-PI_CHAT_MODEL_FALLBACKS = [DEFAULT_PI_CHAT_MODEL]
-PI_CHAT_PROVIDER_FALLBACKS = [DEFAULT_PI_CHAT_PROVIDER]
-
-
-def parse_pi_model_catalog(stdout: str) -> tuple[list[str], dict[str, list[str]]]:
-    """解析 `pi --list-models` 表格 provider/model 两列。
-
-    跳过表头、空行与不足两列的畸形行；provider 与 provider 内 model 均去重保序。
-    """
-    providers: list[str] = []
-    models_by_provider: dict[str, list[str]] = {}
-    seen_providers: set[str] = set()
-    seen_models: dict[str, set[str]] = {}
-    for line in (stdout or "").splitlines():
-        parts = line.split()
-        if len(parts) < 2:
-            continue
-        provider = parts[0].strip()
-        model = parts[1].strip()
-        if not provider or not model or provider.lower() == "provider":
-            continue
-        if model_apis.is_hidden_model(provider, model):
-            continue
-        if provider not in seen_providers:
-            seen_providers.add(provider)
-            providers.append(provider)
-            models_by_provider[provider] = []
-            seen_models[provider] = set()
-        if model not in seen_models[provider]:
-            seen_models[provider].add(model)
-            models_by_provider[provider].append(model)
-    return providers, models_by_provider
-
-
-def parse_pi_providers(stdout: str) -> list[str]:
-    """解析 `pi --list-models` 表格第一列 provider，去重保序；跳过表头与畸形行。"""
-    providers, _ = parse_pi_model_catalog(stdout)
-    return providers
 
 
 def pi_chat_settings_snapshot(saved_model: str, saved_provider: str = "") -> dict:
@@ -517,6 +475,7 @@ end try
             for provider in model_apis.API_PROVIDERS if provider != "deepseek"
         }
         pi_snapshot = pi_chat_settings_snapshot(pi_chat_model, pi_chat_provider)
+        codex_catalog = model_catalogs.cached_catalog(settings["agent"]["codex"])
         feed_source_snapshot = self.build_feed_source_settings_snapshot(settings["feed"].get("hidden_source_subkeys") or [])
         return {
             **accounts,
@@ -530,7 +489,7 @@ end try
                 "translation": deepseek_snapshot["catalog"],
                 **{provider: snapshot["catalog"] for provider, snapshot in api_snapshots.items()},
                 "pi_chat": pi_snapshot["catalog"],
-                "codex": model_catalogs.cached_catalog(settings["agent"]["codex"]),
+                "codex": codex_catalog,
             },
             "llm": settings["llm"],
             "api_models": settings["api_models"],
@@ -545,8 +504,7 @@ end try
             "report_schedule": settings["report_schedule"],
             "report_windows": settings["report_windows"],
             "report_window_times": dict(periodic_reports.report_schedule.WINDOW_TIMES),
-            "feature_model_catalogs": {feature: model_catalogs.cached_catalog(config["codex"])
-                                       for feature, config in settings["feature_models"].items()},
+            "feature_model_catalogs": dict.fromkeys(settings["feature_models"], codex_catalog),
             "news_summary": settings["news_summary"],
             "database": self.database_runtime_snapshot(settings),
             "restart_notice": "翻译 / 总结与 chat 的新请求通常立即生效；涉及 app.py 本版改动，终验前请重启 Flask。",

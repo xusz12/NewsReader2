@@ -574,50 +574,6 @@ def test_settings_secret_api_keychain_failure_does_not_leak_key(tmp_path: Path, 
     assert "sk-sensitive-value" not in dumped
 
 
-def test_parse_pi_providers():
-    import app as app_module
-
-    stdout = (
-        "provider  model              context  max-out  thinking  images\n"
-        "deepseek  deepseek-v4-flash  1M       384K     yes       no\n"
-        "deepseek  deepseek-v4-pro    1M       384K     yes       no\n"
-        "ollama    minimax-m3:cloud   524.3K   16.4K    yes       yes\n"
-        "ollama    qwen3.5:4b         262.1K   16.4K    yes       yes\n"
-    )
-    assert preferences.parse_pi_providers(stdout) == ["deepseek", "ollama"]
-    assert preferences.parse_pi_providers("") == []
-    assert preferences.parse_pi_providers("provider  model\n") == []
-
-
-def test_parse_pi_model_catalog():
-    import app as app_module
-
-    stdout = (
-        "provider  model              context  max-out  thinking  images\n"
-        "deepseek  deepseek-v4-flash  1M       384K     yes       no\n"
-        "deepseek  deepseek-v4-pro    1M       384K     yes       no\n"
-        "deepseek  deepseek-v4-flash  1M       384K     yes       no\n"
-        "\n"
-        "ollama    minimax-m3:cloud   524.3K   16.4K    yes       yes\n"
-        "ollama    minimax-m3:cloud   524.3K   16.4K    yes       yes\n"
-        "broken-row\n"
-        "ollama    qwen3.5:4b         262.1K   16.4K    yes       yes\n"
-    )
-    providers, grouped = preferences.parse_pi_model_catalog(stdout)
-    assert providers == ["deepseek", "ollama"]
-    assert grouped == {
-        "deepseek": ["deepseek-v4-flash", "deepseek-v4-pro"],
-        "ollama": ["minimax-m3:cloud", "qwen3.5:4b"],
-    }
-    # 表头/空行/畸形行（不足两列）/空输出都安全跳过；两列以上的行取前两列。
-    assert preferences.parse_pi_model_catalog("provider  model\n") == ([], {})
-    assert preferences.parse_pi_model_catalog("") == ([], {})
-    assert preferences.parse_pi_model_catalog("onlyprovider\n") == ([], {})
-    providers_two, grouped_two = preferences.parse_pi_model_catalog("deepseek  deepseek-v4-pro  1M  384K  yes  no\n")
-    assert providers_two == ["deepseek"]
-    assert grouped_two == {"deepseek": ["deepseek-v4-pro"]}
-
-
 def _pi_catalog_fixture(monkeypatch, app_module, rows):
     monkeypatch.setattr(pi_models, "catalog", lambda: {
         "error": "", "options": [{"provider": provider, "value": model, "label": model,

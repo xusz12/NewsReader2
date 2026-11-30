@@ -6,8 +6,8 @@ import os
 import re
 import sqlite3
 import threading
-import time
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 from flask import jsonify, request
 
@@ -33,6 +33,7 @@ from nr import (
     tracked_topics,
 )
 from nr.reminders import load_item_reminders
+from oar_client import process_start
 
 
 def enqueue_detail_job(conn: sqlite3.Connection, item_id: str, url: str, source: str, *, refresh: bool = False, auto_translate: bool | None = None) -> bool:
@@ -139,10 +140,20 @@ def _detail_worker_process_alive(pid: int | None) -> bool:
     return True
 
 
-def enqueue_ai_job(conn: sqlite3.Connection, url: str) -> bool:
+def _translation_owner() -> tuple[int, str]:
+    pid = os.getpid()
+    return pid, process_start(pid)
+
+
+def enqueue_ai_job(conn: sqlite3.Connection, url: str, *, refresh: bool = False) -> bool:
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
     ts = database.now_ts()
-    existing_ai = conn.execute("SELECT url FROM article_ai WHERE url=?", (url,)).fetchone()
-    if existing_ai:
+    row = conn.execute("SELECT status FROM ai_jobs WHERE url=?", (url,)).fetchone()
+    if row and (row["status"] in ("pending", "running") or (row["status"] == "success" and not refresh)):
+        return False
+
+    if not refresh and conn.execute("SELECT 1 FROM article_ai WHERE url=?", (url,)).fetchone():
         conn.execute(
             """
             INSERT INTO ai_jobs(url, status, attempts, queued_at, updated_at)
@@ -150,15 +161,11 @@ def enqueue_ai_job(conn: sqlite3.Connection, url: str) -> bool:
             ON CONFLICT(url) DO UPDATE SET
               status='success',
               last_error=NULL,
+              worker_pid=NULL, worker_start=NULL, claim_id=NULL,
               updated_at=excluded.updated_at
             """,
             (url, ts, ts),
         )
-        return False
-
-    row = conn.execute("SELECT status FROM ai_jobs WHERE url=?", (url,)).fetchone()
-    if row and row["status"] in ("pending", "running", "success"):
-        conn.execute("UPDATE ai_jobs SET updated_at=? WHERE url=?", (ts, url))
         return False
 
     conn.execute(
@@ -166,7 +173,8 @@ def enqueue_ai_job(conn: sqlite3.Connection, url: str) -> bool:
         INSERT INTO ai_jobs(url, status, attempts, queued_at, updated_at)
         VALUES (?, 'pending', 0, ?, ?)
         ON CONFLICT(url) DO UPDATE SET
-          status='pending',
+          status='pending', last_error=NULL,
+          worker_pid=NULL, worker_start=NULL, claim_id=NULL,
           queued_at=excluded.queued_at,
           updated_at=excluded.updated_at
         """,
@@ -232,12 +240,11 @@ class DetailWorker:
         self.thread = None
         self.stop_event = threading.Event()
 
-    def recover_interrupted_detail_jobs(self) -> int:
-        """Called before starting this process's worker, never during a live attempt.
-
-    Preserve attempts across restarts, including legacy running rows without an
-    owner. A second app sharing the DB must leave another live worker alone.
-    """
+    def recover_interrupted_jobs(self) -> int:
+        """Preserve attempts across restarts, including legacy running rows without an
+        owner. A second app sharing the DB must leave another live worker alone.
+        """
+        current_pid = os.getpid()
         conn = self.db.connect()
         recovered = 0
         try:
@@ -245,7 +252,7 @@ class DetailWorker:
                 conn.execute("BEGIN IMMEDIATE")
                 for row in conn.execute("SELECT url, attempts, worker_pid FROM detail_jobs WHERE status='running'").fetchall():
                     owner = row["worker_pid"]
-                    if owner != os.getpid() and _detail_worker_process_alive(owner):
+                    if owner != current_pid and _detail_worker_process_alive(owner):
                         continue
                     attempts = max(1, int(row["attempts"] or 0))
                     ts = database.now_ts()
@@ -257,6 +264,21 @@ class DetailWorker:
                          "INTERRUPTED: previous detail worker stopped before completion",
                          None if retry else ts, ts, _detail_retry_at(attempts, ts) if retry else None, row["url"]),
                     )
+                    recovered += 1
+                owners = {}
+                for row in conn.execute("SELECT url,worker_pid,worker_start FROM ai_jobs WHERE status='running'").fetchall():
+                    pid = row["worker_pid"]
+                    if pid != current_pid and _detail_worker_process_alive(pid):
+                        if not row["worker_start"]:
+                            continue
+                        if pid not in owners:
+                            owners[pid] = process_start(pid)
+                        if not owners[pid] or owners[pid] == row["worker_start"]:
+                            continue
+                    ts = database.now_ts()
+                    conn.execute("""UPDATE ai_jobs SET status='failed', last_error='AI_INTERRUPTED',
+                        attempts=COALESCE(attempts,0)+1, finished_at=?, updated_at=?, worker_pid=NULL, worker_start=NULL, claim_id=NULL
+                        WHERE url=?""", (ts, ts, row["url"]))
                     recovered += 1
             return recovered
         finally:
@@ -356,7 +378,9 @@ class DetailWorker:
         finally:
             conn.close()
 
-    def process_pending_ai_once(self) -> bool:
+    def process_pending_ai_once(self, translation_owner: tuple[int, str] | None = None) -> bool:
+        if translation_owner is None:
+            translation_owner = _translation_owner()
         conn = self.db.connect()
         try:
             with conn:
@@ -374,8 +398,9 @@ class DetailWorker:
                     finished_at=?, updated_at=? WHERE url=?""",
                         (int(job["attempts"] or 0) + 1, "MISSING_ARTICLE_DETAILS", started, started, job["url"]))
                     return True
-                conn.execute("UPDATE ai_jobs SET status='running', started_at=?, updated_at=? WHERE url=?",
-                             (started, started, job["url"]))
+                claim_id = uuid4().hex
+                conn.execute("""UPDATE ai_jobs SET status='running',started_at=?,updated_at=?,worker_pid=?,worker_start=?,claim_id=?
+                    WHERE url=?""", (started, started, *translation_owner, claim_id, job["url"]))
 
             ok = False
             payload: dict = {}
@@ -394,11 +419,12 @@ class DetailWorker:
             with conn:
                 conn.execute("BEGIN IMMEDIATE")
                 # A source deletion or retry can revoke an in-flight translation.
+                if not conn.execute("SELECT 1 FROM ai_jobs WHERE url=? AND status='running' AND claim_id=?",
+                                    (job["url"], claim_id)).fetchone():
+                    return True
                 if news_versions.cache_token(conn, job["url"]) != cache_token:
-                    return True
-                if not conn.execute("SELECT 1 FROM ai_jobs WHERE url=? AND status='running' AND started_at=?",
-                                    (job["url"], started)).fetchone():
-                    return True
+                    ok = False
+                    error = "AI_INTERRUPTED"
                 if ok:
                     conn.execute(
                         """
@@ -429,7 +455,7 @@ class DetailWorker:
                     conn.execute(
                         """
                     UPDATE ai_jobs
-                    SET status='success', last_error=NULL, finished_at=?, updated_at=?
+                    SET status='success', last_error=NULL, finished_at=?, updated_at=?, worker_pid=NULL, worker_start=NULL, claim_id=NULL
                     WHERE url=?
                     """,
                         (finished, finished, job["url"]),
@@ -438,7 +464,7 @@ class DetailWorker:
                     conn.execute(
                         """
                     UPDATE ai_jobs
-                    SET status='failed', attempts=?, last_error=?, finished_at=?, updated_at=?
+                    SET status='failed', attempts=?, last_error=?, finished_at=?, updated_at=?, worker_pid=NULL, worker_start=NULL, claim_id=NULL
                     WHERE url=?
                     """,
                         (int(job["attempts"] or 0) + 1, error[:500], finished, finished, job["url"]),
@@ -448,6 +474,8 @@ class DetailWorker:
             conn.close()
 
     def detail_worker_loop(self) -> None:
+        translation_owner = _translation_owner()
+        recover_translation = False
         while not self.stop_event.is_set():
             processed = False
             try:
@@ -456,19 +484,20 @@ class DetailWorker:
                 logging.getLogger(__name__).exception("Detail worker could not process its queue")
             if not processed:
                 try:
-                    processed = self.process_pending_ai_once()
+                    if recover_translation:
+                        self.recover_interrupted_jobs()
+                        recover_translation = False
+                    self.process_pending_ai_once(translation_owner)
                 except Exception:
-                    pass
-            if processed:
-                time.sleep(2)
-            else:
-                self.stop_event.wait(2)
+                    recover_translation = True
+                    logging.getLogger(__name__).exception("Translation worker could not process its queue")
+            self.stop_event.wait(2)
 
     def start_detail_worker(self) -> None:
         with self.start_lock:
             if self.thread and self.thread.is_alive():
                 return
-            self.recover_interrupted_detail_jobs()
+            self.recover_interrupted_jobs()
             self.stop_event.clear()
             self.thread = threading.Thread(target=self.detail_worker_loop, name="detail-worker", daemon=True)
             self.thread.start()
@@ -669,17 +698,8 @@ def register(app, db, store):
             is_twitter = article_fetch._is_twitter_url(url) or row["source_type"] == "twitter"
             has_detail = conn.execute("SELECT 1 FROM article_details WHERE url=?", (url,)).fetchone()
             with conn:
-                ts = database.now_ts()
                 if has_detail and (not is_twitter or mode == "ai"):
-                    enqueue_ai_job(conn, url)
-                    conn.execute(
-                        """
-                    UPDATE ai_jobs
-                    SET status='pending', last_error=NULL, queued_at=?, updated_at=?
-                    WHERE url=?
-                    """,
-                        (ts, ts, url),
-                    )
+                    enqueue_ai_job(conn, url, refresh=True)
                 else:
                     # A completed/failed job gets a fresh budget; an active one is
                     # left alone. Existing X content stays readable while refreshing.

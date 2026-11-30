@@ -59,10 +59,6 @@ def load_market_tag_definitions(conn: sqlite3.Connection, active_only: bool = Fa
     return [dict(r) for r in rows]
 
 
-def load_market_tag_definition_map(conn: sqlite3.Connection) -> dict[str, dict]:
-    return {row["key"]: row for row in load_market_tag_definitions(conn, active_only=False)}
-
-
 def normalize_market_tag_sort_order(conn: sqlite3.Connection) -> None:
     rows = conn.execute(
         """
@@ -201,91 +197,6 @@ def market_workbench_filter_sql_parts(content_filter: str) -> tuple[str, str]:
             "AND mtn.direction = 'bearish'",
         )
     return ("", "")
-
-
-def load_market_workbench_overview(conn: sqlite3.Connection, content_filter: str) -> list[dict]:
-    item_filter_sql, note_filter_sql = market_workbench_filter_sql_parts(content_filter)
-    rows = conn.execute(
-        f"""
-        SELECT
-          mtd.key,
-          mtd.display_name,
-          mtd.active,
-          mtd.sort_order,
-          COALESCE(total_items.total, 0) AS total_items,
-          COALESCE(recent_items.recent_total, 0) AS recent_total,
-          COALESCE(recent_items.bullish_total, 0) AS bullish_total,
-          COALESCE(recent_items.bearish_total, 0) AS bearish_total,
-          COALESCE(total_notes.total, 0) AS trend_note_total,
-          COALESCE(recent_notes.recent_total, 0) AS recent_note_total,
-          recent_items.latest_published_at,
-          recent_notes.latest_note_updated_at
-        FROM market_tag_definitions mtd
-        LEFT JOIN (
-          SELECT mt.tag, COUNT(*) AS total
-          FROM article_market_tags mt
-          JOIN items ON items.url = mt.url
-          LEFT JOIN article_notes an ON an.url = mt.url
-          WHERE {visible_news_sql()} {item_filter_sql}
-          GROUP BY mt.tag
-        ) total_items ON total_items.tag = mtd.key
-        LEFT JOIN (
-          SELECT mt.tag,
-                 COUNT(*) AS recent_total,
-                 SUM(CASE WHEN mt.direction = 'bullish' THEN 1 ELSE 0 END) AS bullish_total,
-                 SUM(CASE WHEN mt.direction = 'bearish' THEN 1 ELSE 0 END) AS bearish_total,
-                 MAX(items.published_at) AS latest_published_at
-          FROM article_market_tags mt
-          JOIN items ON items.url = mt.url
-          LEFT JOIN article_notes an ON an.url = mt.url
-          WHERE items.published_at >= datetime('now', '-30 days')
-            AND {visible_news_sql()}
-            {item_filter_sql}
-          GROUP BY mt.tag
-        ) recent_items ON recent_items.tag = mtd.key
-        LEFT JOIN (
-          SELECT mtn.tag, COUNT(*) AS total
-          FROM market_trend_notes mtn
-          WHERE 1=1 {note_filter_sql}
-          GROUP BY mtn.tag
-        ) total_notes ON total_notes.tag = mtd.key
-        LEFT JOIN (
-          SELECT mtn.tag,
-                 COUNT(*) AS recent_total,
-                 MAX(mtn.updated_at) AS latest_note_updated_at
-          FROM market_trend_notes mtn
-          WHERE mtn.updated_at >= datetime('now', '-30 days')
-            {note_filter_sql}
-          GROUP BY mtn.tag
-        ) recent_notes ON recent_notes.tag = mtd.key
-        WHERE mtd.active = 1
-        ORDER BY COALESCE(recent_items.latest_published_at, recent_notes.latest_note_updated_at, '') DESC,
-                 mtd.sort_order ASC,
-                 mtd.display_name COLLATE NOCASE ASC
-        """
-    ).fetchall()
-    payload = []
-    for row in rows:
-        total_items = int(row["total_items"] or 0)
-        trend_note_total = int(row["trend_note_total"] or 0)
-        if total_items <= 0 and trend_note_total <= 0:
-            continue
-        payload.append(
-            {
-                "tag_key": row["key"],
-                "tag_label": row["display_name"],
-                "active": int(row["active"] or 0),
-                "total_items": total_items,
-                "recent_total": int(row["recent_total"] or 0),
-                "bullish_total": int(row["bullish_total"] or 0),
-                "bearish_total": int(row["bearish_total"] or 0),
-                "trend_note_total": trend_note_total,
-                "recent_note_total": int(row["recent_note_total"] or 0),
-                "latest_published_at": row["latest_published_at"] or "",
-                "latest_note_updated_at": row["latest_note_updated_at"] or "",
-            }
-        )
-    return payload
 
 
 def load_market_tag_feed(

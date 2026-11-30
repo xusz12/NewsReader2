@@ -16,7 +16,7 @@ def news_summary_feed_scope(conn):
     conn.create_function("is_bloomberg_video_url", 1, lambda url: int(is_bloomberg_video_url(url)))
     visible_where, visible_args = reading._build_news_where_clause("", "unread", "feed", "all")
     visible_count = conn.execute(
-        "SELECT COUNT(DISTINCT items.id) FROM items LEFT JOIN item_state st ON st.item_id=items.id "
+        "SELECT COUNT(*) FROM items LEFT JOIN item_state st ON st.item_id=items.id "
         + visible_where, visible_args,
     ).fetchone()[0]
     return "WHERE " + visible_news_sql() + " AND st.read_at IS NULL", [], {"feed_visible_unread_count": visible_count}

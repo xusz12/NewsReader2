@@ -19,27 +19,12 @@ COALESCE(NULLIF(items.date, ''), substr(items.published_at, 1, 10)) ASC,
 items.published_at ASC,
 items.id ASC
 """
-NON_FEED_NEWS_ORDER_BY_SQL = """
-COALESCE(NULLIF(items.date, ''), substr(items.published_at, 1, 10)) DESC,
-items.published_at DESC,
-items.id DESC
-"""
 IDEA_TYPE_FILTERS = {"all", "article", "trend", "standalone"}
 
 
 def news_sort_ascending(collection: str, read_filter: str, sort_order: str = "default") -> bool:
     ascending = collection in ("feed", "read_later") and read_filter == "unread"
     return not ascending if sort_order == "reverse" else ascending
-
-
-def news_order_by_sql(collection: str, sort_order: str = "default", read_filter: str = "all") -> str:
-    ascending = news_sort_ascending(collection, read_filter, sort_order)
-    direction = "ASC" if ascending else "DESC"
-    return f"""
-    {reader_items.ITEM_DATE_SQL} {direction},
-    items.published_at {direction},
-    items.id {direction}
-    """
 
 
 def use_feed_unread_cursor_paging(collection: str, read_filter: str) -> bool:
@@ -107,22 +92,14 @@ def build_source_filter_clause(source_filter: str) -> tuple[str, list[str]]:
 READ_LATER_PENDING_SQL = "st.read_later_at IS NOT NULL"
 
 
-def count_news_items(
-    conn: sqlite3.Connection,
-    *,
-    collection: str = "feed",
-    read_filter: str = "all",
-    source_filter: str = "all",
-    q: str = "",
-    category: str = "all",
-) -> int:
-    join_sql = news_query.filter_joins(collection)
-    where_sql, args = _build_news_where_clause(q, read_filter, collection, source_filter, category)
-    row = conn.execute(
-        f"SELECT COUNT(*) AS c FROM items {join_sql} {where_sql}",
-        args,
-    ).fetchone()
-    return int((row["c"] if row else 0) or 0)
+def read_filter_clause(collection, read_filter):
+    if collection == "read_later":
+        if read_filter == "unread":
+            return READ_LATER_PENDING_SQL
+        if read_filter == "read":
+            return "(st.read_later_done_at IS NOT NULL AND st.read_later_at IS NULL)"
+        return "(st.read_later_at IS NOT NULL OR st.read_later_done_at IS NOT NULL)"
+    return {"unread": "st.read_at IS NULL", "read": "st.read_at IS NOT NULL"}.get(read_filter, "")
 
 
 def count_pending_review_chains(conn: sqlite3.Connection) -> int:
@@ -145,7 +122,6 @@ def load_nav_summary(conn: sqlite3.Connection) -> dict:
         COALESCE(SUM(CASE WHEN {READ_LATER_PENDING_SQL} THEN 1 ELSE 0 END),0) AS read_later_unread,
         COALESCE(SUM(st.favorite_at IS NOT NULL),0) AS favorites
         FROM items LEFT JOIN item_state st ON st.item_id=items.id
-        LEFT JOIN news_item_details ad ON ad.item_id=items.id
         WHERE {visible_news_sql()}""", hidden_args).fetchone()
     pending_review = count_pending_review_chains(conn)
     return {
@@ -174,18 +150,9 @@ def _build_news_where_clause(
         where.append("(items.title LIKE ? OR items.summary LIKE ? OR items.source LIKE ?)")
         like = f"%{q}%"
         args.extend([like, like, like])
-    if collection == "read_later":
-        if read_filter == "unread":
-            where.append(READ_LATER_PENDING_SQL)
-        elif read_filter == "read":
-            where.append("(st.read_later_done_at IS NOT NULL AND st.read_later_at IS NULL)")
-        else:
-            where.append("(st.read_later_at IS NOT NULL OR st.read_later_done_at IS NOT NULL)")
-    else:
-        if read_filter == "unread":
-            where.append("st.read_at IS NULL")
-        elif read_filter == "read":
-            where.append("st.read_at IS NOT NULL")
+    read_clause = read_filter_clause(collection, read_filter)
+    if read_clause:
+        where.append(read_clause)
     if collection == "important":
         where.append("st.important_at IS NOT NULL")
     elif collection == "favorites":
@@ -245,17 +212,22 @@ def news_batch_filter(conn, *, item_lookup=False):
     return boundary, clause, args
 
 
-def source_counts(rows):
-    counts = {}
-    labels = {}
-    for row in rows:
-        key = derive_source_key(row["url"], row["source_type"], row["source"])
-        counts[key] = counts.get(key, 0) + 1
-        labels.setdefault(key, source_label_for_key(key, row["source"]))
-    known_order = ["reuters", "bloomberg", "techcrunch", "ars", "x"]
-    keys = [key for key in known_order if key in counts]
-    keys += sorted((key for key in counts if key not in known_order), key=lambda key: labels.get(key, key))
-    return [{"key": key, "label": labels[key], "count": counts[key]} for key in keys]
+def source_counts(rows, *, split=False):
+    catalog, matched = {}, {}
+    for url, source_type, source, matches in rows:
+        key = derive_source_key(url, source_type, source)
+        for counts in ((catalog, matched) if split and matches else (catalog,)):
+            if key not in counts:
+                counts[key] = {"key": key, "label": source_label_for_key(key, source), "count": 0}
+            counts[key]["count"] += 1
+
+    def ordered(counts):
+        known = ("reuters", "bloomberg", "techcrunch", "ars", "x")
+        others = (item for key, item in counts.items() if key not in known)
+        return [counts[key] for key in known if key in counts] + sorted(others, key=lambda item: item["label"])
+
+    all_sources = ordered(catalog)
+    return (ordered(matched) if split else all_sources), all_sources
 
 
 def register(app, db):
@@ -304,7 +276,7 @@ def register(app, db):
         count_only = request.args.get("count_only") == "1"
         with closing(db.connect()) as conn:
             try:
-                batch, clause, batch_args = news_batch_filter(conn, item_lookup=collection in {"favorites", "important"})
+                batch, clause, batch_args = news_batch_filter(conn, item_lookup=collection in {"favorites", "important", "read_later"})
             except ValueError as exc:
                 return jsonify({"ok": False, "error": str(exc)}), 400
             result = news_query.select_page(
@@ -432,22 +404,22 @@ def register(app, db):
           AND (mt.tag LIKE ? OR COALESCE(mtd.display_name, '') LIKE ?)
       )
     )
-    AND is_bloomberg_video_url(items.url) = 0
     """
         filter_sql, filter_args = _build_search_filter_clause(range_value, time_value)
         category_clause, category_args = news_classification.filter_sql("all" if request.args.get("include_facets") == "1" else category)
         if category_clause:
             filter_sql += " AND " + category_clause
             filter_args.extend(category_args)
-        if request.args.get("feed_filters") == "1":
+        if feed_filters:
             collection_where, collection_args = _build_news_where_clause(
-                "", request.args.get("read_filter", "all"), request.args.get("collection", "feed"),
-                request.args.get("source_filter", "all"),
+                "", read_filter, collection, request.args.get("source_filter", "all"),
             )
             filter_sql += " AND " + collection_where.removeprefix("WHERE ")
             filter_args.extend(collection_args)
             if request.args.get("has_note") == "1":
                 filter_sql += " AND EXISTS (SELECT 1 FROM article_notes n WHERE n.url = items.url)"
+        else:
+            filter_sql += " AND " + visible_news_sql()
         all_args = [*search_args, *filter_args]
 
         cursor_mode = feed_filters and use_feed_unread_cursor_paging(collection, read_filter)
@@ -473,32 +445,19 @@ def register(app, db):
         include_groups = request.args.get("source_groups") == "1"
         where_sql, args = _build_news_where_clause(q, "all" if include_catalog else read_filter, collection, "all")
         joins = news_query.filter_joins(collection)
-        detail = "ad.url IS NOT NULL" if collection == "read_later" else "0"
+        split = include_catalog and read_filter in {"unread", "read"}
+        matches = read_filter_clause(collection, read_filter) if split else "1"
         with closing(db.connect()) as conn:
-            rows = conn.execute(f"""SELECT items.url,items.source_type,items.source,
-                st.read_at,st.read_later_at,st.read_later_done_at,{detail} AS detail_ready
-                FROM items {joins} {where_sql}""", args).fetchall()
-            group_rows = rows
-            if include_groups and not (collection == "feed" and include_catalog and not q
-                                       and not build_feed_source_hidden_clause("feed")[0]):
-                # Navigation includes sources whose articles are all hidden/read or
-                # outside this collection. It needs identities, not model settings.
-                group_rows = conn.execute(f"SELECT url,source_type,source FROM items WHERE {visible_news_sql()}").fetchall()
-        matched = rows
-        if include_catalog and read_filter in {"unread", "read"}:
-            if collection == "read_later":
-                if read_filter == "unread":
-                    matched = [r for r in rows if r["read_later_at"] is not None]
-                else:
-                    matched = [r for r in rows if r["read_later_done_at"] is not None and r["read_later_at"] is None]
-            else:
-                matched = [r for r in rows if (r["read_at"] is None) == (read_filter == "unread")]
-        result = {"ok": True, "sources": source_counts(matched)}
-        if include_catalog:
-            result["catalog"] = result["sources"] if matched is rows else source_counts(rows)
-        if include_groups:
-            groups = result["sources"] if group_rows is matched else result.get("catalog") if group_rows is rows else None
-            if groups is None:
-                groups = source_counts(group_rows)
-            result["groups"] = [{"source_key": row["key"], "label": row["label"]} for row in groups]
+            conn.execute("BEGIN")
+            rows = conn.execute(f"SELECT items.url,items.source_type,items.source,{matches} FROM items {joins} {where_sql}", args)
+            sources, catalog = source_counts(rows, split=split)
+            result = {"ok": True, "sources": sources}
+            if include_catalog:
+                result["catalog"] = catalog
+            if include_groups:
+                groups = catalog
+                if collection != "feed" or where_sql != f"WHERE {visible_news_sql()}":
+                    rows = conn.execute(f"SELECT url,source_type,source,1 FROM items WHERE {visible_news_sql()}")
+                    groups, _ = source_counts(rows)
+                result["groups"] = [{"source_key": row["key"], "label": row["label"]} for row in groups]
         return jsonify(result)

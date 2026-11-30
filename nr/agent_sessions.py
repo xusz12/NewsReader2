@@ -23,9 +23,6 @@ from nr import configuration, database, news_chat
 AGENT_DEFAULT_SESSION_TTL_HOURS = 72
 AGENT_MAX_QUESTION_LENGTH = 4000
 AGENT_MAX_JOBS = 50
-AGENT_ERROR_MAX_LENGTH = 500
-
-
 def agent_session_ttl_hours() -> int:
     raw = configuration.load_app_settings()
     agent = raw.get("agent") if isinstance(raw, dict) else None
@@ -694,13 +691,6 @@ class AgentSessions:
           AND (aj.db_scope='' OR aj.db_scope=?)
           AND (s.db_scope=? OR (s.db_scope='' AND s.url=?))
     """, (job_id, item_id, item_id, scope, scope, url)).fetchone()
-
-    def _agent_current_context_hash(self, item_id: str) -> str:
-        item, detail = self._load_visible_agent_article(item_id)
-        if not item:
-            return ""
-        context = news_chat.build_agent_context(item, detail)
-        return context["context_hash"] if context else ""
 
     def _agent_session_response(self, conn: sqlite3.Connection, session: sqlite3.Row | dict, current_hash: str = "") -> dict:
         payload = self._agent_payload_for_session(conn, session)

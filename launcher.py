@@ -23,12 +23,6 @@ from nr import push_transport
 from updater import local_health_url, open_local_url as urlopen, _write_state as write_update_state
 
 ROOT = Path(__file__).resolve().parent
-ACTIVE_UPDATE_STATES = {
-    "validating", "fetching", "stopping_old", "merging", "starting_new",
-    "checking_health", "rolling_back",
-}
-
-
 def normalize_host(host: str) -> str:
     value = (host or "127.0.0.1").strip()
     if value.startswith("[") and value.endswith("]"):

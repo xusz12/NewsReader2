@@ -1,6 +1,6 @@
 import { bindSourceGroups, readerSources, sourceURL, updateSourceState } from "./reader-sources.js?v=0.5.18";
 import { readerText } from "./reader-highlights.js?v=0.6.16";
-import { $, api, escapeHTML as e, downloadMarkdown, singlePane, errorText, toast, busy, copyText, icon, renderDisclosureChevron, updateMarkup } from "./ui.js";
+import { $, api, escapeHTML as e, downloadMarkdown, singlePane, toast, busy, copyText, icon, renderDisclosureChevron, updateMarkup } from "./ui.js";
 import { confirmAction } from "./confirm-dialog.js";
 import { AnchoredPopover } from "./anchored-popover.js";
 import { selectField, runtimeOptions } from "./form-controls.js?v=0.6.6";

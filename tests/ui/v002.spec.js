@@ -149,6 +149,31 @@ test('pipeline distinguishes translation while original remains available', asyn
   await expect(page.locator('#articleBodyContent')).not.toBeEmpty();
 });
 
+test('重译全文按钮可以重新提交中断的翻译', async ({ page, request }) => {
+  const fixture = await request.post('/__test/x-fixture', { data: { interrupted_translation: true } });
+  const { item_id } = await fixture.json();
+  try {
+    await start(page);
+    await page.locator(`#feedCardList .news-card[data-id="${item_id}"]`).click();
+    await expect(page.locator('#detailContent .inline-error')).toContainText('正文翻译已中断');
+    const body = page.locator('#articleBodyContent');
+    await expect(body).toContainText('上次保存的译文');
+    const button = page.getByRole('button', { name: '重译全文' });
+    const submitted = page.waitForResponse(`**/api/news/${item_id}/detail/retry`);
+    await button.click();
+    const response = await submitted;
+    expect(response.ok()).toBe(true);
+    expect(response.request().postDataJSON()).toEqual({ mode: 'ai' });
+    await expect(page.locator('#detailPanelFeed .cache-label')).toContainText('等待翻译');
+    await expect(button).toBeDisabled();
+    await expect(body).toContainText('上次保存的译文');
+    const detail = await (await request.get(`/api/news/${item_id}/detail`)).json();
+    expect(detail.ai_status).toBe('pending');
+  } finally {
+    await request.post('/__test/x-fixture', { data: { clear: true } });
+  }
+});
+
 test('pipeline shows retry waiting and only exposes terminal failures', async ({ page }) => {
   let status = 'pending';
   await page.route('**/api/news/*/detail', async route => {

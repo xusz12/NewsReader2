@@ -13,7 +13,7 @@ from test_periodic_reports import db, news, due, runner, SETTINGS
 @pytest.fixture
 def service(db, monkeypatch):
     monkeypatch.setattr(pr, "now", lambda: pr.local("2026-10-30T16:00:00+08:00"))
-    return pr.Service(db, lambda: SETTINGS, lambda: None, runner)
+    return pr.Service(db, lambda: SETTINGS, runner=runner)
 
 
 def create(service, kind="morning", request_id=None):

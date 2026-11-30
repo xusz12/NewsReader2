@@ -10,7 +10,7 @@ from test_periodic_reports import db, SETTINGS, runner
 
 @pytest.fixture
 def service(db):
-    return pr.Service(db, lambda: SETTINGS, lambda: None, runner)
+    return pr.Service(db, lambda: SETTINGS, runner=runner)
 
 
 def change(service, db, monkeypatch, paused, at):
@@ -30,7 +30,7 @@ def test_pause_survives_restart_and_skips_all_five_kinds_then_future_runs(servic
     with closing(db()) as conn:
         pr.initialize(conn, pr.local("2026-11-02T08:00:00+08:00"))
         assert pr.schedule_control(conn)["paused"]
-    restarted = pr.Service(db, lambda: SETTINGS, lambda: None, runner)
+    restarted = pr.Service(db, lambda: SETTINGS, runner=runner)
     assert restarted.schedule_once(pr.local("2026-11-02T08:59:59+08:00")) == 30
     assert editions(db) == set()
     change(restarted, db, monkeypatch, False, "2026-11-02T09:00:00+08:00")

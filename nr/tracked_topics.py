@@ -260,7 +260,6 @@ def run_tracked_topic_match(
     *,
     topic: dict,
     candidate_rows: list[sqlite3.Row],
-    preserve_last_incremental: bool = False,
     replace_existing_auto_matches: bool = False,
 ) -> int:
     topic_id = int(topic["id"])
@@ -298,25 +297,9 @@ def run_tracked_topic_match(
             sql += f" AND item_id NOT IN ({matched_placeholders})"
             args.extend(matched_ids)
         conn.execute(sql, args)
-    if not preserve_last_incremental:
-        conn.execute(
-            "UPDATE tracked_topics SET last_incremental_at=?, updated_at=? WHERE id=?",
-            (database.now_ts(), database.now_ts(), topic_id),
-        )
+    ts = database.now_ts()
+    conn.execute("UPDATE tracked_topics SET last_incremental_at=?, updated_at=? WHERE id=?", (ts, ts, topic_id))
     return len(matched_ids) if replace_existing_auto_matches else matched
-
-
-def run_tracked_topics_incremental(conn: sqlite3.Connection) -> int:
-    topics = [topic for topic in load_tracked_topics(conn) if topic["active"]]
-    total_matched = 0
-    for topic in topics:
-        candidate_rows = tracked_topic_candidate_rows(
-            conn,
-            scope=topic["scope"],
-            created_after=topic.get("last_incremental_at") or topic.get("created_at"),
-        )
-        total_matched += run_tracked_topic_match(conn, topic=topic, candidate_rows=candidate_rows)
-    return total_matched
 
 
 def tracked_topic_timeline_items(conn: sqlite3.Connection, topic_id: int) -> list[dict]:

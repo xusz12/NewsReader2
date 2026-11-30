@@ -299,6 +299,9 @@ def x_fixture():
                 'X 自动预取测试新闻','原始推文内容',?,'now','now')""", (ident, handle, handle, url))
             conn.execute("INSERT INTO article_details(url,title,content,fetched_at,updated_at) VALUES (?,'推文','自动预取的完整推文正文','now','now')", (url,))
             conn.execute("INSERT INTO article_notes VALUES (?,'测试历史想法','now','now')", (url,))
+            if body.get('interrupted_translation'):
+                conn.execute("INSERT INTO article_ai(url,body_zh,updated_at) VALUES (?,'上次保存的译文','now')", (url,))
+                conn.execute("INSERT INTO ai_jobs(url,status,last_error,updated_at) VALUES (?,'failed','AI_INTERRUPTED','now')", (url,))
         x_accounts.changed(conn)
     return {'ok': True, 'item_id': ident, 'handle': handle}
 

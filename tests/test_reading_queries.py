@@ -1,6 +1,7 @@
 """Reading filters share statistics without changing scopes or paging rules."""
 
 import feed_sources
+import sqlite3
 
 from nr import database
 
@@ -61,6 +62,26 @@ def test_combined_sources_keep_read_sources_available_and_nav_counts_live(api):
     nav = client.get("/api/nav-summary").json["summary"]
     for key, collection, read_filter in [("feed_unread", "feed", "unread"), ("read_later_unread", "read_later", "unread"), ("favorites", "favorites", "all")]:
         assert nav[key] == client.get("/api/news?" + urlencode(dict(collection=collection, read_filter=read_filter, count_only="1"))).json["total"]
+
+
+def test_read_later_counts_do_not_open_article_bodies(api, monkeypatch):
+    module, client = api
+    first = client.get("/api/news?per=10").json["items"][0]
+    client.patch(f"/api/news/{first['id']}/state", json={"read_later": True})
+    connect = module.runtime.db.connect
+
+    def counts_connection():
+        conn = connect()
+        conn.set_authorizer(lambda op, table, *_: sqlite3.SQLITE_DENY
+                            if op == sqlite3.SQLITE_READ and table in {"article_details", "news_version_snapshots"}
+                            else sqlite3.SQLITE_OK)
+        return conn
+
+    monkeypatch.setattr(module.runtime.db, "connect", counts_connection)
+    assert client.get("/api/nav-summary").json["summary"]["read_later_unread"] == 1
+    assert client.get("/api/news?collection=read_later&read_filter=unread&count_only=1").json["total"] == 1
+    sources = client.get("/api/sources?collection=read_later&read_filter=unread&include_catalog=1").json
+    assert sum(row["count"] for row in sources["sources"]) == 1
 
 
 @pytest.mark.parametrize("collection,flag", [("favorites", "favorite"), ("important", "important")])

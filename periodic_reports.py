@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import date, datetime, time as daytime, timedelta
+from datetime import date, datetime, timedelta
 import json
-import errno
 import logging
-import os
 import sqlite3
 from pathlib import Path
 import threading
@@ -23,7 +21,7 @@ import report_schedule
 import task_notices
 from trading_calendar_data import trading_day
 import trading_calendar
-from report_generation import generate, parse_json, partition, reading_minutes, validate_events, validate_report
+from report_generation import generate, reading_minutes
 
 ROOT = Path(__file__).resolve().parent
 TZ = ZoneInfo("Asia/Shanghai")
@@ -36,11 +34,6 @@ SNAPSHOT_RETENTION = timedelta(days=7)
 PREVIEW_PREFIX = "trial:"
 MANUAL_PREFIX = "manual:"
 OBSERVATION_COLUMNS = "id,edition_key,kind,title,period_start,period_end,scheduled_at,status,error,attempts,next_attempt,updated_at,created_at,progress_json,started_at,generation_seconds,model_label,snapshot_id,snapshot_captured_at,(snapshot_json IS NOT NULL OR snapshot_id IS NOT NULL) AS has_snapshot"
-INDEX_ERRORS = {
-    "report_index_failed", "report_index_source_missing", "report_index_not_directory",
-    "report_index_permission_denied", "report_index_database_locked",
-    "report_index_disk_full", "report_index_invalid_file", "report_index_database_error",
-}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS periodic_report_meta (
   singleton INTEGER PRIMARY KEY CHECK(singleton=1), database_token TEXT NOT NULL,
@@ -322,30 +315,6 @@ def safe_url(value):
         return ""
 
 
-def index_error(exc):
-    """Expose an actionable local-index cause without returning raw exception text."""
-    if str(exc) in INDEX_ERRORS:
-        return str(exc)
-    if isinstance(exc, FileNotFoundError):
-        return "report_index_source_missing"
-    if isinstance(exc, NotADirectoryError):
-        return "report_index_not_directory"
-    if isinstance(exc, PermissionError):
-        return "report_index_permission_denied"
-    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
-        return "report_index_disk_full"
-    if isinstance(exc, sqlite3.Error):
-        code = getattr(exc, "sqlite_errorcode", 0) & 0xff
-        if code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
-            return "report_index_database_locked"
-        if code == sqlite3.SQLITE_FULL:
-            return "report_index_disk_full"
-        return "report_index_database_error"
-    if isinstance(exc, (UnicodeError, ValueError)):
-        return "report_index_invalid_file"
-    return "report_index_failed"
-
-
 def source_material(row, end):
     if is_bloomberg_video_url(row["url"]):
         return None
@@ -495,8 +464,8 @@ def execution_record(row):
 
 
 class Service:
-    def __init__(self, connect, settings, refresh_index=None, runner=report_model.run, *, index_lock=None, concurrency=MAX_CONCURRENT_REPORTS):
-        self.connect, self.settings, self.refresh_index, self.runner = connect, settings, refresh_index, runner
+    def __init__(self, connect, settings, *, runner=report_model.run, index_lock=None, concurrency=MAX_CONCURRENT_REPORTS):
+        self.connect, self.settings, self.runner = connect, settings, runner
         self.index_lock = index_lock if index_lock is not None else threading.RLock()
         self.lock = threading.Lock()
         self.wake = threading.Event()
@@ -899,7 +868,7 @@ class Service:
         except Exception as exc:
             error = str(exc)
             permanent = {"report_input_too_large", "report_repair_too_large", "report_workspace_capacity", "report_model_capacity_unknown", "report_output_truncated"}
-            if error not in INDEX_ERRORS | permanent | {"report_model_unconfigured", "report_model_dependencies_missing", "report_model_timeout", "report_invalid_result", "report_interrupted", "report_tools_not_allowed", "report_snapshot_missing", "report_coverage_incomplete", "report_work_incomplete"}:
+            if error not in permanent | {"report_model_unconfigured", "report_model_dependencies_missing", "report_model_timeout", "report_invalid_result", "report_interrupted", "report_tools_not_allowed", "report_snapshot_missing", "report_coverage_incomplete", "report_work_incomplete"}:
                 error = "report_model_failed"
             with closing(self.connect()) as conn, conn:
                 conn.execute("""UPDATE periodic_reports SET status=?,error=?,lease=NULL,lease_until=NULL,next_attempt=?,updated_at=?,

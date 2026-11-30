@@ -95,6 +95,22 @@ def create(service):
     return service.create(str(uuid.uuid4()), service.listing()["database_token"])[0]
 
 
+def test_snapshot_verification_reads_all_locked_items_in_one_query(setup):
+    path, _, service, *_ = setup
+    with service.transaction(path) as conn:
+        snapshot = ns.snapshot(conn)
+        locked = snapshot["items"]
+        assert len(locked) > 1
+        snapshot.update(all_items=locked, items=locked[:1])
+        queries = []
+        conn.set_trace_callback(queries.append)
+        service.verify_sources(conn, snapshot)
+        assert len(queries) == 1
+        conn.execute("DELETE FROM items WHERE id=?", (locked[-1]["id"],))
+        with pytest.raises(ValueError, match="summary_source_changed"):
+            service.verify_sources(conn, snapshot)
+
+
 def test_finishing_summary_does_not_recreate_state_for_deleted_news(setup):
     path, state, service, gate, entered, *_ = setup
     gate.clear()

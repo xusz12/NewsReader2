@@ -295,18 +295,14 @@ def test_filtered_empty_catalog_succeeds_without_restoring_saved_free_model(api_
     assert configuration.load_app_settings()['api_models']['opencode-go']['model'] == 'big-pickle'
 
 
-def test_pi_catalog_hides_only_opencode_free_candidates(api_fixture):
-    app, _, _ = api_fixture
-    providers, models = preferences.parse_pi_model_catalog('''provider model
-opencode big-pickle
-opencode example-free
-opencode paid-model
-opencode-go another-free
-opencode-go go-paid
-local another-free
-''')
-    assert providers == ['opencode', 'opencode-go', 'local']
-    assert models == {'opencode': ['paid-model'], 'opencode-go': ['go-paid'], 'local': ['another-free']}
+def test_pi_catalog_hides_only_opencode_free_candidates():
+    options = [{"provider": provider, "value": model}
+               for provider, models in [("opencode", ["big-pickle", "example-free", "paid-model"]),
+                                        ("opencode-go", ["another-free", "go-paid"]), ("local", ["another-free"])]
+               for model in models]
+    filtered = preferences.pi_models.filter_catalog({"options": options})["options"]
+    assert [(item["provider"], item["value"]) for item in filtered] == [
+        ("opencode", "paid-model"), ("opencode-go", "go-paid"), ("local", "another-free")]
 
 
 @pytest.mark.parametrize('upstream_type,reason,text', [

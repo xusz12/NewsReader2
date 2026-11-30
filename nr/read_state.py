@@ -14,6 +14,17 @@ from feed_sources import is_bloomberg_video_url, visible_news_sql
 from nr import database, reading
 
 
+def mark_news_read(conn, encoded_ids):
+    ts = database.now_ts()
+    return conn.execute("""
+        INSERT INTO item_state(item_id, read_at, updated_at)
+        SELECT id, ?, ? FROM items WHERE id IN (SELECT value FROM json_each(?))
+        ON CONFLICT(item_id) DO UPDATE SET
+          read_at=COALESCE(item_state.read_at, excluded.read_at),
+          updated_at=excluded.updated_at
+    """, (ts, ts, encoded_ids)).rowcount
+
+
 def register(app, db, enqueue_detail_job):
     @app.get("/api/reading-checkpoint")
     def api_get_reading_checkpoint():
@@ -283,7 +294,7 @@ def register(app, db, enqueue_detail_job):
             where.append("(items.title LIKE ? OR items.summary LIKE ? OR items.source LIKE ?)")
             like = f"%{q}%"
             args.extend([like, like, like])
-        join_sql = "LEFT JOIN item_state st ON st.item_id = items.id LEFT JOIN news_item_details ad ON ad.item_id=items.id"
+        join_sql = "LEFT JOIN item_state st ON st.item_id = items.id"
         if read_filter == "unread":
             where.append("st.read_at IS NULL")
         elif read_filter == "read":
@@ -321,10 +332,9 @@ def register(app, db, enqueue_detail_job):
                 preview = conn.execute("SELECT item_ids FROM news_read_previews WHERE id=?", (body["preview_id"],)).fetchone()
                 if not preview:
                     return jsonify({"ok": False, "error": "read_preview_expired"}), 409
-                item_ids = json.loads(preview[0])
-                # Deleted items must not acquire orphan state if a confirmation stayed open.
-                existing = {row[0] for row in conn.execute("SELECT id FROM items")}
-                item_ids = [ident for ident in item_ids if ident in existing]
+                with conn:
+                    marked = mark_news_read(conn, preview["item_ids"])
+                return jsonify({"ok": True, "marked": marked})
             elif body.get("preview") is True:
                 item_ids = [r[0] for r in conn.execute(f"SELECT items.id FROM items {join_sql} {where_sql}", args)]
                 preview_id = uuid.uuid4().hex
@@ -333,24 +343,8 @@ def register(app, db, enqueue_detail_job):
                 return jsonify({"ok": True, "total": len(item_ids), "preview_id": preview_id})
             else:
                 return jsonify({"ok": False, "error": "read_preview_required"}), 400
-            if not item_ids:
-                return jsonify({"ok": True, "marked": 0})
-
-            ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            with conn:
-                conn.executemany(
-                    """
-                INSERT INTO item_state(item_id, read_at, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(item_id) DO UPDATE SET
-                  read_at=COALESCE(item_state.read_at,excluded.read_at),
-                  updated_at=excluded.updated_at
-                """,
-                    [(item_id, ts, ts) for item_id in item_ids],
-                )
         finally:
             conn.close()
-        return jsonify({"ok": True, "marked": len(item_ids)})
 
     @app.post("/api/news/clear-favorites")
     def api_clear_favorites():
@@ -376,34 +370,13 @@ def register(app, db, enqueue_detail_job):
         if not item_ids:
             return jsonify({"ok": True, "marked": 0})
 
-        placeholders = ",".join(["?"] * len(item_ids))
         conn = db.connect()
         try:
-            existing_ids = [
-                r[0]
-                for r in conn.execute(
-                    f"SELECT id FROM items WHERE id IN ({placeholders})",
-                    item_ids,
-                ).fetchall()
-            ]
-            if not existing_ids:
-                return jsonify({"ok": True, "marked": 0})
-
-            ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             with conn:
-                conn.executemany(
-                    """
-                INSERT INTO item_state(item_id, read_at, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(item_id) DO UPDATE SET
-                  read_at=COALESCE(item_state.read_at,excluded.read_at),
-                  updated_at=excluded.updated_at
-                """,
-                    [(item_id, ts, ts) for item_id in existing_ids],
-                )
+                marked = mark_news_read(conn, json.dumps(item_ids))
         finally:
             conn.close()
-        return jsonify({"ok": True, "marked": len(existing_ids)})
+        return jsonify({"ok": True, "marked": marked})
 
     @app.post("/api/news/clear-read-later")
     def api_clear_read_later():
@@ -419,7 +392,7 @@ def register(app, db, enqueue_detail_job):
             where.append("(items.title LIKE ? OR items.summary LIKE ? OR items.source LIKE ?)")
             like = f"%{q}%"
             args.extend([like, like, like])
-        join_sql = "LEFT JOIN item_state st ON st.item_id = items.id LEFT JOIN news_item_details ad ON ad.item_id=items.id"
+        join_sql = "JOIN item_state st ON st.item_id = items.id"
 
         # 默认仅清理 read_later 集合；即使传入其它 collection，也不允许扩大到全量。
         if collection == "important":
@@ -441,38 +414,19 @@ def register(app, db, enqueue_detail_job):
         conn = db.connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            rows = conn.execute(
-                f"SELECT items.id, items.url FROM items {join_sql} {where_sql}",
-                args,
-            ).fetchall()
-            if not rows:
+            selected = conn.execute(f"""
+                SELECT COUNT(*) AS total,json_group_array(items.id) AS ids,json_group_array(items.url) AS urls
+                FROM items {join_sql} {where_sql}
+            """, args).fetchone()
+            if not selected["total"]:
                 return jsonify({"ok": True, "cleared": 0})
-            item_ids = [r["id"] for r in rows]
-            urls = [r["url"] for r in rows if r["url"]]
             ts = database.now_ts()
             with conn:
-                conn.executemany(
-                    """
-                INSERT INTO item_state(item_id, read_later_at, read_later_done_at, updated_at)
-                VALUES (?, NULL, ?, ?)
-                ON CONFLICT(item_id) DO UPDATE SET
-                  read_later_at=NULL,
-                  read_later_done_at=excluded.read_later_done_at,
-                  updated_at=excluded.updated_at
-                """,
-                    [(item_id, ts, ts) for item_id in item_ids],
-                )
-                for start in range(0, len(urls), 500):
-                    batch = urls[start:start + 500]
-                    placeholders = ",".join("?" for _ in batch)
-                    conn.execute(
-                        f"UPDATE detail_jobs SET status='canceled', updated_at=? WHERE status='pending' AND url IN ({placeholders})",
-                        [ts, *batch],
-                    )
-                    conn.execute(
-                        f"UPDATE ai_jobs SET status='canceled', updated_at=? WHERE status='pending' AND url IN ({placeholders})",
-                        [ts, *batch],
-                    )
+                conn.execute("""UPDATE item_state SET read_later_at=NULL,read_later_done_at=?,updated_at=?
+                    WHERE item_id IN (SELECT value FROM json_each(?))""", (ts, ts, selected["ids"]))
+                for table in ("detail_jobs", "ai_jobs"):
+                    conn.execute(f"""UPDATE {table} SET status='canceled',updated_at=? WHERE status='pending'
+                        AND url IN (SELECT value FROM json_each(?) WHERE value<>'')""", (ts, selected["urls"]))
         finally:
             conn.close()
-        return jsonify({"ok": True, "cleared": len(item_ids)})
+        return jsonify({"ok": True, "cleared": selected["total"]})

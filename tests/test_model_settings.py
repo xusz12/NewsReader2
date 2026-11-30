@@ -73,7 +73,15 @@ def test_feature_settings_reach_each_executor_and_preserve_chat(monkeypatch, tmp
     }
     normalized = app.runtime.preferences.validate_runtime_settings({'llm':value['llm'], 'feature_models':chosen})
     value.update(normalized)
+    catalog_reads = []
+    read_catalog = model_catalogs.cached_catalog
+    def cached(config):
+        catalog_reads.append(config)
+        return read_catalog(config)
+    monkeypatch.setattr(model_catalogs, "cached_catalog", cached)
     snapshot = client.get('/api/settings').get_json()
+    assert len(catalog_reads) == 1
+    assert all(catalog == snapshot['model_catalogs']['codex'] for catalog in snapshot['feature_model_catalogs'].values())
     assert set(snapshot['feature_model_catalogs']) == set(settings.MODEL_FEATURES)
     assert snapshot['feature_models'] == value['feature_models']
     topic = news_summaries.capture_config(value, 'topics')

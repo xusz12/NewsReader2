@@ -4,7 +4,7 @@ No imports of Flask/app; no production data access at import. No native credenti
 
 from __future__ import annotations
 import json, hashlib, os, re, sqlite3, threading, uuid, time, selectors, subprocess, tempfile, shutil
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from datetime import datetime, date, timedelta
 import codex_client
@@ -14,6 +14,7 @@ from oar_client import (
     bridge_command,
     bridge_request,
     parse_event,
+    process_start,
     cleanup_config,
     terminate_group,
 )
@@ -119,22 +120,7 @@ def native_config_stamp(config):
     return values
 
 
-def process_start(pid):
-    # PID existence alone cannot distinguish a restarted worker from PID reuse.
-    try:
-        r = subprocess.run(
-            ["ps", "-p", str(int(pid)), "-o", "lstart="],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-        return r.stdout.strip() if r.returncode == 0 else ""
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return ""
-
-
-def select_items(c, scope_getter=None):
-    where, args = (scope_getter(c) if scope_getter else ("WHERE st.read_at IS NULL", []))[:2]
+def select_items(c, where="WHERE st.read_at IS NULL", args=()):
     return [
         dict(r)
         for r in c.execute(
@@ -143,23 +129,20 @@ def select_items(c, scope_getter=None):
  items.source,items.source_name,items.source_type,items.url,st.read_at
  FROM items LEFT JOIN item_state st ON st.item_id=items.id
  LEFT JOIN news_item_details d ON d.item_id=items.id
- """ + where + " ORDER BY date,items.published_at,items.id", args
+ """ + where, args
         )
     ]
 
 
 def snapshot(c, scope_getter=None):
-    scope_query = scope_getter(c) if scope_getter else None
-    rows = select_items(c, (lambda _: scope_query) if scope_query else None)
+    scope_query = scope_getter(c) if scope_getter else ("WHERE st.read_at IS NULL", [])
+    rows = select_items(c, *scope_query[:2])
     if not rows:
         raise ValueError("summary_empty")
-    rows.sort(
-        key=lambda i: (
-            not bool(selection.news_date(i["date"])),
-            selection.news_date(i["date"]),
-            str(i["id"]),
-        )
-    )
+    dates = {raw: selection.news_date(raw) for raw in {row["date"] for row in rows}}
+    rows.sort(key=lambda row: (not dates[row["date"]], dates[row["date"]], str(row["id"])))
+    valid_dates = [day for day in dates.values() if day]
+    first_date = min(valid_dates, default="")
     for n, i in enumerate(rows, 1):
         i["ref"] = f"N{n:04d}"
         i["material"] = (
@@ -173,38 +156,15 @@ def snapshot(c, scope_getter=None):
             """SELECT i.title,i.source,COALESCE(NULLIF(i.date,''),substr(i.published_at,1,10)) date
  FROM items i JOIN item_state st ON st.item_id=i.id WHERE NULLIF(st.important_at,'') IS NOT NULL
  AND COALESCE(NULLIF(i.date,''),substr(i.published_at,1,10))<? ORDER BY st.important_at DESC,i.id LIMIT 60""",
-            (
-                min(
-                    (
-                        selection.news_date(i["date"])
-                        for i in rows
-                        if selection.news_date(i["date"])
-                    ),
-                    default=date.today().isoformat(),
-                ),
-            ),
+            (first_date or date.today().isoformat(),),
         )
     ]
     return {
-        "visibility_counts": scope_query[2] if scope_query and len(scope_query) > 2 else {},
+        "visibility_counts": scope_query[2] if len(scope_query) > 2 else {},
         "items": rows,
         "preferences": prefs,
-        "start": min(
-            (
-                selection.news_date(i["date"])
-                for i in rows
-                if selection.news_date(i["date"])
-            ),
-            default="日期不明",
-        ),
-        "end": max(
-            (
-                selection.news_date(i["date"])
-                for i in rows
-                if selection.news_date(i["date"])
-            ),
-            default="日期不明",
-        ),
+        "start": first_date or "日期不明",
+        "end": max(valid_dates, default="日期不明"),
         "input_hash": sha(rows),
     }
 
@@ -733,27 +693,19 @@ class Service:
                 )
 
     def verify_sources(self, c, s):
-        for i in s.get("all_items", s["items"]):
-            r = c.execute(
-                """SELECT i.title,COALESCE(i.summary,'') summary,COALESCE(d.content,'') body,
- COALESCE(NULLIF(i.date,''),substr(i.published_at,1,10)) date,i.url,i.source,i.source_name,i.source_type
- FROM items i LEFT JOIN news_item_details d ON d.item_id=i.id WHERE i.id=?""",
-                (i["id"],),
-            ).fetchone()
-            if not r or any(
-                r[k] != (i.get("source_date", i[k]) if k == "date" else i[k])
-                for k in (
-                    "title",
-                    "summary",
-                    "body",
-                    "date",
-                    "url",
-                    "source",
-                    "source_name",
-                    "source_type",
-                )
-            ):
-                raise ValueError("summary_source_changed")
+        items = s.get("all_items", s["items"])
+        with closing(c.cursor()) as cursor:
+            rows = cursor.execute("""SELECT ids.key AS position,i.id,i.title,COALESCE(i.summary,'') AS summary,
+                   COALESCE(d.content,'') AS body,COALESCE(NULLIF(i.date,''),substr(i.published_at,1,10)) AS date,
+                   i.url,i.source,i.source_name,i.source_type
+            FROM json_each(?) ids LEFT JOIN items i ON i.id=ids.value
+            LEFT JOIN news_item_details d ON d.item_id=i.id
+            """, (js([item["id"] for item in items]),))
+            for row in rows:
+                item = items[row["position"]]
+                if (row["id"] is None or row["date"] != item.get("source_date", item["date"])
+                        or any(row[key] != item[key] for key in ("title", "summary", "body", "url", "source", "source_name", "source_type"))):
+                    raise ValueError("summary_source_changed")
 
     def create(self, request_id, token, preview_id=None):
         request_id = self.request_id(request_id)

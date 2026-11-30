@@ -120,7 +120,7 @@ def test_two_services_cannot_run_the_same_cleanup_twice(service, db):
     create(service)
     assert service.run_one()
     age(db)
-    other = pr.Service(db, service.settings, lambda: None)
+    other = pr.Service(db, service.settings)
     at = pr.local("2026-11-06T10:00:00+08:00")
     with ThreadPoolExecutor(max_workers=2) as pool:
         for result in (pool.submit(service.cleanup_snapshots, at), pool.submit(other.cleanup_snapshots, at)):

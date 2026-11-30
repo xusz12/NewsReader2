@@ -26,7 +26,7 @@ def configured(db, monkeypatch):
     value["feature_models"] = settings.normalize_feature_models({
         "reports": choices("daily"), "reports_periodic": choices("periodic", "pi"),
     }, value)
-    service = pr.Service(db, lambda: value, lambda: None, runner)
+    service = pr.Service(db, lambda: value, runner=runner)
     return service, value
 
 

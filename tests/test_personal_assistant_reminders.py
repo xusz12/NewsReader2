@@ -227,6 +227,7 @@ def test_scoped_tools_isolated_session_and_replay(scenario):
 def test_inflight_revision_discards_and_queue_has_priority(scenario, action):
     s = scenario.service
     own, other = scenario.book(once(mode="agent"), once("第二项",at="2026-11-27 09:01"))
+    s.scheduler.drain(wait=True)
     started = threading.Event()
     release = threading.Event()
     def run(**args):

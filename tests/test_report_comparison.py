@@ -23,7 +23,7 @@ def service(db, monkeypatch):
     monkeypatch.setattr(pr, 'now', lambda: pr.local('2026-10-30T12:00:00+08:00'))
     with closing(db()) as conn:
         news(conn, 'original', '2026-10-29T12:00:00+08:00')
-    return pr.Service(db, lambda: settings('codex', 'astra'), lambda: None, runner)
+    return pr.Service(db, lambda: settings('codex', 'astra'), runner=runner)
 
 
 def create(service, kind='evening', start=START, end=END, request_id=None, fresh_material=False):
@@ -67,7 +67,7 @@ def test_pool_generates_three_in_parallel_with_one_snapshot_and_no_duplicate_cla
         service.settings = lambda r=runtime, m=model: settings(r, m)
         expected[create(service)['id']] = (runtime, model)
     entered, release, mutex = threading.Event(), threading.Event(), threading.Lock()
-    active, peak, calls, refreshes = 0, 0, [], []
+    active, peak, calls = 0, 0, []
     def model(config, prompt):
         nonlocal active, peak
         with mutex:
@@ -79,7 +79,7 @@ def test_pool_generates_three_in_parallel_with_one_snapshot_and_no_duplicate_cla
             return runner(config, prompt)
         finally:
             with mutex: active -= 1
-    service.runner, service.refresh_index = model, lambda: refreshes.append(1)
+    service.runner = model
     try:
         service.start()
         assert entered.wait(5)
@@ -90,7 +90,6 @@ def test_pool_generates_three_in_parallel_with_one_snapshot_and_no_duplicate_cla
         assert sum(row['status']=='pending' for row in current) == 2
         observed = service.observation()
         assert observed['concurrency'] == 3 and len(observed['current_reports']) == 3
-        assert refreshes == []
         release.set()
         until(lambda: all(row['status']=='done' for row in rows(db)))
     finally:
@@ -113,7 +112,6 @@ def test_comparison_keeps_sources_when_news_changes_and_reuses_across_report_kin
         original = pr.stored_snapshot(conn, conn.execute('SELECT * FROM periodic_reports WHERE id=?', (first['id'],)).fetchone())
         news(conn, 'late', '2026-10-29T18:00:00+08:00')
         conn.execute("UPDATE items SET title='后来修改的标题' WHERE id='original'"); conn.commit()
-    service.refresh_index = lambda: pytest.fail('Comparison unnecessarily refreshed its frozen material')
     second = create(service, 'weekly')
     assert service.run_one()
     saved = {row['id']: row for row in rows(db)}
@@ -146,7 +144,6 @@ def test_failure_does_not_poison_shared_material_and_retries_keep_bound_model(se
     assert service.run_one()
     assert next(row for row in rows(db) if row['id']==second['id'])['status'] == 'done'
     service.retry(first['id'], service.manual_options()['database_token'])
-    service.refresh_index = lambda: pytest.fail('Retry must reuse the comparison material')
     seen = []
     service.runner = lambda config, prompt: (seen.append(config), runner(config, prompt))[1]
     assert service.run_one()
@@ -181,7 +178,7 @@ def test_fresh_report_includes_late_news_and_keeps_its_material_on_retry(service
         assert [s['id'] for s in pr.stored_snapshot(conn, saved[fresh['id']])['sources']] == ['original', 'late']
         news(conn, 'even-later', '2026-10-29T19:00:00+08:00')
     assert service.clear_snapshots(token)['removed_count'] == 1
-    restarted = pr.Service(db, service.settings, lambda: None, runner)
+    restarted = pr.Service(db, service.settings, runner=runner)
     restarted.retry(fresh['id'], token)
     assert restarted.run_one()
     with closing(db()) as conn:
@@ -233,7 +230,7 @@ def test_pi_report_session_survives_retry_and_restart_but_isolates_reports(servi
     with closing(db()) as conn, conn:
         conn.execute("UPDATE periodic_reports SET status='failed' WHERE id=?", (first['id'],))
     # A new worker must derive the same identity without changing the saved model.
-    restarted = pr.Service(db, service.settings, lambda: None, model)
+    restarted = pr.Service(db, service.settings, runner=model)
     restarted.retry(first['id'], restarted.manual_options()['database_token'])
     assert restarted.run_one()
     second = create(restarted)
@@ -252,7 +249,6 @@ def test_legacy_snapshot_is_adopted_without_overwriting_legacy_input(service, db
         conn.execute("UPDATE periodic_reports SET snapshot_json=?,status='done' WHERE id=?", (pr.encoded(snapshot), first['id'])); conn.commit()
         news(conn, 'late', '2026-10-29T18:00:00+08:00')
     second = create(service)
-    service.refresh_index = lambda: pytest.fail('An existing edition supplies the original materials')
     assert service.run_one()
     saved = {row['id']:row for row in rows(db)}
     assert json.loads(saved[first['id']]['snapshot_json']) == snapshot
@@ -289,7 +285,6 @@ def test_missing_shared_reference_fails_without_changing_comparison_material(ser
     create(service)
     with closing(db()) as conn, conn:
         conn.execute("UPDATE periodic_reports SET snapshot_id='missing-reference'")
-    service.refresh_index = lambda: pytest.fail('Lost immutable material must not be silently replaced')
     service.runner = lambda *args: pytest.fail('No model call without the original snapshot')
     assert service.run_one()
     assert rows(db)[0]['error'] == 'report_snapshot_missing'

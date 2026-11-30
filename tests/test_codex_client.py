@@ -458,18 +458,14 @@ def test_sync_diagnostics_do_not_bypass_terminal_and_exit_checks(tmp_path, monke
         codex.run_once(CONFIG, 'request', timeout=4)
 
 
-@pytest.mark.parametrize('mode,login_status', [('custom_provider', 'not_logged_in'), ('probe_unknown', 'unknown')])
-def test_login_hint_does_not_block_successful_custom_provider(tmp_path, monkeypatch, mode, login_status):
+@pytest.mark.parametrize('mode', ['custom_provider', 'probe_unknown'])
+def test_custom_provider_runs_without_login_probe(tmp_path, monkeypatch, mode):
     log = fake_codex(tmp_path, monkeypatch)
     monkeypatch.setenv('CODEX_TEST_MODE', mode)
-    snapshot = codex.status_snapshot()
-    assert snapshot['login_status'] == login_status
-    assert snapshot['error'] != 'codex_auth_required'
     answer, native_id = codex.run_once(CONFIG, 'hello')
     assert answer == '有效最终结论' and native_id == THREAD
     invocation = json.loads(log.read_text().splitlines()[0])
     assert not any(arg.startswith('model_provider=') for arg in invocation['args'])
-    assert 'DO_NOT_EXPOSE' not in json.dumps(snapshot)
 
 
 def test_retired_preferences_are_removed_without_changing_default_session(tmp_path, monkeypatch):
@@ -496,20 +492,18 @@ def test_retired_preferences_are_removed_without_changing_default_session(tmp_pa
 
 def test_status_missing_cli_is_not_confused_with_auth(monkeypatch):
     monkeypatch.setenv('NEWS_READER_CODEX', '/nonexistent/task407-codex')
-    assert codex.status_snapshot()['error'] == 'codex_missing'
     with pytest.raises(RuntimeError, match='codex_missing'):
         codex.require_ready()
 
 
-def test_status_probe_timeout_is_hint_only(tmp_path, monkeypatch):
+def test_run_does_not_call_login_status(tmp_path, monkeypatch):
     fake_codex(tmp_path, monkeypatch)
     original = codex.subprocess.run
     def run(args, **kwargs):
         if args[-2:] == ['login', 'status']:
-            raise subprocess.TimeoutExpired(args, 5)
+            pytest.fail('News execution probed login status')
         return original(args, **kwargs)
     monkeypatch.setattr(codex.subprocess, 'run', run)
-    assert codex.status_snapshot()['error'] == 'codex_probe_failed'
     assert codex.run_once(CONFIG, 'hello')[0] == '有效最终结论'
 
 

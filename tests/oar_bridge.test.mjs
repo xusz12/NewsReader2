@@ -196,6 +196,40 @@ test('old synchronous Pi session is copied read-only, not reset; missing session
   await assert.rejects(importLegacySession(request, source, async () => []), /oar_legacy_session_missing/);
 });
 
+async function checkResources(cwd, agentDir, { allowUntrusted = false } = {}) {
+  const sdk = await import('@earendil-works/pi-coding-agent');
+  const sdkRoot = new URL('./', import.meta.resolve('@earendil-works/pi-coding-agent'));
+  const { resolveProjectTrusted } = await import(new URL('core/project-trust.js', sdkRoot));
+  const { createProjectTrustContext } = await import(new URL('cli/project-trust.js', sdkRoot));
+  const requiresTrust = sdk.hasTrustRequiringProjectResources(cwd);
+  let projectTrusted = !requiresTrust;
+  const settingsManager = sdk.SettingsManager.create(cwd, agentDir, { projectTrusted: !requiresTrust });
+  const trustStore = new sdk.ProjectTrustStore(agentDir);
+  const loader = new sdk.DefaultResourceLoader({ cwd, agentDir, settingsManager });
+  const checkErrors = result => {
+    if (result.errors.length) throw new Error('oar_extension_failed');
+  };
+  await loader.reload(requiresTrust ? { resolveProjectTrust: async ({ extensionsResult }) => {
+    checkErrors(extensionsResult);
+    let handlerFailed = false;
+    const trusted = await resolveProjectTrusted({
+      cwd, trustStore, defaultProjectTrust: settingsManager.getDefaultProjectTrust(),
+      extensionsResult,
+      projectTrustContext: createProjectTrustContext({ cwd, mode: 'json', hasUI: false, settingsManager }),
+      onExtensionError: () => { handlerFailed = true; },
+    });
+    if (handlerFailed) throw new Error('oar_extension_failed');
+    if (!trusted && !allowUntrusted) throw new Error('oar_project_untrusted');
+    projectTrusted = Boolean(trusted);
+    return projectTrusted;
+  } } : undefined);
+  checkErrors(loader.getExtensions());
+  if (loader.getSkills().diagnostics.some(diagnostic => diagnostic.type === 'error')) {
+    throw new Error('oar_extension_failed');
+  }
+  return projectTrusted;
+}
+
 async function trustFixture(t) {
   const request = await fixture(t);
   const cwd = path.join(request.cwd, 'project'), source = path.join(request.cwd, 'source');
@@ -207,18 +241,16 @@ async function trustFixture(t) {
   return { ...request, cwd, source, marker };
 }
 for (const decision of [false, null]) test(`original trust ${decision} prevents project extensions before OAR opens`, async t => {
-  const { checkResources } = await import('../scripts/oar_bridge.mjs');
   const request = await trustFixture(t);
   await fs.writeFile(path.join(request.source, 'trust.json'), JSON.stringify({ [await fs.realpath(request.cwd)]: decision }));
   const agentDir = await prepareConfig(request.source, request.state_dir);
   await assert.rejects(checkResources(request.cwd, agentDir), /oar_project_untrusted/);
   const decisionForRpc = await checkResources(request.cwd, agentDir, {allowUntrusted: true});
-  assert.equal(decisionForRpc.projectTrusted, false);
+  assert.equal(decisionForRpc, false);
   await assert.rejects(fs.access(request.marker));
 });
 
 test('explicit trust allows original project resources; source trust remains unchanged', async t => {
-  const { checkResources } = await import('../scripts/oar_bridge.mjs');
   const request = await trustFixture(t);
   const trust = JSON.stringify({ [await fs.realpath(request.cwd)]: true });
   await fs.writeFile(path.join(request.source, 'trust.json'), trust);
@@ -229,7 +261,6 @@ test('explicit trust allows original project resources; source trust remains unc
 });
 
 test('global trust extension veto takes precedence over cached project consent', async t => {
-  const { checkResources } = await import('../scripts/oar_bridge.mjs');
   const request = await trustFixture(t);
   await fs.writeFile(path.join(request.source, 'trust.json'), JSON.stringify({ [await fs.realpath(request.cwd)]: true }));
   await fs.writeFile(path.join(request.source, 'extensions/trust.ts'),
@@ -240,7 +271,6 @@ test('global trust extension veto takes precedence over cached project consent',
 });
 
 test('global trust extension consent and existing default always are respected', async t => {
-  const { checkResources } = await import('../scripts/oar_bridge.mjs');
   const request = await trustFixture(t);
   await fs.writeFile(path.join(request.source, 'extensions/trust.ts'),
     `export default function(pi) {pi.on('project_trust', async ()=>({trusted:'yes', remember:false}));}`);
@@ -253,7 +283,6 @@ test('global trust extension consent and existing default always are respected',
 });
 
 test('failing extension and failing trust handler are explicit, not silently reduced tools', async t => {
-  const { checkResources } = await import('../scripts/oar_bridge.mjs');
   const request = await trustFixture(t);
   await fs.writeFile(path.join(request.source, 'extensions/trust.ts'),
     `export default function(pi) {pi.on('project_trust', async ()=>{throw new Error('private diagnostic');});}`);

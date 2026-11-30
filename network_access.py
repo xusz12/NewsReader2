@@ -91,10 +91,6 @@ def private_serve_origins(config, port, hostname=""):
     return [origin for _, origin in sorted(candidates)]
 
 
-def private_serve_origin(config, port):
-    return next(iter(private_serve_origins(config, port)), "")
-
-
 def tailscale_running(status):
     return status.get("BackendState") == "Running" and (status.get("Self") or {}).get("Online") is not False
 

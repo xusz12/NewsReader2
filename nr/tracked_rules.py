@@ -7,7 +7,6 @@ import sqlite3
 
 TRACKED_TOPIC_SCOPES = {"important", "all"}
 TRACKED_BACKFILL_MODES = {"recent_important", "all_important", "all_news"}
-TRACKED_MATCH_METHODS = {"keyword", "manual"}
 TRACKED_RULE_FIELD_SCORES = {
     "title": {"strong": 8, "core": 4, "context": 2},
     "note": {"strong": 6, "core": 3, "context": 2},
@@ -26,17 +25,6 @@ TRACKED_RULE_TERM_SCORE_DEFAULTS = {
     "context": 1.0,
     "exclude": 1.0,
 }
-TRACKED_DEFAULT_RULE_PARAM_KEYS = (
-    "title_weight",
-    "note_weight",
-    "summary_weight",
-    "content_weight",
-    "strong_score",
-    "core_score",
-    "context_score",
-    "exclude_penalty",
-    "threshold",
-)
 TRACKED_RULE_FIELD_LABELS = {
     "title": "标题",
     "note": "笔记",
@@ -49,9 +37,6 @@ TRACKED_RULE_THRESHOLD_MAX = 50
 TRACKED_RULE_CANDIDATE_THRESHOLD_DEFAULT = 4
 TRACKED_RULE_WEIGHT_MIN = 0
 TRACKED_RULE_WEIGHT_MAX = 20
-TRACKED_RULE_EXCLUDE_PENALTY_BASE = 100
-
-
 def normalize_keyword_list(value: object) -> list[str]:
     raw_values: list[str] = []
     if isinstance(value, list):
@@ -138,31 +123,6 @@ def parse_key_points_text(value: object) -> str:
     return str(key_points or "")
 
 
-def tracked_default_rules(
-    include_keywords: list[str] | None = None,
-    exclude_keywords: list[str] | None = None,
-    default_rule_params: dict | None = None,
-) -> dict:
-    base_params = tracked_default_rule_params(default_rule_params)
-    return {
-        "strong_phrases": [],
-        "core_terms": list(include_keywords or []),
-        "context_terms": [],
-        "exclude_terms": list(exclude_keywords or []),
-        "required_terms": [],
-        "threshold": base_params["threshold"],
-        "candidate_threshold": TRACKED_RULE_CANDIDATE_THRESHOLD_DEFAULT,
-        "title_weight": base_params["title_weight"],
-        "note_weight": base_params["note_weight"],
-        "summary_weight": base_params["summary_weight"],
-        "content_weight": base_params["content_weight"],
-        "strong_score": base_params["strong_score"],
-        "core_score": base_params["core_score"],
-        "context_score": base_params["context_score"],
-        "exclude_penalty": base_params["exclude_penalty"],
-    }
-
-
 def tracked_default_rule_params(raw_params: object = None) -> dict:
     params = raw_params if isinstance(raw_params, dict) else {}
     return {
@@ -203,11 +163,6 @@ def tracked_default_rule_params(raw_params: object = None) -> dict:
             default=TRACKED_RULE_THRESHOLD_DEFAULT,
         ),
     }
-
-
-def tracked_default_rule_params_from_rules(raw_rules: object) -> dict:
-    rules = normalize_tracked_rules(raw_rules)
-    return {key: rules[key] for key in TRACKED_DEFAULT_RULE_PARAM_KEYS}
 
 
 def normalize_tracked_rules(raw_rules: object, *, fallback_keywords: list[str] | None = None, fallback_excludes: list[str] | None = None) -> dict:

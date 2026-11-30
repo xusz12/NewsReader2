@@ -1,5 +1,4 @@
 import json
-import errno
 import sqlite3
 import threading
 import time
@@ -10,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import periodic_reports as pr
-from report_generation import WORKFLOW_VERSION
+from report_generation import WORKFLOW_VERSION, partition, validate_events, validate_report
 from database_schema import apply_schema
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,7 +99,7 @@ def test_restart_skips_unfinished_intraday_but_preserves_completed_or_live_job(d
         assert row["status"] == expected
         if expected == "skipped":
             assert row["error"] == "report_intraday_expired"
-    service = pr.Service(db, lambda:SETTINGS, lambda:None, runner)
+    service = pr.Service(db, lambda:SETTINGS, runner=runner)
     assert not service.run_one()
 
 
@@ -140,7 +139,7 @@ def test_snapshot_uses_formal_news_without_calling_old_scanner(db):
         return runner(config,prompt)
     refresh()  # Publish before report capture. The old scanning callback is forbidden.
     calls.clear()
-    service = pr.Service(db,lambda:SETTINGS,lambda:pytest.fail("no scanning"),model)
+    service = pr.Service(db,lambda:SETTINGS, runner=model)
     assert service.run_one()
     assert calls == ["model","model"]
     with closing(db()) as conn:
@@ -169,7 +168,7 @@ def test_report_capture_excludes_legacy_videos_and_keeps_article_about_video(db,
         assert "只在视频中的合成事实" not in prompt
         calls.append(prompt)
         return runner(config, prompt)
-    service = pr.Service(db, lambda: SETTINGS, lambda: None, model)
+    service = pr.Service(db, lambda: SETTINGS, runner=model)
     assert service.run_one()
     expected = [] if only_videos else ["article"]
     with closing(db()) as conn:
@@ -195,7 +194,7 @@ def test_reused_video_material_ignores_old_generation_cache_and_resumes_filtered
         original = pr.encoded(snapshot)
         old_draft = {"sections": [{"title": "旧生成结果", "paragraphs": [
             {"text": "旧视频专属事实", "refs": ["N00001", "N00002"]}]}], "briefs": [], "omitted": []}
-        old_result = pr.validate_report(old_draft, snapshot["sources"], job["kind"])
+        old_result = validate_report(old_draft, snapshot["sources"], job["kind"])
         if storage == "inline":
             conn.execute("UPDATE periodic_reports SET snapshot_json=? WHERE id=?", (original, job["id"]))
         elif storage.startswith("shared"):
@@ -219,7 +218,7 @@ def test_reused_video_material_ignores_old_generation_cache_and_resumes_filtered
         assert "旧视频专属事实" not in prompt and "N00001" not in prompt.rsplit("\n新闻资料：", 1)[1]
         calls.append(prompt)
         return runner(config, prompt)
-    service = pr.Service(db, lambda: SETTINGS, lambda: pytest.fail("旧材料应直接复用"), model)
+    service = pr.Service(db, lambda: SETTINGS, runner=model)
     update_progress = service.update_progress
     interrupted = False
     def progress(job, stage, **details):
@@ -248,20 +247,6 @@ def test_reused_video_material_ignores_old_generation_cache_and_resumes_filtered
             assert tuple(archived) == (original, pr.encoded(old_result))
 
 
-
-
-
-
-def test_index_database_busy_reason():
-    error = sqlite3.OperationalError("database is locked")
-    error.sqlite_errorcode = sqlite3.SQLITE_BUSY
-    assert pr.index_error(error) == "report_index_database_locked"
-
-
-
-
-
-
 def test_snapshot_keeps_title_only_and_rejects_later_body(db):
     job = due(db)
     with closing(db()) as conn:
@@ -279,12 +264,12 @@ def test_snapshot_keeps_title_only_and_rejects_later_body(db):
 ])
 def test_extraction_accounts_for_every_input_without_invalid_refs(bad):
     with pytest.raises(RuntimeError, match="report_invalid_result"):
-        pr.validate_events(bad,{"N1"})
+        validate_events(bad,{"N1"})
 
 
 def test_workspace_journal_survives_retry_and_rejects_expired_lease(db):
     due(db)
-    service = pr.Service(db, lambda: SETTINGS, lambda: None, runner)
+    service = pr.Service(db, lambda: SETTINGS, runner=runner)
     first = service.claim()
     service.workspace_state(first, "v3:fixture", {"reviews": {"B0001": {"events": []}}})
     with closing(db()) as conn, conn:
@@ -302,7 +287,7 @@ def test_deterministic_capacity_error_does_not_repeat_identical_auto_attempt(db,
     due(db)
     with closing(db()) as conn: news(conn, "one")
     def fail(*args): raise RuntimeError(error)
-    service = pr.Service(db, lambda: SETTINGS, lambda: None, fail)
+    service = pr.Service(db, lambda: SETTINGS, runner=fail)
     assert service.run_one()
     with closing(db()) as conn:
         row = conn.execute("SELECT status,error,attempts FROM periodic_reports").fetchone()
@@ -314,7 +299,7 @@ def test_invalid_final_citations_and_emphasis_not_saved(db):
     with closing(db()) as conn: news(conn,"one")
     def bad(config,prompt):
         return pr.encoded({"overview":[],"sections":[{"title":"标题","paragraphs":[{"text":"未证实信息","emphasis":"", "refs":["N99999"]}]}]})
-    service=pr.Service(db,lambda:SETTINGS,lambda:None,bad)
+    service=pr.Service(db,lambda:SETTINGS, runner=bad)
     service.run_one()
     with closing(db()) as conn:
         row=conn.execute("SELECT * FROM periodic_reports").fetchone()
@@ -326,8 +311,8 @@ def test_invalid_final_citations_and_emphasis_not_saved(db):
 
 def test_claim_excludes_other_workers_and_recovers_expired_lease(db):
     due(db)
-    first=pr.Service(db,lambda:SETTINGS,lambda:None)
-    second=pr.Service(db,lambda:SETTINGS,lambda:None)
+    first=pr.Service(db,lambda:SETTINGS)
+    second=pr.Service(db,lambda:SETTINGS)
     job=first.claim()
     assert second.claim() is None
     with closing(db()) as conn, conn: conn.execute("UPDATE periodic_reports SET lease_until=0")
@@ -341,14 +326,14 @@ def test_partition_preserves_all_sources_and_does_not_truncate(monkeypatch):
     monkeypatch.setattr(pr.report_model, "estimate_tokens", len)
     config = {"limits":{"input_tokens":1000}}
     inputs=[{"text":"消息"*100,"refs":[str(index)]} for index in range(15)]
-    assert [item for batch in pr.partition(inputs,config,pr.encoded) for item in batch] == inputs
+    assert [item for batch in partition(inputs,config,pr.encoded) for item in batch] == inputs
     with pytest.raises(RuntimeError,match="report_input_too_large"):
-        pr.partition([{"title":"a"*40000}],config,pr.encoded)
+        partition([{"title":"a"*40000}],config,pr.encoded)
 
 
 def test_retry_token_and_immutable_completed_report(db):
     job=due(db)
-    service=pr.Service(db,lambda:SETTINGS,lambda:None,runner)
+    service=pr.Service(db,lambda:SETTINGS, runner=runner)
     service.run_one()
     listing=service.listing("daily")
     assert listing["items"][0]["status"] == "done"
@@ -360,7 +345,7 @@ def test_retry_token_and_immutable_completed_report(db):
 def test_api_empty_new_install_no_generation_endpoint(db,monkeypatch):
     import app
     monkeypatch.setattr(app.runtime.db,'connect',db)
-    monkeypatch.setattr(app.runtime.jobs,'reports',pr.Service(db,lambda:SETTINGS,lambda:None,runner))
+    monkeypatch.setattr(app.runtime.jobs,'reports',pr.Service(db,lambda:SETTINGS, runner=runner))
     client=app.app.test_client()
     response=client.get("/api/reports?kind=daily")
     assert response.status_code == 200 and response.json["items"] == []
@@ -381,7 +366,7 @@ def test_scheduler_queues_exact_slot_while_generation_is_blocked(db, monkeypatch
         blocked.set()
         assert release.wait(5)
         return runner(config, prompt)
-    service = pr.Service(db, lambda: SETTINGS, lambda: None, slow_model, concurrency=1)
+    service = pr.Service(db, lambda: SETTINGS, runner=slow_model, concurrency=1)
     try:
         service.start()
         workers, scheduler = list(service.threads), service.scheduler_thread
@@ -406,7 +391,7 @@ def test_scheduler_queues_exact_slot_while_generation_is_blocked(db, monkeypatch
 
 
 def test_scheduler_next_wake_and_resume_skip_intraday(db):
-    service = pr.Service(db, lambda: SETTINGS, lambda: None, runner)
+    service = pr.Service(db, lambda: SETTINGS, runner=runner)
     assert service.schedule_once(pr.local("2026-10-30T14:29:50+08:00")) == 10
     assert service.schedule_once(pr.local("2026-10-30T14:30:01+08:00")) == 30
     with closing(db()) as conn:
@@ -425,7 +410,7 @@ def test_manual_retry_keeps_bound_model_and_checkpoints_after_settings_change(db
         conn.execute("UPDATE periodic_reports SET status='failed',config_json=?", (pr.encoded(config),))
         conn.execute("INSERT INTO periodic_report_steps VALUES (?, 'v2:direct:raw', '{}')", (job["id"],))
         token = conn.execute("SELECT database_token FROM periodic_report_meta").fetchone()[0]
-    service = pr.Service(db, lambda: SETTINGS, lambda: None, runner)
+    service = pr.Service(db, lambda: SETTINGS, runner=runner)
     service.retry(job["id"], token)
     with closing(db()) as conn, conn:
         assert conn.execute("SELECT COUNT(*) FROM periodic_report_steps").fetchone()[0] == 1
@@ -447,7 +432,7 @@ def test_retry_reports_actionable_model_error_without_losing_saved_work(db, monk
         token = conn.execute("SELECT database_token FROM periodic_report_meta").fetchone()[0]
     def unavailable(config): raise RuntimeError(error)
     monkeypatch.setattr(pr.report_model, "capacity", unavailable)
-    monkeypatch.setattr(app.runtime.jobs, 'reports', pr.Service(db, lambda: SETTINGS, lambda: None, runner))
+    monkeypatch.setattr(app.runtime.jobs, 'reports', pr.Service(db, lambda: SETTINGS, runner=runner))
     response = app.app.test_client().post('/api/reports/' + job["id"] + '/retry', json={"database_token": token})
     assert response.status_code == 409 and response.json["error"] == error
     with closing(db()) as conn:
@@ -461,7 +446,7 @@ def test_generation_preserves_missing_pi_dependencies_error(db, monkeypatch):
         news(conn, "fixture")
     def unavailable(config): raise RuntimeError("report_model_dependencies_missing")
     monkeypatch.setattr(pr.report_model, "capacity", unavailable)
-    service = pr.Service(db, lambda: SETTINGS, lambda: None, runner)
+    service = pr.Service(db, lambda: SETTINGS, runner=runner)
     assert service.run_one()
     with closing(db()) as conn:
         row = conn.execute("SELECT status,error FROM periodic_reports WHERE id=?", (job["id"],)).fetchone()

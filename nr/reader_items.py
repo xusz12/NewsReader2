@@ -52,9 +52,9 @@ def serialize_news_rows(items: list[dict], market_tags_map: dict[str, list[dict]
         notes = entries.get(item.get("url"), [])
         structured = notes and "\n\n---\n".join(notes) == item.get("note_preview_source")
         item["note_count"] = (len(notes) if structured else 1) if item.get("has_note") else 0
-        item["latest_note_preview"] = build_note_preview(notes[-1] if structured else item.get("note_preview_source"))
-        tags = market_tags_map.get(item.get("url") or "", [])
         item["note_preview"] = build_note_preview(item.pop("note_preview_source", None))
+        item["latest_note_preview"] = build_note_preview(notes[-1]) if structured else item["note_preview"]
+        tags = market_tags_map.get(item.get("url") or "", [])
         item["market_tags"] = tags
         item["has_market_tags"] = 1 if tags else 0
         item["source_key"] = derive_source_key(item.get("url"), item.get("source_type"), item.get("source"))
@@ -84,7 +84,6 @@ def load_news_item_map(conn: sqlite3.Connection, item_ids: list[str]) -> dict[st
                aj.last_error AS ai_error,
                CASE WHEN aa.url IS NULL THEN 0 ELSE 1 END AS ai_ready,
                aa.conclusion_zh AS ai_conclusion_zh,
-               {ITEM_DATE_SQL} AS date_key,
                (
                  SELECT COUNT(*)
                  FROM news_reminders nr

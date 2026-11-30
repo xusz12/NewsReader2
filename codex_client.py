@@ -134,24 +134,6 @@ def executable() -> str:
     return found
 
 
-def status_snapshot() -> dict:
-    try:
-        command = executable()
-    except RuntimeError:
-        return {"available": False, "authenticated": False, "login_status": "unknown", "error": "codex_missing"}
-    try:
-        result = subprocess.run([command, "login", "status"], stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, timeout=5, text=True)
-        text = (result.stdout + result.stderr).lower()
-        if result.returncode == 0 and "logged in" in text and "not logged in" not in text:
-            return {"available": True, "authenticated": True, "login_status": "logged_in", "error": ""}
-        if "not logged in" in text:
-            return {"available": True, "authenticated": False, "login_status": "not_logged_in", "error": ""}
-    except (OSError, subprocess.TimeoutExpired, UnicodeError):
-        pass
-    return {"available": True, "authenticated": None, "login_status": "unknown", "error": "codex_probe_failed"}
-
-
 def require_ready() -> None:
     try:
         probe = subprocess.run([executable(), "app-server", "--help"], stdout=subprocess.PIPE,

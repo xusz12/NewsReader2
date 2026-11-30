@@ -283,6 +283,7 @@ def test_installed_context_with_quotes_compaction_and_corrupt_mapping(mode, serv
     (state / ("codex-session.json" if mode == "codex" else "session.json")).write_text("{bad")
     _, rebuilt = ask(4)
     assert "<memory>" in rebuilt and all(f"材料-{n}-原话" in rebuilt for n in (1, 2, 3))
+    service.scheduler.drain(wait=True)
     service.edit_memory("MEMORY.md", {"content":"最新的手工修正", "revision":service.memory.read("MEMORY.md")["revision"]})
     _, corrected = ask(5)
     assert "最新的手工修正" in corrected and "材料-4-原话" in corrected

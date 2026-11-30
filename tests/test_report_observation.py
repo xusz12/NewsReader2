@@ -15,7 +15,7 @@ def service(db, monkeypatch):
     monkeypatch.setattr(pr, "now", lambda: pr.local("2026-10-30T16:00:00+08:00"))
     def forbidden(*args):
         pytest.fail("Observation must not resolve model configuration, refresh news, or call the model")
-    return pr.Service(db, lambda: SETTINGS, forbidden, forbidden)
+    return pr.Service(db, lambda: SETTINGS, runner=forbidden)
 
 
 def snapshot(db):

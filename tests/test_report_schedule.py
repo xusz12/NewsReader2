@@ -96,7 +96,7 @@ def test_restart_uses_historical_times_and_never_duplicates_dated_editions(db):
 
 def test_scheduler_uses_saved_times_but_manual_windows_are_independent(db, monkeypatch):
     config = revised(evening="22:01")
-    service = pr.Service(db, lambda: config, lambda: pytest.fail("Scheduling must not refresh the index"))
+    service = pr.Service(db, lambda: config)
     assert service.schedule_once(pr.local("2026-10-30T22:00:50+08:00")) == 10
     service.schedule_once(pr.local("2026-10-30T22:01:00+08:00"))
     with closing(db()) as conn:
@@ -117,7 +117,7 @@ def test_scheduler_uses_saved_times_but_manual_windows_are_independent(db, monke
 def test_observation_orders_nearest_first_null_last_and_listing_matches(db, monkeypatch):
     monkeypatch.setattr(pr, "now", lambda: pr.local("2026-10-30T16:00:00+08:00"))
     config = revised(evening="22:00", weekly="07:00", monthly="09:10")
-    service = pr.Service(db, lambda: config, lambda: None)
+    service = pr.Service(db, lambda: config)
     rows = service.observation()["schedules"]
     assert [row["kind"] for row in rows] == ["evening", "monthly", "weekly", "morning", "noon", "snapshot_cleanup"]
     assert rows[0]["next_run_at"] == service.listing("daily")["next_edition_at"] == "2026-10-30T22:00:00+08:00"
@@ -214,7 +214,7 @@ def test_old_early_schedules_wait_for_complete_window_without_rewriting_settings
 def test_delay_does_not_expand_snapshot_and_old_report_retry_keeps_its_window(db, monkeypatch):
     monkeypatch.setattr(pr, "now", lambda: pr.local("2026-10-30T14:35:00+08:00"))
     config = revised(at="2026-10-30T12:00:00+08:00", noon="14:35", evening="22:00")
-    service = pr.Service(db, lambda: config, lambda: None, runner)
+    service = pr.Service(db, lambda: config, runner=runner)
     with closing(db()) as conn:
         for ident, published in (("inside", "14:29"), ("cutoff", "14:30"), ("after", "14:34")):
             news(conn, ident, "2026-10-30T"+published+":00+08:00")
@@ -238,7 +238,7 @@ def test_delay_does_not_expand_snapshot_and_old_report_retry_keeps_its_window(db
 def test_stale_coupled_manual_form_cannot_silently_change_window(db, monkeypatch):
     import app
     monkeypatch.setattr(pr, "now", lambda: pr.local("2026-10-31T12:00:00+08:00"))
-    service = pr.Service(db, lambda: revised(evening="22:00"), lambda: None)
+    service = pr.Service(db, lambda: revised(evening="22:00"))
     monkeypatch.setattr(app.runtime.jobs, 'reports', service)
     monkeypatch.setattr(service, "start", lambda: None)
     data = service.manual_options()

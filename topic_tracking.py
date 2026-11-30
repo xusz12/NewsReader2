@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import json
 import news_versions
-import sqlite3
 import threading
 import time
 import uuid
@@ -71,6 +70,7 @@ CREATE TABLE IF NOT EXISTS topic_jobs (
 CREATE UNIQUE INDEX IF NOT EXISTS topic_one_active_job ON topic_jobs(topic_id)
  WHERE status IN ('pending','running');
 CREATE INDEX IF NOT EXISTS topic_job_queue ON topic_jobs(status,created_at);
+CREATE INDEX IF NOT EXISTS topic_jobs_by_topic ON topic_jobs(topic_id);
 CREATE INDEX IF NOT EXISTS topic_refinement_history ON topic_jobs(topic_id,kind,status,updated_at);
 CREATE TABLE IF NOT EXISTS topic_refinements (
  id TEXT PRIMARY KEY, topic_id TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS topic_checks (
  UNIQUE(topic_id,item_id));
 CREATE INDEX IF NOT EXISTS topic_check_queue ON topic_checks(status,next_attempt_at,item_id);
 CREATE INDEX IF NOT EXISTS topic_check_feed ON topic_checks(topic_id,matched,processed,seq);
+CREATE INDEX IF NOT EXISTS topic_matched_item ON topic_checks(item_id,topic_id) WHERE status='done' AND matched=1;
 CREATE TABLE IF NOT EXISTS topic_nodes (
  id TEXT PRIMARY KEY, topic_id TEXT NOT NULL, kind TEXT NOT NULL,
  date TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
@@ -112,34 +113,30 @@ def now():
     return datetime.now().isoformat(timespec="microseconds")
 
 
-def topic_activity(conn, ident=None):
-    """Share the persisted unseen-update definition between the list and navigation."""
-    rows = conn.execute("""SELECT t.id,t.status,t.archived_at,t.seen_at,
-        (SELECT COUNT(*) FROM topic_checks c JOIN items i ON i.id=c.item_id
-            LEFT JOIN item_state st ON st.item_id=i.id WHERE c.topic_id=t.id AND c.status='done'
-            AND c.matched=1 AND st.read_at IS NULL) AS new_count,
-        (SELECT MAX(c.updated_at) FROM topic_checks c WHERE c.topic_id=t.id
-            AND c.status='done' AND c.matched=1) AS latest_news_at,
-        (SELECT MAX(n.updated_at) FROM topic_nodes n WHERE n.topic_id=t.id) AS latest_progress_at
-        FROM event_topics t""" + (" WHERE t.id=?" if ident else ""), (ident,) if ident else ()).fetchall()
-    activity = {}
-    for row in rows:
-        # Node timestamps are local ISO dates, whereas seen_at/checks use Unix time.
-        try:
-            progress_at = datetime.fromisoformat(row["latest_progress_at"]).timestamp() if row["latest_progress_at"] else 0
-        except (ValueError, OverflowError):
-            progress_at = 0
-        has_progress = progress_at > row["seen_at"]
-        activity[row["id"]] = {
-            "new_count": row["new_count"], "latest_news_at": row["latest_news_at"],
-            "latest_progress_at": row["latest_progress_at"], "has_new_progress": has_progress,
-            "has_updates": row["status"] == "ready" and not row["archived_at"] and bool(row["new_count"] or has_progress),
-        }
-    return activity
+LATEST_PROGRESS_SQL = "(SELECT MAX(n.updated_at) FROM topic_nodes n WHERE n.topic_id=t.id)"
+UNREAD_NEWS_SQL = """FROM topic_checks c JOIN items i ON i.id=c.item_id
+    LEFT JOIN item_state st ON st.item_id=i.id WHERE c.status='done' AND c.matched=1 AND st.read_at IS NULL"""
+
+
+def has_new_progress(row):
+    try:
+        progress_at = datetime.fromisoformat(row["latest_progress_at"]).timestamp() if row["latest_progress_at"] else 0
+    except (ValueError, OverflowError):
+        progress_at = 0
+    return progress_at > row["seen_at"]
+
+
+def set_topic_activity(topic):
+    topic["has_new_progress"] = has_new_progress(topic)
+    topic["has_updates"] = (topic["status"] == "ready" and not topic["archived_at"]
+                            and bool(topic["new_count"] or topic["has_new_progress"]))
 
 
 def unseen_topic_count(conn):
-    return sum(activity["has_updates"] for activity in topic_activity(conn).values())
+    rows = conn.execute(f"""SELECT t.seen_at,{LATEST_PROGRESS_SQL} AS latest_progress_at,
+        EXISTS(SELECT 1 {UNREAD_NEWS_SQL} AND c.topic_id=t.id) AS has_news
+        FROM event_topics t WHERE t.status='ready' AND NULLIF(t.archived_at,'') IS NULL""")
+    return sum(bool(row["has_news"]) or has_new_progress(row) for row in rows)
 
 
 def refinement_status(conn, ident):
@@ -717,18 +714,28 @@ class Service:
     def listing(self):
         with closing(self.connect()) as conn:
             conn.execute("BEGIN")
-            activity = topic_activity(conn)
-            rows = conn.execute("""SELECT t.*,
-                (SELECT COUNT(*) FROM topic_checks c WHERE c.topic_id=t.id AND c.status='done' AND c.matched=1) AS news_count,
-                (SELECT MAX(c.updated_at) FROM topic_checks c WHERE c.topic_id=t.id AND c.status='done' AND c.matched=1) AS latest_news_at
-                FROM event_topics t ORDER BY COALESCE(latest_news_at,0) DESC,t.created_at DESC,t.id""").fetchall()
+            rows = conn.execute(f"""WITH matching AS (
+                SELECT c.topic_id,COUNT(*) AS news_count,MAX(c.updated_at) AS latest_news_at,
+                       COUNT(CASE WHEN i.id IS NOT NULL AND st.read_at IS NULL THEN 1 END) AS new_count
+                FROM topic_checks c LEFT JOIN items i ON i.id=c.item_id LEFT JOIN item_state st ON st.item_id=i.id
+                WHERE c.status='done' AND c.matched=1 GROUP BY c.topic_id
+            )
+            SELECT t.*,COALESCE(m.news_count,0) AS news_count,COALESCE(m.new_count,0) AS new_count,
+                   m.latest_news_at,{LATEST_PROGRESS_SQL} AS latest_progress_at
+            FROM event_topics t LEFT JOIN matching m ON m.topic_id=t.id
+            ORDER BY COALESCE(m.latest_news_at,0) DESC,t.created_at DESC,t.id""").fetchall()
+            jobs = {job["topic_id"]: self.public_job(job) for job in conn.execute("""
+                SELECT topic_id,id,kind,status,error,created_at,updated_at FROM topic_jobs
+                WHERE rowid IN (SELECT (SELECT rowid FROM topic_jobs WHERE topic_id=t.id ORDER BY rowid DESC LIMIT 1)
+                                FROM event_topics t)
+            """)}
             output = []
             for row in rows:
                 topic = dict(row)
-                topic.update(activity[topic["id"]])
+                set_topic_activity(topic)
                 topic.pop("sources_json", None)
                 topic.update(rules_for(topic))
-                topic["job"] = self.public_job(conn.execute("SELECT * FROM topic_jobs WHERE topic_id=? ORDER BY rowid DESC LIMIT 1", (row["id"],)).fetchone())
+                topic["job"] = jobs.get(topic["id"])
                 output.append(topic)
             return output
 
@@ -737,16 +744,16 @@ class Service:
             # Acknowledge only this read snapshot, never updates committed during/after it.
             observed_at = time.time()
             conn.execute("BEGIN")
-            topic = conn.execute("SELECT * FROM event_topics WHERE id=?", (ident,)).fetchone()
+            topic = conn.execute(f"""SELECT t.*,{LATEST_PROGRESS_SQL} AS latest_progress_at,
+                (SELECT MAX(c.updated_at) FROM topic_checks c WHERE c.topic_id=t.id
+                 AND c.status='done' AND c.matched=1) AS latest_news_at FROM event_topics t WHERE t.id=?""", (ident,)).fetchone()
             if topic is None:
                 raise ValueError("topic_not_found")
             topic = dict(topic)
-            topic.update(topic_activity(conn, ident)[ident])
             # Capture the entire unread batch, including pages not yet loaded.
-            unread_ids = [row[0] for row in conn.execute("""SELECT c.item_id FROM topic_checks c
-                JOIN items i ON i.id=c.item_id LEFT JOIN item_state st ON st.item_id=i.id
-                WHERE c.topic_id=? AND c.status='done' AND c.matched=1 AND st.read_at IS NULL
-                ORDER BY c.seq""", (ident,))]
+            unread_ids = [row[0] for row in conn.execute(f"SELECT c.item_id {UNREAD_NEWS_SQL} AND c.topic_id=? ORDER BY c.seq", (ident,))]
+            topic["new_count"] = len(unread_ids)
+            set_topic_activity(topic)
             topic.pop("sources_json", None)
             topic.update(rules_for(topic))
             topic.update(refinement_status(conn, ident))
@@ -793,9 +800,15 @@ class Service:
                 item["included_at"] = datetime.fromtimestamp(row["included_at"], BEIJING_TZ).isoformat(timespec="seconds")
                 item["available"] = bool(row["available"])
                 item["is_new"] = item["available"] and row["read_at"] is None
-                item["topics"] = [dict(r) for r in conn.execute("""SELECT t.id,t.name FROM event_topics t JOIN topic_checks c ON c.topic_id=t.id
-                    WHERE c.item_id=? AND c.status='done' AND c.matched=1 AND t.status='ready' ORDER BY t.name""", (item["id"],))]
                 items.append(item)
+            if items:
+                memberships = {item["id"]: [] for item in items}
+                for match in conn.execute("""SELECT c.item_id,t.id,t.name FROM topic_checks c JOIN event_topics t ON t.id=c.topic_id
+                    WHERE c.item_id IN (SELECT value FROM json_each(?)) AND c.status='done' AND c.matched=1
+                      AND t.status='ready' ORDER BY t.name,t.id""", (js(list(memberships)),)):
+                    memberships[match["item_id"]].append({"id": match["id"], "name": match["name"]})
+                for item in items:
+                    item["topics"] = memberships[item["id"]]
             news_versions.attach(conn, items)
             jobs = conn.execute("SELECT * FROM topic_jobs WHERE topic_id=? ORDER BY rowid DESC LIMIT 1", (ident,)).fetchone()
             checks = {r[0]: r[1] for r in conn.execute("SELECT status,COUNT(*) FROM topic_checks WHERE topic_id=? GROUP BY status", (ident,))}

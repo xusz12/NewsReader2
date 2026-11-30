@@ -27,10 +27,10 @@ def test_serve_origin_requires_private_https_on_the_exact_development_target():
     target = "mac.example.ts.net:443"
     config = {"TCP":{"443":{"HTTPS":True}},
               "Web":{target:{"Handlers":{"/":{"Proxy":"http://127.0.0.1:18080"}}}}}
-    assert network_access.private_serve_origin(config, 18080) == "https://mac.example.ts.net"
-    assert not network_access.private_serve_origin(config, 8080)
-    assert not network_access.private_serve_origin(config | {"AllowFunnel":{target:True}}, 18080)
-    assert not network_access.private_serve_origin(config | {"TCP":{"443":{"HTTP":True}}}, 18080)
+    assert network_access.private_serve_origins(config, 18080) == ["https://mac.example.ts.net"]
+    assert not network_access.private_serve_origins(config, 8080)
+    assert not network_access.private_serve_origins(config | {"AllowFunnel":{target:True}}, 18080)
+    assert not network_access.private_serve_origins(config | {"TCP":{"443":{"HTTP":True}}}, 18080)
 
 
 def test_serve_separates_formal_and_development_ports_and_rejects_funnel():

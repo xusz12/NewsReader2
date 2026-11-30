@@ -2,6 +2,8 @@
 
 NR 使用一个 Flask 服务进程。启动入口是 `python3 app.py` 或现有启动器。应用工厂 `app.create_app()` 装配路由与服务，`nr/bootstrap.py` 负责数据库初始化、迁移和启动后台线程。正文抓取和模型执行按需调用本机 CLI。新增路由和保存到 SQLite 的业务规则直接放进对应功能模块。
 
+性能基线、已清理的遗留代码、跨前后端的状态转移与后续改造见[应用代码与隐式状态机审计](application-audit.md)。
+
 ## 从功能定位代码
 
 下表的模块位于 `nr/`，测试文件位于 `tests/`。从 URL 入手时，可以先在 [HTTP 路由清单](../tests/fixtures/backend-routes.txt) 找到处理函数，再用 `rg` 搜索函数名。

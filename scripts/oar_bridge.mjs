@@ -86,49 +86,6 @@ export async function prepareConfig(source, stateDir, configId, managed = false)
   }
 }
 
-export async function checkResources(cwd, agentDir, { allowUntrusted = false } = {}) {
-  const sdk = await import('@earendil-works/pi-coding-agent');
-  const sdkRoot = new URL('./', import.meta.resolve('@earendil-works/pi-coding-agent'));
-  const { resolveProjectTrusted } = await import(new URL('core/project-trust.js', sdkRoot));
-  const { createProjectTrustContext } = await import(new URL('cli/project-trust.js', sdkRoot));
-  const requiresTrust = sdk.hasTrustRequiringProjectResources(cwd);
-  let projectTrusted = !requiresTrust;
-  const settingsManager = sdk.SettingsManager.create(cwd, agentDir, { projectTrusted: !requiresTrust });
-  const trustStore = new sdk.ProjectTrustStore(agentDir);
-  const loader = new sdk.DefaultResourceLoader({ cwd, agentDir, settingsManager });
-  const checkErrors = result => {
-    if (result.errors.length) throw new Error('oar_extension_failed');
-  };
-  await loader.reload(requiresTrust ? { resolveProjectTrust: async ({ extensionsResult }) => {
-    checkErrors(extensionsResult);
-    let handlerFailed = false;
-    const trusted = await resolveProjectTrusted({
-      cwd, trustStore, defaultProjectTrust: settingsManager.getDefaultProjectTrust(),
-      extensionsResult,
-      projectTrustContext: createProjectTrustContext({ cwd, mode: 'json', hasUI: false, settingsManager }),
-      onExtensionError: () => { handlerFailed = true; },
-    });
-    if (handlerFailed) throw new Error('oar_extension_failed');
-    if (!trusted && !allowUntrusted) throw new Error('oar_project_untrusted');
-    projectTrusted = Boolean(trusted);
-    return projectTrusted;
-  } } : undefined);
-  checkErrors(loader.getExtensions());
-  if (loader.getSkills().diagnostics.some(diagnostic => diagnostic.type === 'error')) {
-    throw new Error('oar_extension_failed');
-  }
-  // Used only by the old route selector for functions in later batches.
-  // News Chat inherits native resources inside the OAR-owned RPC process.
-  let nativeBuiltins = (settingsManager.getDefaultTools() ?? []).some(name =>
-    ['codemode', 'tool_search'].includes(name));
-  nativeBuiltins ||= loader.getExtensions().runtime.mcpServers.list().length > 0;
-  for (const file of [path.join(agentDir, 'mcp.json'), path.join(cwd, '.pi', 'mcp.json')]) {
-    try { await fs.access(file); nativeBuiltins = true; }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
-  }
-  return { nativeBuiltins, projectTrusted };
-}
-
 export async function importLegacySession(request, source, listSessions) {
   if (!request.legacy_native_id) return;
   const mappingFile = path.join(request.state_dir, 'session.json');

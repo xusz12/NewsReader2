@@ -103,8 +103,8 @@ test.describe('touch selection toolbar', () => {
     await selectText();
     await page.setViewportSize({ width: 320, height: 568 });
     const small = await toolbar.boundingBox(), smallNav = await page.locator('.mobile-bottom-nav').boundingBox();
-    expect(small.x).toBeGreaterThanOrEqual(8);
-    expect(small.x + small.width).toBeLessThanOrEqual(312);
+    expect(small.x).toBe(0);
+    expect(small.width).toBe(320);
     expect(small.y + small.height).toBeLessThanOrEqual(smallNav.y - 7);
     expect(small.height).toBeLessThanOrEqual(54);
     await expect(page.locator('#quoteNoteBtn')).toHaveAccessibleName('引用写想法');

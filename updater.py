@@ -17,7 +17,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-from urllib.parse import urlsplit
 import time
 import urllib.error
 import urllib.request
