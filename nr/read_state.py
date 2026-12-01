@@ -179,8 +179,8 @@ def register(app, db, enqueue_detail_job):
         conn = db.connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT id, url FROM items WHERE id=?", (item_id,)).fetchone()
-            if not row:
+            item_row = conn.execute("SELECT id, url, source FROM items WHERE id=?", (item_id,)).fetchone()
+            if not item_row:
                 return jsonify({"ok": False, "error": "item_not_found"}), 404
             old_state = conn.execute(
                 "SELECT read_at, important_at, read_later_at, read_later_done_at, favorite_at FROM item_state WHERE item_id=?",
@@ -227,11 +227,7 @@ def register(app, db, enqueue_detail_job):
                     (item_id, read_at, important_at, read_later_at, read_later_done_at, favorite_at, ts),
                 )
                 if "read_later" in body:
-                    item_row = conn.execute(
-                        "SELECT id, url, source FROM items WHERE id=?",
-                        (item_id,),
-                    ).fetchone()
-                    if item_row and item_row["url"]:
+                    if item_row["url"]:
                         if body["read_later"]:
                             enqueue_detail_job(conn, item_row["id"], item_row["url"], item_row["source"] or "")
                         elif not news_versions.archived(conn, item_id):
@@ -253,9 +249,11 @@ def register(app, db, enqueue_detail_job):
                             """,
                                 (ts, item_row["url"]),
                             )
-                        for table, field in (("detail_jobs", "detail_status"), ("ai_jobs", "ai_status")):
-                            job = conn.execute(f"SELECT status FROM {table} WHERE url=?", (item_row["url"],)).fetchone()
-                            job_states[field] = job["status"] if job else "missing"
+                        job_states.update(conn.execute("""
+                            SELECT COALESCE((SELECT status FROM news_item_detail_jobs WHERE item_id=:id),'missing') AS detail_status,
+                                   COALESCE((SELECT status FROM news_item_ai_jobs WHERE item_id=:id),'missing') AS ai_status,
+                                   (SELECT conclusion_zh FROM news_item_ai WHERE item_id=:id) AS ai_conclusion_zh
+                            """, {"id": item_id}).fetchone())
         finally:
             conn.close()
         return jsonify(

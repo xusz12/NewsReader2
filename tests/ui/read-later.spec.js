@@ -370,6 +370,7 @@ test('read-later preserves feed read flags, card appearance, button completion a
 });
 
 test('delayed unopened-card status cannot undo bulk completion after the list reloads', async ({ page, request }) => {
+  await page.clock.install();
   await start(page);
   await page.locator('#navReadLaterBtn').click();
   await page.locator('#feedColFeed [data-filter="all"]').click();
@@ -378,7 +379,12 @@ test('delayed unopened-card status cannot undo bulk completion after the list re
   let release, captured;
   const gate = new Promise(resolve => { release = resolve; });
   const started = new Promise(resolve => { captured = resolve; });
-  await page.route('**/api/news/status?ids=ui-063', async route => {
+  await page.route('**/api/news/ui-063/state', async route => {
+    const response = await route.fetch();
+    await route.fulfill({json: {...await response.json(), ai_status: 'running'}});
+  });
+  const pollsArticle = url => url.pathname === '/api/news/status' && url.searchParams.get('ids').split(',').includes('ui-063');
+  await page.route(pollsArticle, async route => {
     const response = await route.fetch();
     captured();
     await gate;
@@ -386,12 +392,15 @@ test('delayed unopened-card status cannot undo bulk completion after the list re
   });
   await later(page, 'ui-063').click();
   await expect(later(page, 'ui-063')).toHaveAttribute('aria-busy', 'false');
+  await page.clock.fastForward(3100);
   await started;
-  await page.locator('#markAllReadBtn').click();
-  await expect(page.locator('#markAllReadBtn')).toBeEnabled();
-  await expect(later(page, 'ui-063')).toHaveText('已看完');
-  const lateResponse = page.waitForResponse('**/api/news/status?ids=ui-063');
-  release();
+  let lateResponse;
+  try {
+    await page.locator('#markAllReadBtn').click();
+    await expect(page.locator('#markAllReadBtn')).toBeEnabled();
+    await expect(later(page, 'ui-063')).toHaveText('已看完');
+    lateResponse = page.waitForResponse(resp => pollsArticle(new URL(resp.url())));
+  } finally { release(); }
   await (await lateResponse).finished();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(later(page, 'ui-063')).toHaveText('已看完');

@@ -159,22 +159,31 @@ test('a detail snapshot taken before the click cannot overwrite the saved flag',
   await expect(page.locator('#detailPanelFeed .detail-toolbar [data-state="favorite"]')).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('saving read-later refreshes an unopened failed card using only its lightweight status', async ({ page, request }) => {
+test('one read-later PATCH restores the cached conclusion on an unopened card', async ({ page, request }) => {
   await request.patch('/api/news/ui-063/state', { data: { read_later: false } });
   await page.route('**/api/news?*', async route => {
     const data = await (await route.fetch()).json();
     const item = data.items?.find(row => row.id === 'ui-063');
-    if (item) Object.assign(item, { detail_ready: false, detail_status: 'failed' });
+    if (item) Object.assign(item, { detail_ready: false, detail_status: 'failed', ai_conclusion_zh: null });
     await route.fulfill({ json: data });
-  });
+  }, { times: 1 });
   await start(page);
-  let details = 0;
-  page.on('request', request => { if (request.url().endsWith('/ui-063/detail?view=reader')) details++; });
+  const calls = [];
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname.startsWith('/api/news/ui-063/') ||
+        (url.pathname === '/api/news/status' && url.searchParams.get('ids').split(',').includes('ui-063')))
+      calls.push([req.method(), url.pathname]);
+  });
   const later = page.locator('[data-id="ui-063"] [data-state="read_later"]');
+  const saved = page.waitForResponse('**/api/news/ui-063/state');
   await later.click();
+  const { ai_conclusion_zh } = await (await saved).json();
+  expect(ai_conclusion_zh).toBeTruthy();
   await expect(later).toHaveAttribute('aria-busy', 'false');
   await expect(later).toHaveText('全文待看');
-  expect(details).toBe(0);
+  await expect(page.locator('[data-id="ui-063"] .news-card-conclusion')).toHaveText(ai_conclusion_zh);
+  expect(calls).toEqual([['PATCH', '/api/news/ui-063/state']]);
 });
 
 test('late status polling preserves a newer read-later save without rebuilding cards', async ({ page, request }) => {

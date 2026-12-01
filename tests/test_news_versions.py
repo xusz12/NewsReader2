@@ -248,6 +248,7 @@ def test_published_legacy_rows_state_snapshots_and_reader_references_survive(rea
         b=seed_title(conn,URL,'Middle',root=a,previous=a)
         c=seed_title(conn,URL,'Last',root=a,previous=b)
         seed_cache(conn,'Current body.','当前正文。')
+        conn.execute("UPDATE article_ai SET conclusion_zh='当前结论' WHERE url=?", (URL,))
         conn.execute("INSERT INTO item_state(item_id,read_at,favorite_at,updated_at) VALUES (?,'read','star','old')",(a,))
     tables=('items','item_state','news_title_versions','news_version_snapshots','article_details','article_ai','news_article_heads')
     before={t:[tuple(r) for r in query(svc,'SELECT * FROM '+t)] for t in tables}
@@ -271,6 +272,9 @@ def test_published_legacy_rows_state_snapshots_and_reader_references_survive(rea
     assert old['latest_version']['id']==c and latest['previous_version']['id']==b
     assert client.post(f'/api/news/{a}/detail/retry').status_code==409
     assert client.patch(f'/api/news/{b}/state',json={'read_later':True}).status_code==409
+    saved = client.patch(f'/api/news/{a}/state', json={'read_later': True}).json
+    assert saved['ai_conclusion_zh'] == '旧结论' and saved['detail_ready']
+    assert saved['detail_status'] == saved['ai_status'] == 'success'
     with closing(svc.connect()) as conn:
         resolved=reader_sources.source_items(conn,[{'ref':'N1','id':a,'url':URL},{'ref':'N2','id':b,'url':URL}])
     assert resolved['N1']['detail_ready'] and not resolved['N2']['detail_ready']

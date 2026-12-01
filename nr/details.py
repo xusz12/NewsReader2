@@ -8,6 +8,7 @@ import sqlite3
 import threading
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
+from time import monotonic
 from uuid import uuid4
 
 from flask import jsonify, request
@@ -505,6 +506,7 @@ class DetailWorker:
         owner = _worker_owner()
         queues = (("detail", self.process_pending_jobs_once), ("translation", self.process_pending_ai_once))
         first = 0
+        next_fetch = 0
         needs_recovery = False
         while not self.stop_event.is_set():
             if needs_recovery:
@@ -517,15 +519,23 @@ class DetailWorker:
                 needs_recovery = False
             for index in (first, 1 - first):
                 queue, process = queues[index]
+                if queue == "detail":
+                    if monotonic() < next_fetch:
+                        continue
+                    next_fetch = 0
                 try:
                     if not process(owner):
                         continue
+                    if queue == "detail":
+                        next_fetch = monotonic() + 2
                 except Exception:
                     needs_recovery = True
                     logging.getLogger(__name__).exception("Could not process the %s queue", queue)
+                    self.stop_event.wait(2)
                 first = 1 - index
                 break
-            self.stop_event.wait(2)
+            else:
+                self.stop_event.wait(max(0, next_fetch - monotonic()) if next_fetch else 2)
 
     def start_detail_worker(self) -> None:
         with self.start_lock:

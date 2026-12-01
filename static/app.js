@@ -1515,28 +1515,11 @@ function toggleState(item, flag, force, silent = false, complete = false) {
   });
 }
 async function refreshStateDetail(id) {
-  // Saving a flag never waits for the full article. Only the open reader needs
-  // its body refreshed; other cards only need the lightweight job status.
-  const refreshReader = readingArticle() && state.selected?.id === id;
+  if (!readingArticle() || state.selected?.id !== id) return;
   const sequence = state.detailSequence;
-  const feedSequence = state.sequence;
   const stateVersion = stateWrites.version;
-  const requestSequence = refreshReader ? ++state.detailRequestSequence : null;
+  const requestSequence = ++state.detailRequestSequence;
   try {
-    if (!refreshReader) {
-      const data = await api(`/api/news/status?${new URLSearchParams({ ids: id, view: "reader" })}`);
-      if (feedSequence !== state.sequence) return;
-      const item = state.items.find(row => row.id === id);
-      const status = data.items.find(row => row.id === id);
-      if (status) {
-        stateWrites.reconcile(id, status, stateVersion);
-        if (item) { Object.assign(item, status); updateCard(item); }
-        topics.updateItemState(id, status);
-        reports.updateItemState(id, status);
-        summaries.updateItemState(id, status);
-      }
-      return;
-    }
     const payload = await api(`/api/news/${encodeURIComponent(id)}/detail?view=reader`);
     if (state.selected?.id !== id || sequence !== state.detailSequence || requestSequence !== state.detailRequestSequence || stateWrites.has(id, "read_later")) return;
     stateWrites.reconcile(id, payload, stateVersion);
@@ -1547,7 +1530,7 @@ async function refreshStateDetail(id) {
     agent.select(item, payload.agent);
     pollDetail(item, sequence);
   } catch {
-    if (!refreshReader || (state.selected?.id === id && sequence === state.detailSequence && requestSequence === state.detailRequestSequence))
+    if (state.selected?.id === id && sequence === state.detailSequence && requestSequence === state.detailRequestSequence)
       toast("标记已保存，正文状态刷新失败，可点击重新加载。");
   }
 }

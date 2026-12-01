@@ -458,6 +458,7 @@ def test_translation_owner_is_read_once_at_worker_start_outside_the_write_lock(r
     worker.detail_worker_loop()
     owner = (os.getpid(), "worker start")
     assert events == ["owner", "poll", owner, "poll", owner]
+    worker.stop_event.wait.assert_not_called()
 
 
 @pytest.mark.parametrize("version_changed", [False, True])
@@ -663,9 +664,10 @@ def test_detail_write_failure_recovers_and_retries_in_the_same_thread(reader, mo
 
     worker.stop_event.wait.side_effect = after_poll
     worker.detail_worker_loop()
-    assert states == [("running", 1, True), ("running", 1, True), ("pending", 1, False), ("success", 2, False)]
+    assert states == [("running", 1, True), ("running", 1, True), ("pending", 1, False)]
     assert fetch.call_count == 2
-    assert job(reader)["worker_start"] is None
+    saved = job(reader)
+    assert (saved["status"], saved["attempts"], saved["worker_start"]) == ("success", 2, None)
 
 
 @pytest.mark.parametrize("replace_claim", [False, True])
@@ -715,12 +717,16 @@ def test_worker_alternates_between_backlogged_queues(reader, monkeypatch):
     worker.stop_event = Mock(spec=threading.Event)
     worker.stop_event.is_set.side_effect = (False, False, False, False, True)
     calls = []
+    clock = 0
+    monkeypatch.setattr(details, "monotonic", lambda: clock)
 
     def detail(owner):
         calls.append("detail")
         return True
 
     def translate(owner):
+        nonlocal clock
+        clock += 10
         calls.append("translation")
         return True
 
@@ -728,3 +734,38 @@ def test_worker_alternates_between_backlogged_queues(reader, monkeypatch):
     monkeypatch.setattr(worker, "process_pending_ai_once", translate)
     worker.detail_worker_loop()
     assert calls == ["detail", "translation", "detail", "translation"]
+    worker.stop_event.wait.assert_not_called()
+
+
+def test_fetch_cooldown_runs_short_translations_then_waits_only_the_remainder(reader, monkeypatch):
+    worker = reader.runtime.details
+    clock = 0
+    events = []
+    stop = threading.Event()
+    monkeypatch.setattr(details, "monotonic", lambda: clock)
+    monkeypatch.setattr(worker, "stop_event", stop)
+
+    def fetch(owner):
+        events.append(("fetch", clock))
+        if clock:
+            stop.set()
+        return True
+
+    def translate(owner):
+        nonlocal clock
+        if clock >= 1:
+            return False
+        events.append(("translation", clock))
+        clock += 0.5
+        return True
+
+    def wait(seconds):
+        nonlocal clock
+        events.append(("wait", seconds))
+        clock += seconds
+
+    monkeypatch.setattr(worker, "process_pending_jobs_once", fetch)
+    monkeypatch.setattr(worker, "process_pending_ai_once", translate)
+    monkeypatch.setattr(stop, "wait", wait)
+    worker.detail_worker_loop()
+    assert events == [("fetch", 0), ("translation", 0), ("translation", 0.5), ("wait", 1), ("fetch", 2)]

@@ -133,7 +133,7 @@ export class ItemStateQueue {
         queue.desired.delete(flag);
         const patch = Object.fromEntries(fields.map(field => [field, queue.confirmed[field]]));
         if (!error && flag === "read_later") {
-          for (const field of ["detail_status", "ai_status", "detail_ready"])
+          for (const field of ["detail_status", "ai_status", "detail_ready", "ai_conclusion_zh"])
             if (Object.hasOwn(data, field)) patch[field] = data[field];
         }
         this.publish(id, flag, patch);
