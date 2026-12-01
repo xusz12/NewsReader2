@@ -38,6 +38,39 @@ CREATE INDEX IF NOT EXISTS idx_items_source ON items(source);
 CREATE INDEX IF NOT EXISTS idx_items_url_id ON items(url, id);
 CREATE INDEX IF NOT EXISTS idx_items_source_type ON items(source_type);
 
+CREATE TABLE IF NOT EXISTS item_feed_keys (
+  item_id TEXT PRIMARY KEY NOT NULL,
+  is_video INTEGER,
+  source_subkey TEXT
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_feed_keys_video ON item_feed_keys(is_video,source_subkey);
+CREATE INDEX IF NOT EXISTS idx_feed_keys_source ON item_feed_keys(source_subkey);
+
+CREATE TRIGGER IF NOT EXISTS item_feed_keys_insert AFTER INSERT ON items WHEN NEW.id IS NOT NULL BEGIN
+  INSERT OR REPLACE INTO item_feed_keys(item_id) VALUES(NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS item_feed_keys_update AFTER UPDATE OF id,url,source_type,source,source_name ON items
+WHEN OLD.id IS NOT NEW.id OR OLD.url IS NOT NEW.url OR OLD.source_type IS NOT NEW.source_type
+  OR OLD.source IS NOT NEW.source OR OLD.source_name IS NOT NEW.source_name BEGIN
+  DELETE FROM item_feed_keys WHERE item_id=OLD.id;
+  INSERT OR REPLACE INTO item_feed_keys(item_id) SELECT NEW.id WHERE NEW.id IS NOT NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS item_feed_keys_delete AFTER DELETE ON items BEGIN
+  DELETE FROM item_feed_keys WHERE item_id=OLD.id;
+END;
+
+CREATE VIEW IF NOT EXISTS feed_video_flags AS
+  SELECT item_id,is_video FROM item_feed_keys WHERE is_video IS NOT NULL
+  UNION ALL
+  SELECT k.item_id,is_bloomberg_video_url(i.url)
+  FROM item_feed_keys k JOIN items i ON i.id=k.item_id WHERE k.is_video IS NULL;
+
+CREATE VIEW IF NOT EXISTS feed_source_keys AS
+  SELECT item_id, is_video, source_subkey FROM item_feed_keys WHERE is_video IS NOT NULL
+  UNION ALL
+  SELECT k.item_id, is_bloomberg_video_url(i.url), feed_source_subkey(i.url,i.source_type,i.source,i.source_name)
+  FROM item_feed_keys k JOIN items i ON i.id=k.item_id WHERE k.is_video IS NULL;
+
 CREATE TABLE IF NOT EXISTS item_state (
   item_id TEXT PRIMARY KEY,
   bookmarked INTEGER DEFAULT 0,

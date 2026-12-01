@@ -73,8 +73,11 @@ def is_bloomberg_video_url(url: str | None) -> bool:
     return (host == "bloomberg.com" or host.endswith(".bloomberg.com")) and path.startswith("/news/videos/")
 
 
-def visible_news_sql(alias: str = "items") -> str:
-    return f"is_bloomberg_video_url({alias}.url) = 0"
+def visible_news_sql(alias: str = "items", *, by_id: bool = False) -> str:
+    if by_id:
+        return (f"COALESCE((SELECT is_video FROM item_feed_keys WHERE item_id={alias}.id),"
+                f"is_bloomberg_video_url({alias}.url))=0")
+    return f"{alias}.id NOT IN (SELECT item_id FROM feed_video_flags WHERE is_video=1)"
 
 
 def source_label_for_key(key: str, source: str | None = None) -> str:
@@ -250,10 +253,27 @@ def derive_source_subkey(url: str | None, source_type: str | None, source: str |
 
 
 def feed_source_subkey_sql(url: str | None, source_type: str | None, source: str | None, source_name: str | None = None) -> str:
-    item = derive_source_subkey(url, source_type, source, source_name)
+    try:
+        item = derive_source_subkey(url, source_type, source, source_name)
+    except ValueError:
+        item = derive_source_subkey(None, source_type, source, source_name)
     return item["key"] if item else ""
 
 
 def register_feed_functions(conn: sqlite3.Connection) -> None:
     conn.create_function("feed_source_subkey", 4, feed_source_subkey_sql, deterministic=True)
     conn.create_function("is_bloomberg_video_url", 1, is_bloomberg_video_url, deterministic=True)
+
+
+def feed_item_keys(url, source_type, source, source_name):
+    return int(is_bloomberg_video_url(url)), feed_source_subkey_sql(url, source_type, source, source_name)
+
+
+def resolve_pending_feed_keys(conn: sqlite3.Connection) -> None:
+    query = """SELECT i.id,i.url,i.source_type,i.source,i.source_name
+        FROM item_feed_keys k JOIN items i ON i.id=k.item_id WHERE k.is_video IS NULL LIMIT 512"""
+    while rows := conn.execute(query).fetchall():
+        conn.executemany("UPDATE item_feed_keys SET is_video=?,source_subkey=? WHERE item_id=?", (
+            (*feed_item_keys(url, kind, source, name), ident)
+            for ident, url, kind, source, name in rows
+        ))

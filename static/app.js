@@ -776,7 +776,6 @@ async function loadFeed(append = false) {
       feedPreviews.set(previewKey, {items: structuredClone(state.items), version: stateWrites.version, at: Date.now()});
       if (feedPreviews.size > 12) feedPreviews.delete(feedPreviews.keys().next().value);
     }
-    void refreshClassification();
     if (state.selected)
       state.selected =
         state.items.find((item) => item.id === state.selected.id) ||
@@ -909,8 +908,13 @@ async function pollCollection() {
       sourceCatalogByCollection.clear();
       void refreshBadges();
       void upstreamErrors.refreshBadge();
+      if (previous.batch !== data.batch) void refreshClassification();
     }
     if (state.batch !== null && !state.loading && ["feed","important","favorites","read_later"].includes(state.collection)) {
+      if (Number.isSafeInteger(data.batch) && data.batch <= state.batch) {
+        $("#newNewsNotice").hidden = true;
+        return;
+      }
       const sequence = state.sequence, batch = state.batch, scope = countScope();
       const params = {...feedParams(), count_only:"1", after_batch:String(batch)};
       const fresh = await api(`${state.query ? "/api/search" : "/api/news"}?${new URLSearchParams({...params,feed_filters:"1"})}`);
@@ -2078,10 +2082,13 @@ function syncVisibleCounts() {
   sourceGroups = [];
   sourceCatalogByCollection.clear();
   refreshBadges();
-  void refreshClassification();
 }
 document.addEventListener("visibilitychange", syncVisibleCounts);
-window.addEventListener("focus", syncVisibleCounts);
+window.addEventListener("focus", () => {
+  syncVisibleCounts();
+  if (!classification.refreshing) void classification.refresh();
+  if (!tasks.refreshing) void tasks.refresh();
+});
 setInterval(syncVisibleCounts, 30000);
 $("#clearFavoritesBtn").onclick = clearFavorites;
 for (const [key, control] of Object.entries(appearanceControls)) {
@@ -2258,6 +2265,7 @@ renderReader();
 // Give the visible page priority. Settings/model catalogs and research lists
 // are loaded by their own panels when opened.
 loadFeed().then(() => {
+  void refreshClassification();
   refreshTopbar();
   browserPush.start({open:openPushTarget, viewedReplies:viewedPushReplies,
     canOpen:() => !(standaloneIdeas.dirty || researchNotes.dirty || topics.dirty || settings.hasUnsavedChanges())});

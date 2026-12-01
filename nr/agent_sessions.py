@@ -492,7 +492,7 @@ class AgentSessions:
                 f"""
                 SELECT id, title, url, source, source_name, source_type, summary, published_at
                 FROM items
-                WHERE id=? AND {visible_news_sql()}
+                WHERE id=? AND {visible_news_sql(by_id=True)}
                 """,
                 (item_id,),
             ).fetchone()
@@ -674,7 +674,7 @@ class AgentSessions:
                 row = conn.execute("SELECT id FROM periodic_reports WHERE id=? AND status='done'",
                                    (item_id[len(report_reader.ID_PREFIX):],)).fetchone()
                 return report_reader.URL_PREFIX + row["id"] if row else None
-            row = conn.execute(f"SELECT url FROM items WHERE id=? AND {visible_news_sql()}", (item_id,)).fetchone()
+            row = conn.execute(f"SELECT url FROM items WHERE id=? AND {visible_news_sql(by_id=True)}", (item_id,)).fetchone()
             return row["url"] if row else None
 
     def _agent_job_for_item(self, conn: sqlite3.Connection, item_id: str, job_id: str, *, url=None, update=False) -> sqlite3.Row | None:

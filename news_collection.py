@@ -19,7 +19,7 @@ import uuid
 
 import collection_sources as adapters
 import collection_translation
-from feed_sources import is_bloomberg_video_url
+from feed_sources import feed_item_keys, is_bloomberg_video_url
 import news_classification
 import periodic_reports
 from report_schedule import TZ
@@ -587,6 +587,8 @@ class Service:
                       translation["title"],summary,raw["url"],ts,ts)).rowcount
         conn.execute("UPDATE collection_items SET status='done',ingested_at=?,lease=NULL,lease_until=0 WHERE item_id=?", (ts,ident))
         if inserted:
+            keys = feed_item_keys(raw["url"], raw["source_type"], raw["source"], raw["source_name"])
+            conn.execute("UPDATE item_feed_keys SET is_video=?,source_subkey=? WHERE item_id=?", (*keys, ident))
             if raw.get("auto_fulltext") and self.enqueue_detail:
                 self.enqueue_detail(conn, ident, raw["url"], raw["source"], auto_translate=bool(raw.get("auto_translate")))
             conn.execute("""UPDATE collection_run_sources SET ingested_count=ingested_count+?,ingested_at=?

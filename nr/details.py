@@ -555,7 +555,7 @@ def register(app, db, store):
                   items.published_at
                 FROM items
                 WHERE items.id=?
-                  AND {visible_news_sql()}
+                  AND {visible_news_sql(by_id=True)}
                 """,
                 (item_id,),
             ).fetchone()

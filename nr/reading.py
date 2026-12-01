@@ -58,14 +58,16 @@ def parse_feed_unread_cursor(args) -> dict | None:
     }
 
 
-def build_feed_source_hidden_clause(collection: str) -> tuple[str, list[str]]:
+def build_feed_source_hidden_clause(collection: str, *, resolved_keys: bool = False) -> tuple[str, list[str]]:
     if collection != "feed":
         return "", []
     hidden = configuration.current_runtime_settings()["feed"].get("hidden_source_subkeys") or []
     if not hidden:
         return "", []
     placeholders = ",".join(["?"] * len(hidden))
-    return f"feed_source_subkey(items.url, items.source_type, items.source, items.source_name) NOT IN ({placeholders})", list(hidden)
+    if resolved_keys:
+        return f"keys.source_subkey NOT IN ({placeholders})", list(hidden)
+    return f"items.id NOT IN (SELECT item_id FROM feed_source_keys WHERE source_subkey IN ({placeholders}))", list(hidden)
 
 
 def build_source_filter_clause(source_filter: str) -> tuple[str, list[str]]:
@@ -115,14 +117,15 @@ def count_pending_review_chains(conn: sqlite3.Connection) -> int:
 
 
 def load_nav_summary(conn: sqlite3.Connection) -> dict:
-    hidden, hidden_args = build_feed_source_hidden_clause("feed")
+    hidden, hidden_args = build_feed_source_hidden_clause("feed", resolved_keys=True)
     feed_condition = "st.read_at IS NULL" + (f" AND {hidden}" if hidden else "")
+    keys_table = "feed_source_keys" if hidden else "feed_video_flags"
     row = conn.execute(f"""SELECT
         COALESCE(SUM(CASE WHEN {feed_condition} THEN 1 ELSE 0 END),0) AS feed_unread,
         COALESCE(SUM(CASE WHEN {READ_LATER_PENDING_SQL} THEN 1 ELSE 0 END),0) AS read_later_unread,
         COALESCE(SUM(st.favorite_at IS NOT NULL),0) AS favorites
-        FROM items LEFT JOIN item_state st ON st.item_id=items.id
-        WHERE {visible_news_sql()}""", hidden_args).fetchone()
+        FROM {keys_table} AS keys LEFT JOIN item_state st ON st.item_id=keys.item_id
+        WHERE keys.is_video=0""", hidden_args).fetchone()
     pending_review = count_pending_review_chains(conn)
     return {
         "feed_unread": row["feed_unread"],

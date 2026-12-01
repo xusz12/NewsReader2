@@ -40,7 +40,7 @@ def load_tracked_topic_choices(conn: sqlite3.Connection) -> list[dict]:
 
 def load_tracked_topics(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute(
-        """
+        f"""
         SELECT tt.*,
                (
                  SELECT COUNT(*)
@@ -51,7 +51,7 @@ def load_tracked_topics(conn: sqlite3.Connection) -> list[dict]:
                    AND EXISTS (
                      SELECT 1 FROM items visible_item
                      WHERE visible_item.id = tti.item_id
-                       AND is_bloomberg_video_url(visible_item.url) = 0
+                       AND {visible_news_sql('visible_item', by_id=True)}
                    )
                ) AS visible_item_count,
                (
@@ -63,7 +63,7 @@ def load_tracked_topics(conn: sqlite3.Connection) -> list[dict]:
                    AND EXISTS (
                      SELECT 1 FROM items visible_item
                      WHERE visible_item.id = tti.item_id
-                       AND is_bloomberg_video_url(visible_item.url) = 0
+                       AND {visible_news_sql('visible_item', by_id=True)}
                    )
                ) AS hidden_item_count,
                (
@@ -71,7 +71,7 @@ def load_tracked_topics(conn: sqlite3.Connection) -> list[dict]:
                  FROM tracked_topic_items tti
                  JOIN items ON items.id = tti.item_id
                  WHERE tti.topic_id = tt.id AND tti.hidden_at IS NULL
-                   AND is_bloomberg_video_url(items.url) = 0
+                   AND {visible_news_sql(by_id=True)}
                ) AS latest_published_at,
                (
                  SELECT MAX(tti.updated_at)
@@ -81,7 +81,7 @@ def load_tracked_topics(conn: sqlite3.Connection) -> list[dict]:
                    AND EXISTS (
                      SELECT 1 FROM items visible_item
                      WHERE visible_item.id = tti.item_id
-                       AND is_bloomberg_video_url(visible_item.url) = 0
+                       AND {visible_news_sql('visible_item', by_id=True)}
                    )
                ) AS latest_matched_at
         FROM tracked_topics tt
@@ -93,7 +93,7 @@ def load_tracked_topics(conn: sqlite3.Connection) -> list[dict]:
 
 def load_tracked_topic(conn: sqlite3.Connection, topic_id: int) -> dict | None:
     row = conn.execute(
-        """
+        f"""
         SELECT tt.*,
                (
                  SELECT COUNT(*)
@@ -104,7 +104,7 @@ def load_tracked_topic(conn: sqlite3.Connection, topic_id: int) -> dict | None:
                    AND EXISTS (
                      SELECT 1 FROM items visible_item
                      WHERE visible_item.id = tti.item_id
-                       AND is_bloomberg_video_url(visible_item.url) = 0
+                       AND {visible_news_sql('visible_item', by_id=True)}
                    )
                ) AS visible_item_count,
                (
@@ -116,7 +116,7 @@ def load_tracked_topic(conn: sqlite3.Connection, topic_id: int) -> dict | None:
                    AND EXISTS (
                      SELECT 1 FROM items visible_item
                      WHERE visible_item.id = tti.item_id
-                       AND is_bloomberg_video_url(visible_item.url) = 0
+                       AND {visible_news_sql('visible_item', by_id=True)}
                    )
                ) AS hidden_item_count,
                (
@@ -124,7 +124,7 @@ def load_tracked_topic(conn: sqlite3.Connection, topic_id: int) -> dict | None:
                  FROM tracked_topic_items tti
                  JOIN items ON items.id = tti.item_id
                  WHERE tti.topic_id = tt.id AND tti.hidden_at IS NULL
-                   AND is_bloomberg_video_url(items.url) = 0
+                   AND {visible_news_sql(by_id=True)}
                ) AS latest_published_at,
                (
                  SELECT MAX(tti.updated_at)
@@ -134,7 +134,7 @@ def load_tracked_topic(conn: sqlite3.Connection, topic_id: int) -> dict | None:
                    AND EXISTS (
                      SELECT 1 FROM items visible_item
                      WHERE visible_item.id = tti.item_id
-                       AND is_bloomberg_video_url(visible_item.url) = 0
+                       AND {visible_news_sql('visible_item', by_id=True)}
                    )
                ) AS latest_matched_at
         FROM tracked_topics tt

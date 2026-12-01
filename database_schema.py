@@ -5,6 +5,7 @@ import topic_tracking
 import task_notices
 import news_versions
 import x_accounts
+from feed_sources import resolve_pending_feed_keys
 
 def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
     conn.executescript(schema_path.read_text(encoding="utf-8"))
@@ -71,6 +72,10 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
         conn.execute("ALTER TABLE tracked_topics ADD COLUMN rules_json TEXT NOT NULL DEFAULT ''")
     news_versions.install_schema(conn)
     x_accounts.initialize(conn)
+    if not conn.execute("SELECT 1 FROM news_version_migrations WHERE name='feed_keys_v1'").fetchone():
+        conn.execute("INSERT OR IGNORE INTO item_feed_keys(item_id) SELECT id FROM items WHERE id IS NOT NULL")
+        conn.execute("INSERT OR IGNORE INTO news_version_migrations VALUES ('feed_keys_v1')")
+    resolve_pending_feed_keys(conn)
     # Preserve the queue users saw before cache preparation became independent.
     # Run once, before automatic prefetch can create any new cached articles.
     if not conn.execute("SELECT 1 FROM news_version_migrations WHERE name='explicit_read_later'").fetchone():

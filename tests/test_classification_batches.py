@@ -21,6 +21,38 @@ def queue(conn, *ids):
         nc.enqueue(conn)
 
 
+def test_stable_progress_can_be_polled_while_another_connection_owns_the_write_lock(conn):
+    queue(conn, 'one', 'two')
+    job = nc.claim(conn)
+    initial = nc.status(conn)['batch']
+    path = conn.execute('PRAGMA database_list').fetchone()[2]
+    conn.execute('PRAGMA busy_timeout=0')
+    statements = []
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute('BEGIN IMMEDIATE')
+        conn.set_trace_callback(statements.append)
+        try:
+            for _ in range(2):
+                assert nc.status(conn)['batch'] == initial
+        finally:
+            conn.set_trace_callback(None)
+        assert writer.in_transaction
+    assert not any(sql.lstrip().upper().startswith(('BEGIN IMMEDIATE', 'INSERT', 'UPDATE', 'DELETE')) for sql in statements)
+    nc.finish(conn, job, nc.parse_response(response()))
+    queue(conn, 'three')
+    current = nc.status(conn)['batch']
+    assert (current['id'], current['pending'], current['done']) == (initial['id'], 2, 1)
+
+
+def test_poll_does_not_commit_the_callers_transaction(conn):
+    queue(conn, 'one')
+    conn.execute('BEGIN IMMEDIATE')
+    assert nc.status(conn)['batch']['pending'] == 1
+    assert conn.in_transaction
+    conn.rollback()
+    assert conn.execute('SELECT COUNT(*) FROM classification_progress_batch').fetchone()[0] == 0
+
+
 def test_batch_excludes_history_and_resets_for_next_round(conn):
     queue(conn, 'history')
     complete(conn)

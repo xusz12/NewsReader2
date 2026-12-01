@@ -2,10 +2,10 @@
 import json
 
 import news_classification
+from feed_sources import visible_news_sql
 
 
 DATE_SQL = "COALESCE(NULLIF(items.date, ''), substr(items.published_at, 1, 10))"
-
 
 def filter_joins(collection, *, search=False):
     # An inner join lets SQLite start with the small, indexed saved collection.
@@ -82,9 +82,9 @@ def select_idea_page(conn, idea_type, *, reading_only=False, query="", ascending
                      cursor=None, limit=30, offset=0):
     parts = []
     if idea_type in {"all", "article"}:
-        parts.append("""SELECT 'article:' || items.id AS idea_id, an.updated_at,
+        parts.append(f"""SELECT 'article:' || items.id AS idea_id, an.updated_at,
             items.title, an.note FROM article_notes an JOIN items ON items.url=an.url
-            WHERE is_bloomberg_video_url(items.url)=0""")
+            WHERE {visible_news_sql(by_id=True)}""")
     if idea_type in {"all", "standalone"}:
         parts.append("SELECT 'standalone:' || id AS idea_id, updated_at, title, note FROM standalone_ideas")
     if idea_type in {"all", "trend"} and not reading_only:

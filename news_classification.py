@@ -438,6 +438,27 @@ def progress_batch_counts(conn, *, unread_only=False):
     return {**counts, "total": sum(counts.values())}
 
 
+def _eligible_progress_items(unread_only):
+    scope, args = _batch_scope(unread_only)
+    return (""" FROM item_classifications c JOIN items i ON i.id=c.item_id AND i.title=c.title
+        WHERE c.rule_version=? AND c.status<>'done'""" + scope, [RULE_VERSION, *args])
+
+
+def _current_progress_batch(conn, unread_only):
+    batch = conn.execute("SELECT id,unread_only FROM classification_progress_batch WHERE singleton=1").fetchone()
+    if batch and bool(batch["unread_only"]) != unread_only:
+        return None
+    counts = progress_batch_counts(conn, unread_only=unread_only)
+    if counts["total"] != conn.execute("SELECT COUNT(*) FROM classification_progress_items").fetchone()[0]:
+        return None
+    eligible, args = _eligible_progress_items(unread_only)
+    if conn.execute("SELECT 1" + eligible + """ AND NOT EXISTS (
+        SELECT 1 FROM classification_progress_items b WHERE b.item_id=c.item_id
+        AND b.title_hash=c.title_hash AND b.rule_version=c.rule_version) LIMIT 1""", args).fetchone():
+        return None
+    return {"id": batch["id"] if batch else None, **counts}
+
+
 def sync_progress_batch(conn, *, unread_only=False):
     """Call in a write transaction, before any worker can finish newly queued work."""
     batch = conn.execute("SELECT * FROM classification_progress_batch WHERE singleton=1").fetchone()
@@ -451,9 +472,8 @@ def sync_progress_batch(conn, *, unread_only=False):
           AND c.rule_version=classification_progress_items.rule_version AND c.rule_version=?"""
         + scope + ")", [RULE_VERSION, *args])
     counts = progress_batch_counts(conn, unread_only=unread_only)
-    eligible = """ FROM item_classifications c JOIN items i ON i.id=c.item_id AND i.title=c.title
-        WHERE c.rule_version=? AND c.status<>'done'""" + scope
-    has_work = conn.execute("SELECT 1" + eligible + " LIMIT 1", [RULE_VERSION, *args]).fetchone()
+    eligible, eligible_args = _eligible_progress_items(unread_only)
+    has_work = conn.execute("SELECT 1" + eligible + " LIMIT 1", eligible_args).fetchone()
     if not batch and not has_work:
         return {"id": None, **counts}
     if (not batch or bool(batch["unread_only"]) != unread_only or
@@ -466,24 +486,36 @@ def sync_progress_batch(conn, *, unread_only=False):
         SELECT c.item_id,c.title_hash,c.rule_version""" + eligible + """
         ON CONFLICT(item_id) DO UPDATE SET title_hash=excluded.title_hash,rule_version=excluded.rule_version
         WHERE classification_progress_items.title_hash<>excluded.title_hash
-           OR classification_progress_items.rule_version<>excluded.rule_version""", [RULE_VERSION, *args])
+           OR classification_progress_items.rule_version<>excluded.rule_version""", eligible_args)
     return {"id": batch["id"], **progress_batch_counts(conn, unread_only=unread_only)}
 
 
 def status(conn: sqlite3.Connection, *, unread_only: bool = False) -> dict:
-    # Persist discovery and the counts atomically, including before workers start.
+    if conn.in_transaction:
+        batch = _current_progress_batch(conn, unread_only)
+        if batch is None:
+            batch = sync_progress_batch(conn, unread_only=unread_only)
+        return _status_with_batch(conn, unread_only, batch)
     with conn:
-        if not conn.in_transaction:
-            conn.execute("BEGIN IMMEDIATE")
+        conn.execute("BEGIN")
+        batch = _current_progress_batch(conn, unread_only)
+        if batch is not None:
+            return _status_with_batch(conn, unread_only, batch)
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
         batch = sync_progress_batch(conn, unread_only=unread_only)
-        failed, notice = 0, None
-        if batch["failed"]:
-            items, args = batch_items(unread_only)
-            failed, notice = conn.execute(f"""SELECT COUNT(*),MAX(id) FROM task_progress_notices
-                WHERE source='classification' AND dismissed=0 AND item_key IN (
-                    SELECT c.item_id {items} AND c.status='failed')""", args).fetchone()
-        return {**_status(conn, unread_only=unread_only), "batch": batch, "unacknowledged_failed": failed,
-                "notices": {"classification": notice} if notice else {}}
+        return _status_with_batch(conn, unread_only, batch)
+
+
+def _status_with_batch(conn, unread_only, batch):
+    failed, notice = 0, None
+    if batch["failed"]:
+        items, args = batch_items(unread_only)
+        failed, notice = conn.execute(f"""SELECT COUNT(*),MAX(id) FROM task_progress_notices
+            WHERE source='classification' AND dismissed=0 AND item_key IN (
+                SELECT c.item_id {items} AND c.status='failed')""", args).fetchone()
+    return {**_status(conn, unread_only=unread_only), "batch": batch, "unacknowledged_failed": failed,
+            "notices": {"classification": notice} if notice else {}}
 
 
 def _status(conn: sqlite3.Connection, *, unread_only: bool = False) -> dict:

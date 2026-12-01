@@ -90,6 +90,7 @@ def test_stage_translate_publish_and_single_identity(service):
     assert item["date"] == "2026-11-07"
     assert item["published_at"] == "2026-11-07 07:00:00"
     assert item["source_file"] == ""
+    assert tuple(query(service, "SELECT item_id,is_video,source_subkey FROM item_feed_keys")[0]) == (item["id"], 0, "")
     assert query(service, "SELECT item_id FROM topic_ingestions")[0][0] == item["id"]
     with closing(service.connect()) as conn, conn:
         conn.execute("INSERT INTO item_state(item_id,read_at,updated_at) VALUES (?,'read','now')", (item["id"],))

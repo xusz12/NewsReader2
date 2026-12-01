@@ -2,6 +2,7 @@
 
 import feed_sources
 import sqlite3
+from contextlib import closing
 
 from nr import configuration
 from urllib.parse import urlencode
@@ -48,6 +49,26 @@ def test_list_evaluates_visibility_once_then_only_hydrates_page(api, monkeypatch
     data = client.get("/api/news?read_filter=unread&include_facets=1&per=10").json
     assert data["total"] == 36 and len(data["items"]) == 10
     assert len(calls) <= 46  # One filtered scope plus the 10 visible page rows.
+
+
+def test_materialized_filters_serve_nav_feed_and_search_without_python_callbacks(api, monkeypatch):
+    module, client = api
+    with closing(module.runtime.db.connect()) as conn, conn:
+        conn.execute("UPDATE items SET url='https://x.com/reader/status/1',source='X',source_name='X' WHERE id='n00'")
+        conn.execute("UPDATE items SET url='https://bloomberg.com/news/videos/story' WHERE id='n01'")
+        feed_sources.resolve_pending_feed_keys(conn)
+    config = configuration.current_runtime_settings()
+    monkeypatch.setattr(configuration, "current_runtime_settings",
+                        lambda: {**config, "feed": {**config["feed"], "hidden_source_subkeys": ["x/reader"]}})
+    def unexpected(*args):
+        raise AssertionError("unexpected feed filter callback")
+    monkeypatch.setattr(feed_sources, "is_bloomberg_video_url", unexpected)
+    monkeypatch.setattr(feed_sources, "feed_source_subkey_sql", unexpected)
+    assert client.get("/api/nav-summary").json["summary"]["feed_unread"] == 34
+    for endpoint in ("/api/news", "/api/search"):
+        params = {"include_facets": 1, "feed_filters": 1, "q": "分类共同测试词", "per": 10}
+        page = client.get(endpoint, query_string=params).json
+        assert page["total"] == 34 and len(page["items"]) == 10
 
 
 def test_combined_sources_keep_read_sources_available_and_nav_counts_live(api):

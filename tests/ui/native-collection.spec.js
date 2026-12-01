@@ -10,6 +10,33 @@ async function start(page) {
   await expect(page.locator('#pipelineStatus')).not.toContainText('正在连接');
 }
 
+test('unchanged ingestion skips the feed count and an outstanding arrival follows the current filter', async ({page,request}) => {
+  const counts = [];
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname === '/api/news' && url.searchParams.has('after_batch')) counts.push(url);
+  });
+  async function poll() {
+    const status = page.waitForResponse(resp => new URL(resp.url()).pathname === '/api/collection');
+    await page.evaluate(() => document.dispatchEvent(new Event('collection:changed')));
+    await (await status).finished();
+  }
+  await start(page);
+  await poll();
+  await poll();
+  await expect(page.locator('#newNewsNotice')).toBeHidden();
+  expect(counts).toHaveLength(0);
+  await request.post('/__test/new-news');
+  await poll();
+  await expect(page.locator('#newNewsCount')).toHaveText('有 1 条新新闻');
+  await expect(page.locator('#newNewsNotice')).toBeVisible();
+  const first = counts.length;
+  await request.patch('/api/news/ui-late-arrival/state', {data:{read:true}});
+  await poll();
+  await expect(page.locator('#newNewsNotice')).toBeHidden();
+  expect(counts.length).toBeGreaterThan(first);
+});
+
 test('collection only queues work and arrivals preserve rows, scroll and pagination', async ({page,request}) => {
   const errors=[]; page.on('pageerror', error => errors.push(error.message));
   await start(page);

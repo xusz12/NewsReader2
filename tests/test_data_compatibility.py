@@ -11,12 +11,56 @@ import sqlite3
 import pytest
 
 import app
+import feed_sources
+from database_schema import apply_schema
 from legacy_news_scanner import reindex
 
 ROOT = Path(__file__).resolve().parents[1]
 STAMP = "2026-05-25 09:30:00"
 URL = "https://example.com/original-news"
 ITEM_ID = hashlib.sha256(f"2026-05-25|{URL}".encode()).hexdigest()
+
+
+def test_feed_keys_survive_legacy_migration_and_external_writes(tmp_path):
+    path = tmp_path / "library.sqlite3"
+    schema = ROOT / "schema.sql"
+    insert = """INSERT INTO items(id,source_file,item_order,published_at,date,source,source_name,title,url,created_at,updated_at)
+        VALUES (?,'',0,'','','Bloomberg','Technology','新闻',?,'','')"""
+    video = "https://www.bloomberg.com/news/videos/2026-01-01/sample"
+    with sqlite3.connect(path) as raw:
+        raw.executescript(schema.read_text())
+        raw.executescript("""
+            DROP VIEW feed_source_keys; DROP VIEW feed_video_flags;
+            DROP TRIGGER item_feed_keys_insert; DROP TRIGGER item_feed_keys_delete;
+            DROP TRIGGER item_feed_keys_update; DROP TABLE item_feed_keys;
+        """)
+        raw.execute(insert, ("old", video))
+        raw.commit()
+        apply_schema(raw, schema)
+        apply_schema(raw, schema)
+        assert raw.execute("SELECT * FROM item_feed_keys").fetchall() == [("old", 1, "bloomberg/tech")]
+        raw.execute(insert, ("new", "https://www.bloomberg.com/news/articles/sample"))
+        raw.commit()
+        with sqlite3.connect(path) as reader:
+            feed_sources.register_feed_functions(reader)
+            query = "SELECT item_id,is_video,source_subkey FROM feed_source_keys ORDER BY item_id"
+            expect = [("new", 0, "bloomberg/tech"), ("old", 1, "bloomberg/tech")]
+            assert reader.execute(query).fetchall() == expect
+            assert reader.execute("SELECT item_id FROM feed_video_flags WHERE is_video=1").fetchall() == [("old",)]
+            raw.execute("""UPDATE items SET id='renamed',url='https://x.com/reader/status/1',
+                           source_type='twitter',source='X',source_name='X' WHERE id='old'""")
+            raw.commit()
+            assert reader.execute(query).fetchall() == [expect[0], ("renamed", 0, "x/reader")]
+            raw.execute(insert.replace("INSERT INTO", "INSERT OR REPLACE INTO"), ("new", video))
+            raw.execute("DELETE FROM items WHERE id='renamed'")
+            raw.commit()
+            assert reader.execute(query).fetchall() == [("new", 1, "bloomberg/tech")]
+            apply_schema(raw, schema)
+            reader.create_function("is_bloomberg_video_url", 1, None)
+            reader.create_function("feed_source_subkey", 4, None)
+            for _ in range(2):
+                assert reader.execute(query).fetchall() == [("new", 1, "bloomberg/tech")]
+                assert reader.execute("SELECT item_id FROM feed_video_flags WHERE is_video=1").fetchall() == [("new",)]
 
 
 def seed_original_database(path: Path, source_file: str) -> None:

@@ -40,7 +40,7 @@ def register(app, db, enqueue_detail_job):
                 FROM reading_checkpoints rc
                 JOIN items ON items.url = rc.url
                 WHERE rc.scope = ?
-                  AND {visible_news_sql()}
+                  AND {visible_news_sql(by_id=True)}
                 """,
                 (scope,),
             ).fetchone()

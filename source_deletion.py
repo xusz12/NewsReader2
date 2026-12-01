@@ -76,7 +76,7 @@ class Plan:
         self.runtime_dirs = []
         self.process_ids = []
         self.media_root, self.runtime_root = Path(media_root), Path(runtime_root)
-        conn.execute("CREATE TEMP TABLE source_delete_items AS SELECT * FROM items WHERE feed_source_subkey(url,source_type,source,source_name)=?", (key,))
+        conn.execute("CREATE TEMP TABLE source_delete_items AS SELECT * FROM items WHERE id IN (SELECT item_id FROM feed_source_keys WHERE source_subkey=?)", (key,))
         conn.execute("CREATE UNIQUE INDEX temp.source_delete_item_id ON source_delete_items(id)")
         first = conn.execute("SELECT * FROM source_delete_items LIMIT 1").fetchone()
         if not first and not empty_source:

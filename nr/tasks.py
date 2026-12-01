@@ -98,7 +98,7 @@ def register(app, db, jobs):
                 LEFT JOIN news_item_ai_jobs aj ON aj.item_id=items.id
                 LEFT JOIN news_item_ai aa ON aa.item_id=items.id
                 WHERE items.id IN ({placeholders})
-                  AND {visible_news_sql()}
+                  AND {visible_news_sql(by_id=True)}
                 """,
                 ids,
             ).fetchall()
