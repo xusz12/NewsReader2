@@ -1189,20 +1189,6 @@ button.news-card { width: 100%; text-align: left; color: var(--fg); flex-shrink:
 }
 
 /* 独立激活态：清晰、语义化、各司其职，不产生Tab误导 */
-/* 1. 标记已读激活态 */
-.reader-tool-btn.active#btnToggleRead {
-  color: var(--status-success);
-  background: color-mix(in oklch, var(--status-success) 12%, transparent);
-  border-color: color-mix(in oklch, var(--status-success) 35%, var(--border));
-  font-weight: 600;
-}
-
-.reader-tool-btn.active#btnToggleRead .reader-btn-kbd {
-  background: color-mix(in oklch, var(--status-success) 18%, transparent);
-  border-color: color-mix(in oklch, var(--status-success) 35%, transparent);
-  color: var(--status-success);
-}
-
 /* 2. 重要新闻激活态：报刊陶土红微调，纯正权威 */
 .reader-tool-btn.active#btnToggleImportant {
   color: var(--accent);
@@ -1593,19 +1579,6 @@ button.news-card { width: 100%; text-align: left; color: var(--fg); flex-shrink:
     height 0.25s cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 0.2s ease,
     border-color 0.2s ease;
-}
-
-.agent-dock.docked-mode {
-  position: static;
-  width: 380px;
-  min-width: 380px;
-  height: 100%;
-  border-radius: 0;
-  border-left: 1px solid var(--border);
-  border-right: none;
-  border-top: none;
-  border-bottom: none;
-  box-shadow: none;
 }
 
 .agent-dock.maximized {
@@ -2571,11 +2544,6 @@ kbd {
     transform: none;
   }
 
-  .agent-dock.docked-mode {
-    position: absolute !important;
-    width: 100% !important;
-  }
-
   .agent-header {
     height: 44px;
     padding: 0 12px;
@@ -2695,16 +2663,6 @@ kbd {
     font-weight: 600;
   }
 
-  .mob-badge.subtle {
-    background: var(--surface-subtle);
-    color: var(--muted);
-    border: 1px solid var(--border);
-  }
-
-  .mob-badge.accent {
-    background: var(--accent);
-    color: #fff;
-  }
 }
 
 /* Production states and intrinsic sizing, using the exported design tokens. */
@@ -4567,7 +4525,6 @@ button:disabled {
 .date-calendar { position: fixed; z-index: 260; width: min(320px, calc(100vw - 56px)); overflow: auto; padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow-float); font: var(--fs-meta)/1.5 var(--font-body); }
 .date-calendar[hidden] { display: none; }
 .date-calendar--inline { position: static; width: 100%; margin-top: var(--space-3); padding: 0; overflow: visible; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.field-input[data-calendar-active="true"] { border-color: var(--accent); }
 .calendar-time { display: flex; gap: var(--space-3); margin-top: var(--space-3); }
 .calendar-time .field-item { flex: 1; min-width: 0; }
 .form-group-grid > .field-item > .calendar-time { margin-top: auto; }

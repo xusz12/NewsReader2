@@ -96,63 +96,6 @@ export class Calendar {
   }
 }
 
-// One shared calendar and styled time selectors edit the focused endpoint.
-// Plain text inputs keep manual entry available without opening native pickers.
-export class DateTimePicker {
-  constructor({panel, inputs, selects, getMax, onSelect}) {
-    Object.assign(this, {panel, inputs, selects, getMax, onSelect});
-    this.input = inputs[0];
-    this.dateInput = document.createElement("input");
-    panel.innerHTML = '<div data-datetime-calendar></div><div class="calendar-time" data-datetime-time></div>';
-    this.calendar = new Calendar({panel:panel.querySelector("[data-datetime-calendar]"), input:this.dateInput,
-      getToday:() => getMax().slice(0,10), getMax:() => getMax().slice(0,10),
-      onSelect:date => this.choose(date+"T"+this.value().slice(11))});
-    for (const input of inputs) {
-      input.addEventListener("focus", () => this.sync(input));
-      input.addEventListener("input", () => this.sync(input));
-    }
-    panel.addEventListener("change", event => {
-      const part = event.target.dataset.datetimePart;
-      if (!part) return;
-      const value = this.value();
-      this.choose(value.slice(0,11)+(part === "hour" ? event.target.value : value.slice(11,13))+":"+
-        (part === "minute" ? event.target.value : value.slice(14,16)));
-    });
-    this.sync();
-  }
-  value() { return localDateTime(this.input.value) || this.getMax(); }
-  sync(input = this.input) {
-    this.input = input;
-    this.panel.setAttribute("role","group");
-    this.panel.setAttribute("aria-label", "选择"+(input.closest("label")?.querySelector(".field-label")?.textContent || "时间"));
-    for (const endpoint of this.inputs) endpoint.dataset.calendarActive = String(endpoint === input);
-    this.dateInput.value = this.value().slice(0,10);
-    this.calendar.sync(); this.renderTime();
-  }
-  choose(value) {
-    this.input.value = (value > this.getMax() ? this.getMax() : value).replace("T"," ");
-    this.onSelect(this.input);
-    this.dateInput.value = this.value().slice(0,10);
-    this.renderTime();
-  }
-  renderTime() {
-    const value = this.value(), max = this.getMax(), today = value.slice(0,10) === max.slice(0,10);
-    const time = this.panel.querySelector("[data-datetime-time]");
-    // Keep the active picker mounted so choosing an option preserves keyboard focus.
-    if (!time.firstElementChild) time.innerHTML = ["hour","minute"].map((part,index) =>
-      `<label class="field-item"><span class="field-label">${index ? "分钟" : "小时"}</span><select class="field-select" data-datetime-part="${part}" aria-label="${index ? "分钟" : "小时"}"></select></label>`).join("");
-    for (const [part,count,start] of [["hour",24,11],["minute",60,14]]) {
-      const select = time.querySelector(`[data-datetime-part="${part}"]`);
-      select.innerHTML = Array.from({length:count}, (_,index) => {
-        const option = String(index).padStart(2,"0");
-        const disabled = today && (part === "hour" ? option > max.slice(11,13) : value.slice(11,13) === max.slice(11,13) && option > max.slice(14,16));
-        return `<option value="${option}" ${option === value.slice(start,start+2)?"selected":""} ${disabled?"disabled":""}>${option}</option>`;
-      }).join("");
-    }
-    this.selects.refresh(time);
-  }
-}
-
 export class DatePicker {
   constructor({ input, button, panel, error, getToday, onSelect, onInvalid }) {
     Object.assign(this, { input, button, panel, error, getToday, onSelect, onInvalid });
