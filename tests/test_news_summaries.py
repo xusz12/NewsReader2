@@ -95,6 +95,48 @@ def create(service):
     return service.create(str(uuid.uuid4()), service.listing()["database_token"])[0]
 
 
+def test_large_job_polling_reads_only_public_columns_while_another_writer_holds_lock(setup, monkeypatch):
+    path, _, service, gate, entered, _, add, _ = setup
+    with sqlite3.connect(path) as conn:
+        for n in range(4, 6002):
+            add(conn, n)
+    gate.clear()
+    job = create(service)
+    assert entered.wait(2)
+    connect = service.connection
+
+    def readonly(path):
+        conn = connect(path)
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("PRAGMA busy_timeout=0")
+        conn.set_authorizer(lambda op, table, column, *_: sqlite3.SQLITE_DENY
+                            if (table, column) == ("news_summary_jobs", "snapshot_json") else sqlite3.SQLITE_OK)
+        return conn
+
+    for status in ("generating", "completed"):
+        with monkeypatch.context() as patch, sqlite3.connect(path) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            patch.setattr(service, "connection", readonly)
+            for _ in range(2):
+                result = service.job(job["id"])
+                assert result["status"] == status and result["item_count"] == 6000
+                assert service.listing()["latest_job"] == result
+        gate.set()
+        assert wait(service, job["id"])["status"] == "completed"
+
+
+def test_existing_job_without_summary_metadata_is_migrated(setup):
+    path, _, service, *_ = setup
+    job = create(service)
+    original = wait(service, job["id"])
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE news_summary_jobs DROP COLUMN public_summary_json")
+    assert service.job(job["id"]) == original
+    with sqlite3.connect(path) as conn:
+        metadata = json.loads(conn.execute("SELECT public_summary_json FROM news_summary_jobs").fetchone()[0])
+    assert metadata == {k: original[k] for k in ("scope", "start_date", "end_date", "item_count")}
+
+
 def test_snapshot_verification_reads_all_locked_items_in_one_query(setup):
     path, _, service, *_ = setup
     with service.transaction(path) as conn:

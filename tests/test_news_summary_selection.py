@@ -100,3 +100,27 @@ def test_single_call_budget_uses_capacity_previously_reserved_for_review(runtime
     result=ns.clean_for_runtime(snap(rows),config,TODAY)
     assert len(result["items"])==1
     assert 1500000<result["scope"]["input_budget"]["generation_bytes"]<ns.MAX_INPUT_BYTES-4096
+
+
+@pytest.mark.parametrize("runtime", ["codex", "pi", "dsh"])
+def test_byte_budget_matches_full_request_binary_search(runtime, monkeypatch):
+    config = {"runtime": runtime, "limits": sel.limits({"max_items": 120}),
+              "codex": {"model": "synthetic"}, "pi_provider": "test", "pi_model": "test"}
+    rows = [row(f"{n:05d}", "" if n % 3 else "2026-10-12", summary='字"\n\\\t😀' * (n % 9),
+                ref=f"N{10000+n}", material=ns.MATERIALS[n % 3], source_type="twitter") for n in range(130)]
+    snapshot = snap([*rows, row("old", "2025-01-01")])
+    snapshot["preferences"] = [{"title": '转义"\\\n'}]
+    for count in (1, 10, 44, 45, 100, 120):
+        prefix = sel.clean_snapshot(snapshot, config["limits"], lambda s: len(s["items"]) <= count, TODAY)
+        exact = ns.input_budget(prefix, config)["generation_bytes"]
+        for limit in (exact, exact + 1, exact - 1):
+            monkeypatch.setattr(ns, "MAX_INPUT_BYTES", limit + 4096)
+            if count == 1 and limit < exact:
+                with pytest.raises(ValueError, match="summary_input_limit"):
+                    ns.clean_for_runtime(snapshot, config, TODAY)
+                continue
+            baseline = sel.clean_snapshot(snapshot, config["limits"],
+                lambda s: ns.input_budget(s, config)["generation_bytes"] <= limit, TODAY)
+            baseline["scope"]["input_budget"] = ns.input_budget(baseline, config)
+            result = ns.clean_for_runtime(snapshot, config, TODAY)
+            assert ns.js([result["summary_ids"], result["scope"]]) == ns.js([baseline["summary_ids"], baseline["scope"]])

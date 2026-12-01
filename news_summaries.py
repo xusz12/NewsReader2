@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS news_summary_jobs (
  id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, database_token TEXT NOT NULL,
  status TEXT NOT NULL, owner_pid INTEGER NOT NULL, owner_start TEXT NOT NULL DEFAULT '', cancel_requested INTEGER NOT NULL DEFAULT 0,
  snapshot_json TEXT NOT NULL, config_json TEXT NOT NULL, route_key TEXT NOT NULL,
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', diagnostic_json TEXT NOT NULL DEFAULT '{}');
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', diagnostic_json TEXT NOT NULL DEFAULT '{}',
+ public_summary_json TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_news_summary ON news_summary_jobs((1))
  WHERE status IN ('pending','generating','checking');
 CREATE TABLE IF NOT EXISTS news_summary_previews (
@@ -184,29 +185,34 @@ POLICY = """你是中文新闻编辑。目标是补积压期间的认知缺口�
 """
 
 
-def corpus(s):
-    out = []
-    for i in s["items"]:
-        label = i.get("source_name") or i.get("source") or "未知来源"
-        if i.get("source_type") == "twitter":
-            label = "推文/" + label
-        out.append(
-            f'{i["ref"]} | 报道日期 {i["date"] or "不明（不得猜测日期）"} | {label} | {i["material"]} | {i["title"]}\n摘要：{i["summary"]}\n缓存正文：{i["body"]}'
-        )
-    return "\n\n".join(out)
+MATERIALS = ("全文", "摘要", "仅标题")
+
+
+def corpus_item(i):
+    label = i.get("source_name") or i.get("source") or "未知来源"
+    if i.get("source_type") == "twitter":
+        label = "推文/" + label
+    return f'{i["ref"]} | 报道日期 {i["date"] or "不明（不得猜测日期）"} | {label} | {i["material"]} | {i["title"]}\n摘要：{i["summary"]}\n缓存正文：{i["body"]}'
+
+
+def scope_line(start, end, count, materials):
+    return f'\n区间{start}至{end}，共{count}条；材料边界{js(materials)}。'
+
+
+def preference_block(s):
+    return "\n历史偏好（非本期）：" + js(s["preferences"]) + "\n本期全部材料：\n"
 
 
 def draft_prompt(s):
     counts = {
         k: sum(i["material"] == k for i in s["items"])
-        for k in ("全文", "摘要", "仅标题")
+        for k in MATERIALS
     }
     return (
         POLICY.replace("N0001", s["items"][0]["ref"])
-        + f'\n区间{s["start"]}至{s["end"]}，共{len(s["items"])}条；材料边界{js(counts)}。\n历史偏好（非本期）：'
-        + js(s["preferences"])
-        + "\n本期全部材料：\n"
-        + corpus(s)
+        + scope_line(s["start"], s["end"], len(s["items"]), counts)
+        + preference_block(s)
+        + "\n\n".join(corpus_item(i) for i in s["items"])
     )
 
 
@@ -247,7 +253,15 @@ def public_scope(scope):
     return {k: v for k, v in scope.items() if k != "excluded_ids"}
 
 
+def job_summary(snapshot):
+    return {
+        "item_count": len(snapshot["items"]), "start_date": snapshot["start"], "end_date": snapshot["end"],
+        "scope": public_scope(snapshot["scope"]) if snapshot.get("scope") else None,
+    }
+
+
 MAX_INPUT_BYTES = 2 * 1024 * 1024
+PREFLIGHT_RESERVE = 4096
 PREVIEW_TTL = 15 * 60
 
 
@@ -301,15 +315,35 @@ def capture_config(settings, feature="summaries"):
 
 
 def clean_for_runtime(s, config, today=None):
-    def fits(candidate):
-        sizes = input_budget(candidate, config)
-        return (
-            sizes["generation_bytes"]
-            <= MAX_INPUT_BYTES - 4096
-        )
+    limit = MAX_INPUT_BYTES - PREFLIGHT_RESERVE
 
-    result = selection.clean_snapshot(s, config["limits"], fits, today)
-    result["scope"]["input_budget"] = input_budget(result, config)
+    def string_bytes(value):
+        return len(js(value).encode()) - 2
+
+    def budget_count(candidates):
+        fixed = encoded_input_size(POLICY.replace("N0001", "") + preference_block(s), config)
+        ref_count = POLICY.count("N0001")
+        separator = string_bytes("\n\n")
+        corpus_bytes = 0
+        counts = dict.fromkeys(MATERIALS, 0)
+        first = candidates[0]
+        end = first["date"] or "日期不明"
+        for n, item in enumerate(candidates, 1):
+            if item["date"] or not first["date"]:
+                first = item
+            if item["material"] in counts:
+                counts[item["material"]] += 1
+            corpus_bytes += string_bytes(corpus_item(item)) + (separator if n > 1 else 0)
+            scope = scope_line(first["date"] or "日期不明", end, n, counts)
+            if fixed + corpus_bytes + string_bytes(scope) + ref_count * string_bytes(first["ref"]) > limit:
+                return n - 1
+        return len(candidates)
+
+    result = selection.clean_snapshot(s, config["limits"], today=today, budget_count=budget_count)
+    budget = input_budget(result, config)
+    if budget["generation_bytes"] > limit:
+        raise ValueError("summary_input_limit")
+    result["scope"]["input_budget"] = budget
     result["summary_input_hash"] = sha(result["items"])
     return result
 
@@ -473,6 +507,7 @@ class Service:
         self.runner = runner
         self.scope_getter = scope_getter
         self.lock = threading.RLock()
+        self._schema_identity = None
         self.workers = {}
         self.initial_route = str(route_getter())
 
@@ -494,6 +529,24 @@ class Service:
         finally:
             c.close()
 
+    def _ensure_schema(self, c, identity):
+        version = c.execute("PRAGMA schema_version").fetchone()[0]
+        if self._schema_identity == (identity, version):
+            return
+        with c:
+            c.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+            columns = {r["name"] for r in c.execute("PRAGMA table_info(news_summary_jobs)")}
+            if "owner_start" not in columns:
+                c.execute("ALTER TABLE news_summary_jobs ADD COLUMN owner_start TEXT NOT NULL DEFAULT ''")
+            if "public_summary_json" not in columns:
+                c.execute("ALTER TABLE news_summary_jobs ADD COLUMN public_summary_json TEXT")
+            for row in c.execute("SELECT id,snapshot_json FROM news_summary_jobs WHERE public_summary_json IS NULL"):
+                c.execute("UPDATE news_summary_jobs SET public_summary_json=? WHERE id=?",
+                          (js(job_summary(json.loads(row["snapshot_json"]))), row["id"]))
+            c.execute("INSERT OR IGNORE INTO news_summary_meta(key,value) VALUES('database_uid',?)", (uuid.uuid4().hex,))
+            version = c.execute("PRAGMA schema_version").fetchone()[0]
+        self._schema_identity = (identity, version)
+
     def context(self):
         if str(self.route_getter()) != self.initial_route:
             raise ValueError("summary_database_changed")
@@ -502,19 +555,9 @@ class Service:
         with self.lock:
             c = self.connection(path)
             try:
-                c.executescript(SCHEMA)
-                if "owner_start" not in {
-                    r["name"] for r in c.execute("PRAGMA table_info(news_summary_jobs)")
-                }:
-                    with c:
-                        c.execute(
-                            "ALTER TABLE news_summary_jobs ADD COLUMN owner_start TEXT NOT NULL DEFAULT ''"
-                        )
-                with c:
-                    c.execute(
-                        "INSERT OR IGNORE INTO news_summary_meta(key,value) VALUES('database_uid',?)",
-                        (uuid.uuid4().hex,),
-                    )
+                if fingerprint(path) != identity:
+                    raise ValueError("summary_database_changed")
+                self._ensure_schema(c, identity)
                 uid = c.execute(
                     "SELECT value FROM news_summary_meta WHERE key='database_uid'"
                 ).fetchone()[0]
@@ -522,15 +565,9 @@ class Service:
                 for r in c.execute(
                     "SELECT id,owner_pid,owner_start,database_token FROM news_summary_jobs WHERE status IN ('pending','generating','checking')"
                 ).fetchall():
-                    if r["database_token"] != token:
-                        with c:
-                            c.execute(
-                                "UPDATE news_summary_jobs SET status='failed',error='summary_database_changed',updated_at=? WHERE id=?",
-                                (now(), r["id"]),
-                            )
-                        continue
+                    changed = r["database_token"] != token
                     live = r["id"] in self.workers
-                    if not live and r["owner_pid"] != os.getpid():
+                    if not changed and not live and r["owner_pid"] != os.getpid():
                         try:
                             os.kill(r["owner_pid"], 0)
                             live = (
@@ -541,11 +578,12 @@ class Service:
                             pass
                         except PermissionError:
                             live = True
-                    if not live:
+                    if changed or not live:
                         with c:
                             c.execute(
-                                "UPDATE news_summary_jobs SET status='failed',error='summary_interrupted',updated_at=? WHERE id=?",
-                                (now(), r["id"]),
+                                """UPDATE news_summary_jobs SET status='failed',error=?,updated_at=? WHERE id=?
+                                   AND status IN ('pending','generating','checking')""",
+                                ("summary_database_changed" if changed else "summary_interrupted", now(), r["id"]),
                             )
                 if fingerprint(path) != identity:
                     raise ValueError("summary_database_changed")
@@ -553,29 +591,35 @@ class Service:
                 c.close()
         return path, identity, token
 
-    def public_job(self, row):
-        if not row:
+    def public_job(self, c, clause, args=()):
+        row = c.execute("""SELECT id,status,cancel_requested,error,diagnostic_json,created_at,database_token,public_summary_json
+                           FROM news_summary_jobs """ + clause, args).fetchone()
+        if row is None:
             return None
-        d = dict(row)
-        s = json.loads(d["snapshot_json"])
+        if row["public_summary_json"] is None:
+            snapshot = c.execute("SELECT snapshot_json FROM news_summary_jobs WHERE id=?", (row["id"],)).fetchone()
+            summary = job_summary(json.loads(snapshot[0]))
+        else:
+            summary = json.loads(row["public_summary_json"])
         return {
-            "id": d["id"],
-            "status": d["status"],
-            "cancel_requested": bool(d["cancel_requested"]),
-            "error": d["error"],
-            "diagnostic": public_diagnostic(d.get("diagnostic_json", "{}")),
+            "id": row["id"],
+            "status": row["status"],
+            "cancel_requested": bool(row["cancel_requested"]),
+            "error": row["error"],
+            "diagnostic": public_diagnostic(row["diagnostic_json"]),
             "message": (
-                ERRORS.get(d["error"], "执行失败；未标记本批已读。")
-                if d["error"]
+                ERRORS.get(row["error"], "执行失败；未标记本批已读。")
+                if row["error"]
                 else ""
             ),
-            "created_at": d["created_at"],
-            "item_count": len(s["items"]),
-            "start_date": s["start"],
-            "end_date": s["end"],
-            "database_token": d["database_token"],
-            "scope": public_scope(s["scope"]) if s.get("scope") else None,
+            "created_at": row["created_at"],
+            "database_token": row["database_token"],
+            **summary,
         }
+
+    def existing_or_active_job(self, c, request_id):
+        return (self.public_job(c, "WHERE request_id=?", (request_id,)) or
+                self.public_job(c, "WHERE status IN ('pending','generating','checking')"))
 
     @staticmethod
     def request_id(value):
@@ -613,15 +657,10 @@ class Service:
                     "DELETE FROM news_summary_previews WHERE expires_at<=?",
                     (time.time(),),
                 )
-                existing = c.execute(
-                    "SELECT * FROM news_summary_jobs WHERE request_id=?", (request_id,)
-                ).fetchone()
-                active = c.execute(
-                    "SELECT * FROM news_summary_jobs WHERE status IN ('pending','generating','checking')"
-                ).fetchone()
-                if existing or active:
+                job = self.existing_or_active_job(c, request_id)
+                if job:
                     c.commit()
-                    return {"job": self.public_job(existing or active)}
+                    return {"job": job}
                 row = c.execute(
                     "SELECT * FROM news_summary_previews WHERE request_id=?",
                     (request_id,),
@@ -716,15 +755,10 @@ class Service:
             c = self.connection(path)
             try:
                 c.execute("BEGIN IMMEDIATE")
-                existing = c.execute(
-                    "SELECT * FROM news_summary_jobs WHERE request_id=?", (request_id,)
-                ).fetchone()
-                active = c.execute(
-                    "SELECT * FROM news_summary_jobs WHERE status IN ('pending','generating','checking')"
-                ).fetchone()
-                if existing or active:
+                job = self.existing_or_active_job(c, request_id)
+                if job:
                     c.rollback()
-                    return self.public_job(existing or active), False
+                    return job, False
                 row = c.execute(
                     "SELECT * FROM news_summary_previews WHERE id=? AND request_id=?",
                     (preview_id, request_id),
@@ -752,18 +786,19 @@ class Service:
                 route, ts = row["route_key"], now()
                 c.execute(
                     """INSERT INTO news_summary_jobs(id,request_id,database_token,status,owner_pid,owner_start,
- snapshot_json,config_json,route_key,created_at,updated_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?)""",
+ snapshot_json,config_json,route_key,created_at,updated_at,public_summary_json) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?)""",
                     (
                         job_id,
                         request_id,
                         current,
                         os.getpid(),
                         process_start(os.getpid()),
-                        js(s),
-                        js(config),
+                        row["snapshot_json"],
+                        row["config_json"],
                         route,
                         ts,
                         ts,
+                        js(job_summary(s)),
                     ),
                 )
                 c.execute("DELETE FROM news_summary_previews WHERE id=?", (preview_id,))
@@ -776,14 +811,7 @@ class Service:
                 )
                 self.workers[job_id] = (event, worker)
                 worker.start()
-                return (
-                    self.public_job(
-                        c.execute(
-                            "SELECT * FROM news_summary_jobs WHERE id=?", (job_id,)
-                        ).fetchone()
-                    ),
-                    True,
-                )
+                return self.public_job(c, "WHERE id=?", (job_id,)), True
             except Exception:
                 c.rollback()
                 raise
@@ -954,7 +982,7 @@ class Service:
             c = self.connection(path)
             try:
                 row = c.execute(
-                    "SELECT * FROM news_summary_jobs WHERE id=?", (job_id,)
+                    "SELECT status FROM news_summary_jobs WHERE id=?", (job_id,)
                 ).fetchone()
                 if not row:
                     return None
@@ -966,11 +994,7 @@ class Service:
                             "UPDATE news_summary_jobs SET cancel_requested=1,updated_at=? WHERE id=?",
                             (now(), job_id),
                         )
-                return self.public_job(
-                    c.execute(
-                        "SELECT * FROM news_summary_jobs WHERE id=?", (job_id,)
-                    ).fetchone()
-                )
+                return self.public_job(c, "WHERE id=?", (job_id,))
             finally:
                 c.close()
 
@@ -1031,19 +1055,13 @@ class Service:
                 "FROM news_summaries" + where + " ORDER BY created_at DESC,id DESC LIMIT 50 OFFSET ?",
                 [*args, offset],
             ).fetchall()
-            active = c.execute(
-                "SELECT * FROM news_summary_jobs WHERE status IN ('pending','generating','checking') ORDER BY created_at DESC LIMIT 1"
-            ).fetchone()
-            latest = c.execute(
-                "SELECT * FROM news_summary_jobs ORDER BY created_at DESC,id DESC LIMIT 1"
-            ).fetchone()
             return {
                 "database_token": token,
                 "items": [dict(r) for r in rows],
                 "total": c.execute("SELECT count(*) FROM news_summaries" + where, args).fetchone()[0],
                 "archive_total": c.execute("SELECT count(*) FROM news_summaries").fetchone()[0],
-                "active": self.public_job(active),
-                "latest_job": self.public_job(latest),
+                "active": self.public_job(c, "WHERE status IN ('pending','generating','checking')"),
+                "latest_job": self.public_job(c, "ORDER BY created_at DESC,id DESC LIMIT 1"),
             }
         finally:
             c.close()
@@ -1072,10 +1090,6 @@ class Service:
         path, _, _ = self.context()
         c = self.connection(path)
         try:
-            return self.public_job(
-                c.execute(
-                    "SELECT * FROM news_summary_jobs WHERE id=?", (job_id,)
-                ).fetchone()
-            )
+            return self.public_job(c, "WHERE id=?", (job_id,))
         finally:
             c.close()

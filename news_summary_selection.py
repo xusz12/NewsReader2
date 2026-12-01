@@ -43,7 +43,7 @@ def window(items, options, today=None):
     return start.isoformat(), anchor.isoformat(), fallback
 
 
-def clean_snapshot(snapshot, options=None, fits=lambda s: True, today=None):
+def clean_snapshot(snapshot, options=None, fits=None, today=None, *, budget_count=None):
     """Keep newest dated rows first, undated last, shrink oldest whole rows.
 
     fits receives the complete proposed model snapshot (including preferences).
@@ -89,13 +89,15 @@ def clean_snapshot(snapshot, options=None, fits=lambda s: True, today=None):
 
     # Encoded prompts grow monotonically as whole records are added; no single
     # title/summary/body truncation, deduplication or semantic filtering.
-    low, high = 0, len(candidates)
-    while low < high:
-        n = (low + high + 1) // 2
-        if fits(proposed(n)):
-            low = n
-        else:
-            high = n - 1
+    low = budget_count(candidates) if budget_count else len(candidates)
+    if fits:
+        low, high = 0, low
+        while low < high:
+            n = (low + high + 1) // 2
+            if fits(proposed(n)):
+                low = n
+            else:
+                high = n - 1
     if not low:
         raise ValueError("summary_input_limit")
     result = proposed(low)
