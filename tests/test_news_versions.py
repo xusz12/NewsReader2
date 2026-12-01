@@ -35,11 +35,13 @@ def seed_cache(conn, body='Old original body.', translated='旧版本正文。')
 
 
 @pytest.mark.parametrize('title', ['Markets rise 2%', 'Investors welcome the deal', 'The “deal” & markets', 'Other section description'])
-def test_changed_title_and_publication_time_keep_url_id_state_and_cache(service, title):
+@pytest.mark.parametrize('later,done', [('later', None), (None, 'done')])
+def test_changed_title_and_publication_time_keep_url_id_state_and_cache(service, title, later, done):
     ident = collect(service,'Markets rise 1%')
     assert ident == hashlib.sha256(collection.canonical_url(URL).encode()).hexdigest()
     with closing(service.connect()) as conn, conn:
-        conn.execute("INSERT INTO item_state(item_id,read_at,important_at,read_later_at,read_later_done_at,favorite_at,updated_at) VALUES (?,'read','important','later','done','favorite','old')", (ident,))
+        conn.execute("""INSERT INTO item_state(item_id,read_at,important_at,read_later_at,read_later_done_at,favorite_at,updated_at)
+                        VALUES (?,'read','important',?,?,'favorite','old')""", (ident, later, done))
         seed_cache(conn)
     tables = ('items','item_state','article_details','article_ai','topic_ingestions')
     before = {t:[tuple(r) for r in query(service,'SELECT * FROM '+t)] for t in tables}

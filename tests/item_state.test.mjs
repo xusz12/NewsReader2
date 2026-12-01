@@ -305,3 +305,45 @@ test('completion reports persistence failure to bulk callers and settle waits fo
   requests[1].resolve({ read_later_at: null, read_later_done_at: 'done' });
   assert.equal(await saved, true);
 });
+
+test('a long reading session releases saved versions and protects pending or unsynchronized rows', async () => {
+  const unread = new Set(['unseen-copy']);
+  const item = id => ({ id, read_at: null });
+  let release;
+  const queue = new ItemStateQueue({
+    save: id => id === 'pending' ? new Promise(resolve => { release = resolve; }) : Promise.resolve({read_at:'saved'}),
+    onChange() {}, onSaved() {}, onError: assert.fail,
+    loadedUnreadIds: () => unread,
+  });
+  const pending = queue.set(item('pending'), 'read', true);
+  await queue.set(item('unseen-copy'), 'read', true);
+  for (let n = 0; n < 2000; n++) await queue.set(item(String(n)), 'read', true);
+  assert.ok(queue.changes.size < 128);
+  assert.ok(queue.changes.has('unseen-copy') && queue.changes.has('pending'));
+  assert.equal(queue.reconcile('unseen-copy', {read_at:null}, queue.version).read_at, 'saved');
+  unread.clear();
+  release({read_at:'saved'});
+  await pending;
+  for (let n = 2000; n < 2140; n++) await queue.set(item(String(n)), 'read', true);
+  assert.ok(!queue.changes.has('unseen-copy') && !queue.changes.has('pending'));
+});
+
+test('out-of-order readers keep saved fields until the oldest response has applied', async () => {
+  const queue = new ItemStateQueue({
+    save: async () => ({read_at:'saved', favorite_at:'star'}),
+    onChange() {}, onSaved() {}, onError: assert.fail,
+  });
+  const staleList = queue.beginRead(), staleDetail = queue.beginRead();
+  for (let n = 0; n < 2000; n++) await queue.set({id:String(n)}, 'favorite', true);
+  const currentList = queue.beginRead();
+  currentList.reconcile({id:'0', read_at:'saved', favorite_at:'star'});
+  currentList.finish();
+  for (const reader of [staleDetail, staleList]) {
+    const stale = reader.reconcile({id:'0', read_at:null, favorite_at:null});
+    assert.equal(stale.read_at, 'saved');
+    assert.equal(stale.favorite_at, 'star');
+    reader.finish();
+  }
+  assert.equal(queue.changes.size, 0);
+  assert.equal(queue.readers.size, 0);
+});

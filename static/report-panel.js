@@ -42,8 +42,8 @@ function escapeMarkdownText(value) {
     .replace(/^( *\d+)([.)])(?=\s)/gm, "$1\\$2");
 }
 export class ReportPanel {
-  constructor({isVisible, enterReader, exitReader, selects, onRead, onViewChange, openArticle, closeArticle, cardAction, toggleState, markRead, stateVersion, reconcileItem}) {
-    Object.assign(this, {isVisible, enterReader, exitReader, selects, onRead, onViewChange, openArticle, closeArticle, cardAction, toggleState, markRead, stateVersion, reconcileItem});
+  constructor({isVisible, enterReader, exitReader, selects, onRead, onViewChange, openArticle, closeArticle, cardAction, toggleState, markRead, beginStateRead}) {
+    Object.assign(this, {isVisible, enterReader, exitReader, selects, onRead, onViewChange, openArticle, closeArticle, cardAction, toggleState, markRead, beginStateRead});
     this.reading = false;
     this.kind = "daily"; this.entries = []; this.selected = ""; this.token = "";
     this.listSequence = 0; this.detailSequence = 0; this.details = null;
@@ -292,7 +292,6 @@ export class ReportPanel {
   }
   async select(id, mobile=false, quiet=false) {
     const sequence = ++this.detailSequence, token = this.token;
-    const version = this.stateVersion();
     if (!quiet) {this.reading = false; this.closeArticle(); this.onViewChange();}
     const changed = this.selected !== id;
     this.selected = id;
@@ -300,11 +299,12 @@ export class ReportPanel {
     if (!quiet) {this.details = null; this.renderDetail(true);}
     if (changed) $("#reportScrollArea").scrollTop = 0;
     if (mobile) this.enterReader();
+    const stateRead = this.beginStateRead();
     try {
       const data = await api(`/api/reports/${encodeURIComponent(id)}`);
       if (sequence !== this.detailSequence || this.selected !== id || token !== this.token) return;
       if (data.database_token !== token) {this.selected = ""; this.details = null; return this.load();}
-      for (const item of Object.values(data.report.source_items || {})) this.reconcileItem(item, version);
+      for (const item of Object.values(data.report.source_items || {})) stateRead.reconcile(item);
       this.details = this.reconcileReadCompletion(data.report);
       if (mobile) {
         const key = this.groupKey(data.report); this.expandedGroups.set(this.kind+":"+key,true);
@@ -315,7 +315,7 @@ export class ReportPanel {
     } catch (error) {
       if (sequence !== this.detailSequence) return;
       this.content.innerHTML = '<div class="reader-empty"><h2>报告读取失败</h2><button class="btn-secondary" type="button" data-report-reload>重试</button></div>';
-    }
+    } finally { stateRead.finish(); }
   }
   renderDetail(loading=false) {
     const report = this.details;

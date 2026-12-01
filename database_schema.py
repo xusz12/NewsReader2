@@ -71,6 +71,10 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
     if "rules_json" not in tracked_topic_cols:
         conn.execute("ALTER TABLE tracked_topics ADD COLUMN rules_json TEXT NOT NULL DEFAULT ''")
     news_versions.install_schema(conn)
+    if not conn.execute("SELECT 1 FROM news_version_migrations WHERE name='exclusive_read_later'").fetchone():
+        conn.execute("""UPDATE item_state SET read_later_done_at=NULL
+                        WHERE read_later_at IS NOT NULL AND read_later_done_at IS NOT NULL""")
+        conn.execute("INSERT INTO news_version_migrations VALUES ('exclusive_read_later')")
     x_accounts.initialize(conn)
     if not conn.execute("SELECT 1 FROM news_version_migrations WHERE name='feed_keys_v1'").fetchone():
         conn.execute("INSERT OR IGNORE INTO item_feed_keys(item_id) SELECT id FROM items WHERE id IS NOT NULL")

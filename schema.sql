@@ -83,6 +83,20 @@ CREATE TABLE IF NOT EXISTS item_state (
   updated_at TEXT NOT NULL
 );
 
+CREATE TRIGGER IF NOT EXISTS item_state_read_later_insert
+BEFORE INSERT ON item_state
+WHEN NEW.read_later_at IS NOT NULL AND NEW.read_later_done_at IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT, 'conflicting_read_later_state');
+END;
+
+CREATE TRIGGER IF NOT EXISTS item_state_read_later_update
+BEFORE UPDATE OF read_later_at, read_later_done_at ON item_state
+WHEN NEW.read_later_at IS NOT NULL AND NEW.read_later_done_at IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT, 'conflicting_read_later_state');
+END;
+
 CREATE TABLE IF NOT EXISTS detail_jobs (
   url TEXT PRIMARY KEY,
   item_id TEXT,
@@ -466,6 +480,7 @@ CREATE INDEX IF NOT EXISTS idx_classification_queue ON item_classifications(stat
 CREATE INDEX IF NOT EXISTS idx_classification_category ON item_classifications(category,status);
 CREATE INDEX IF NOT EXISTS idx_classification_status_revision
   ON item_classifications(status,updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_classification_revision ON item_classifications(updated_at);
 
 -- Only the current classification batch is retained; successful library history
 -- stays in item_classifications and is not part of the next batch's progress.

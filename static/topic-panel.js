@@ -19,8 +19,8 @@ const definitionFields = d => field("name","主题名称",d.name,120)+field("def
 const timelineIcon = '<svg class="section-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l3 2"/></svg>';
 
 export class TopicPanel {
-  constructor({ isVisible, enterReader, onViewChange, onUpdatesChanged, openArticle, closeArticle, cardAction, toggleState, markRead, stateVersion, reconcileItem }) {
-    Object.assign(this, { isVisible, enterReader, onViewChange, onUpdatesChanged, openArticle, closeArticle, cardAction, toggleState, markRead, stateVersion, reconcileItem });
+  constructor({ isVisible, enterReader, onViewChange, onUpdatesChanged, openArticle, closeArticle, cardAction, toggleState, markRead, beginStateRead }) {
+    Object.assign(this, { isVisible, enterReader, onViewChange, onUpdatesChanged, openArticle, closeArticle, cardAction, toggleState, markRead, beginStateRead });
     this.entries = []; this.selected = ""; this.listSelected = ""; this.showDefinition = false; this.data = null; this.page = "topic"; this.reading = false;
     this.drafts = new Map(); this.draftBases = new Map(); this.expandedTimelines = new Set(); this.draftChanges = new Set(); this.query = ""; this.requestId = ""; this.node = ""; this.filter = "";
     this.chatDrafts = new Map(); this.chatRequests = new Map(); this.chatErrors = new Map(); this.draftExpanded = new Set();
@@ -197,7 +197,6 @@ export class TopicPanel {
   async fetchDetail({ quiet = false, append = false, forceRender = false } = {}) {
     if (!this.selected) return;
     const id = this.selected, sequence = ++this.detailSequence;
-    const stateVersion = this.stateVersion();
     const loaded = this.data?.items.length || 0;
     const requested = Math.max(40, loaded + (append ? 40 : 0));
     const url = "/api/topics/" + encodeURIComponent(id) + "?";
@@ -205,6 +204,7 @@ export class TopicPanel {
     if (this.filter) params.set("node", this.filter);
     if (append) params.set("offset", loaded);
     else if (quiet) params.set("limit", Math.min(400, requested));
+    const stateRead = this.beginStateRead();
     try {
       let data = await api(url + params);
       if (sequence !== this.detailSequence || id !== this.selected) return;
@@ -225,9 +225,9 @@ export class TopicPanel {
         data.items.push(...next.items);data.has_more=next.has_more;
       }
       if (sequence !== this.detailSequence || id !== this.selected) return;
-      for (const item of data.items) this.reconcileItem(item, stateVersion);
+      for (const item of data.items) stateRead.reconcile(item);
       const previous = this.data, oldPage = this.page;
-      const unread = new Set(data.unread_ids.filter(id => !this.reconcileItem({id, read_at:null}, stateVersion).read_at));
+      const unread = new Set(data.unread_ids.filter(id => !stateRead.reconcile({id, read_at:null}).read_at));
       for (const item of data.items) {
         if (item.available && !item.read_at) unread.add(item.id);
         else unread.delete(item.id);
@@ -252,7 +252,7 @@ export class TopicPanel {
         this.filter = ""; this.node = ""; await this.fetchDetail({quiet}); return;
       }
       if (!quiet || !this.data) this.content.innerHTML = '<div class="list-message" role="alert">' + e(errorText(error)) + '<button class="btn-secondary" type="button" data-topic-action="retry-detail">重试</button></div>';
-    } finally { this.schedule(); }
+    } finally { stateRead.finish(); this.schedule(); }
   }
   canMarkViewed(data = this.data) {
     return data && data.topic.id === this.selected && this.isVisible() && !document.hidden && !this.reading && this.page === "topic" &&

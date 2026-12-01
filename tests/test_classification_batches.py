@@ -38,6 +38,9 @@ def test_stable_progress_can_be_polled_while_another_connection_owns_the_write_l
             conn.set_trace_callback(None)
         assert writer.in_transaction
     assert not any(sql.lstrip().upper().startswith(('BEGIN IMMEDIATE', 'INSERT', 'UPDATE', 'DELETE')) for sql in statements)
+    revision_query = next(sql for sql in statements if "MAX(updated_at)" in sql and "WHERE" not in sql)
+    plan = conn.execute("EXPLAIN QUERY PLAN " + revision_query).fetchall()
+    assert any("USING COVERING INDEX idx_classification_revision" in row[3] for row in plan)
     nc.finish(conn, job, nc.parse_response(response()))
     queue(conn, 'three')
     current = nc.status(conn)['batch']

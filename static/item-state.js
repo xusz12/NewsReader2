@@ -1,4 +1,5 @@
 const fieldsFor = flag => flag === "read_later" ? ["read_later_at", "read_later_done_at"] : [`${flag}_at`];
+const pruneInterval = 128;
 
 // Batch read writes across articles without delaying their optimistic UI state.
 // ItemStateQueue serializes other flag changes behind that item's save.
@@ -43,11 +44,14 @@ export class ReadBatchWriter {
 // Keep clicks responsive while serializing writes to each article. A newer click
 // remains visible even when an older request succeeds or fails out of date.
 export class ItemStateQueue {
-  constructor({ save, onChange, onSaved, onError }) {
-    Object.assign(this, { save, onChange, onSaved, onError });
+  constructor({ save, onChange, onSaved, onError, loadedUnreadIds = () => new Set() }) {
+    Object.assign(this, { save, onChange, onSaved, onError, loadedUnreadIds });
     this.pending = new Map();
     this.changes = new Map();
+    this.readers = new Set();
     this.version = 0;
+    this.coveredVersion = 0;
+    this.nextPruneSize = pruneInterval;
   }
 
   has(id, flag) { return this.pending.get(id)?.desired.has(flag) || false; }
@@ -56,6 +60,33 @@ export class ItemStateQueue {
   settle() {
     return Promise.all([...this.pending.values()].map(queue =>
       new Promise(resolve => queue.waiters.push({ resolve }))));
+  }
+
+  beginRead() {
+    const version = this.version;
+    const reader = {
+      version,
+      reconcile: (item, id = item.id) => this.reconcile(id, item, version),
+      finish: () => {
+        this.readers.delete(reader);
+        this.prune(version, true);
+      },
+    };
+    this.readers.add(reader);
+    return reader;
+  }
+
+  prune(coveredVersion, readFinished = false) {
+    this.coveredVersion = Math.max(this.coveredVersion, coveredVersion);
+    if (this.changes.size < (readFinished ? pruneInterval : this.nextPruneSize)) return;
+    let through = this.coveredVersion;
+    for (const reader of this.readers) through = Math.min(through, reader.version);
+    const unread = this.loadedUnreadIds();
+    for (const [id, fields] of this.changes) {
+      if (this.pending.has(id) || (fields.get("read_at")?.value && unread.has(id))) continue;
+      if ([...fields.values()].every(change => change.version <= through)) this.changes.delete(id);
+    }
+    this.nextPruneSize = this.changes.size + pruneInterval;
   }
 
   // Responses that began before a click (or while its save was pending) must
@@ -143,6 +174,7 @@ export class ItemStateQueue {
       else if (Object.keys(saved).length) this.onSaved(id, saved);
     }
     this.pending.delete(id);
+    this.prune(this.version);
     for (const { resolve, flag, patch } of queue.waiters)
       resolve(!flag || fieldsFor(flag).every(field => !!queue.confirmed[field] === !!patch[field]));
   }

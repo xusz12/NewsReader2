@@ -21,8 +21,8 @@ export function scopeText(scope) {
 }
 
 export class SummaryPanel {
-  constructor({ isVisible, enterReader, openSettings, onCompleted, onViewChange, openArticle, closeArticle, cardAction, toggleState, stateVersion, reconcileItem }) {
-    Object.assign(this, { isVisible, enterReader, openSettings, onCompleted, onViewChange, openArticle, closeArticle, cardAction, toggleState, stateVersion, reconcileItem });
+  constructor({ isVisible, enterReader, openSettings, onCompleted, onViewChange, openArticle, closeArticle, cardAction, toggleState, beginStateRead }) {
+    Object.assign(this, { isVisible, enterReader, openSettings, onCompleted, onViewChange, openArticle, closeArticle, cardAction, toggleState, beginStateRead });
     this.reading = false;
     this.entries = []; this.total = 0; this.query = "";
     this.token = ""; this.selected = ""; this.revision = 0; this.listSequence = 0; this.detailSequence = 0; this.scopeSequence = 0;
@@ -159,24 +159,25 @@ export class SummaryPanel {
     if (this.entries.length < this.total) $("#summaryCardList").insertAdjacentHTML("beforeend", '<li class="load-more-row"><button class="btn-secondary" id="moreSummariesBtn" type="button">加载更多总结</button></li>');
   }
   async select(id, mobile = false) {
-    const sequence = ++this.detailSequence, token = this.token, stateVersion = this.stateVersion();
+    const sequence = ++this.detailSequence, token = this.token;
     this.reading = false; this.closeArticle(); this.onViewChange();
     this.selected = id; this.detail = null; this.renderList(); this.controls();
     if (mobile) this.enterReader();
     $("#summaryContent").innerHTML = '<div class="list-message" role="status">正在读取报告…</div>';
     $("#summaryToolbarTitle").textContent = "正在读取报告…";
+    const stateRead = this.beginStateRead();
     try {
       const data = await api(`/api/news-summaries/${encodeURIComponent(id)}`);
       if (sequence !== this.detailSequence || token !== this.token) return;
       if (data.summary.database_token !== token) { await this.load(); return; }
-      for (const item of Object.values(data.summary.source_items || {})) this.reconcileItem(item, stateVersion);
+      for (const item of Object.values(data.summary.source_items || {})) stateRead.reconcile(item);
       this.detail = data.summary; this.renderDetail(); this.controls();
       $("#summaryScrollArea").scrollTop = 0;
     } catch (error) {
       if (sequence !== this.detailSequence || token !== this.token) return;
       $("#summaryToolbarTitle").textContent = "报告读取失败";
       $("#summaryContent").innerHTML = `<div class="list-message error-state">${e(errorText(error))}<button class="btn-secondary" id="retrySummaryDetailBtn" type="button">重新读取报告</button></div>`;
-    }
+    } finally { stateRead.finish(); }
   }
   renderDetail() {
     const s = this.detail, scope = s.validation?.scope, sources = s.sources || [];

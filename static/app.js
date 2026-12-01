@@ -98,6 +98,14 @@ const readWrites = new ReadBatchWriter(ids =>
   api("/api/news/mark-read-by-ids", { method: "POST", body: { item_ids: ids } }));
 const readOperations = new Map();
 const stateWrites = new ItemStateQueue({
+  loadedUnreadIds: () => {
+    const unread = new Set(topics.data?.unread_ids);
+    for (const items of [state.items, [state.selected], topics.data?.items || [],
+      Object.values(reports.details?.source_items || {}), Object.values(summaries.detail?.source_items || {})]) {
+      for (const item of items) if (item && !item.read_at) unread.add(item.id);
+    }
+    return unread;
+  },
   save: (id, body) => body.read === true && Object.keys(body).length === 1
     ? readWrites.add(id)
     : api(`/api/news/${encodeURIComponent(id)}/state`, { method: "PATCH", body }),
@@ -130,6 +138,7 @@ const stateWrites = new ItemStateQueue({
   },
   onError: error => { toast(errorText(error)); refreshBadges(); },
 });
+const beginStateRead = () => stateWrites.beginRead();
 const upstreamErrors = new UpstreamErrors({
   onBadgeChange: renderIndexStatus,
   onClassificationRefresh: () => classification.refresh(),
@@ -377,8 +386,7 @@ const summaries = new SummaryPanel({
     readerHighlights.hide(); agent.suspend();
   },
   cardAction, toggleState,
-  stateVersion: () => stateWrites.version,
-  reconcileItem: (item, version) => stateWrites.reconcile(item.id,item,version),
+  beginStateRead,
   openSettings: () => settings.show("catchup"),
   onCompleted: () => {
     refreshBadges();
@@ -401,8 +409,7 @@ const topics = new TopicPanel({
     const item = topics.data?.items.find(row => row.id === id) || state.items.find(row => row.id === id) || {id};
     return item.read_at ? true : setReadState(item, true, true);
   })).then(saved => saved.every(Boolean)),
-  stateVersion: () => stateWrites.version,
-  reconcileItem: (item, version) => stateWrites.reconcile(item.id, item, version),
+  beginStateRead,
   closeArticle: () => {
     rememberReader();
     clearTimeout(detailTimer);
@@ -426,8 +433,7 @@ const reports = new ReportPanel({
   },
   cardAction, toggleState,
   markRead: items => Promise.all(items.map(item=>setReadState(item,true,true))).then(saved=>saved.every(Boolean)),
-  stateVersion: () => stateWrites.version,
-  reconcileItem: (item, version) => stateWrites.reconcile(item.id,item,version),
+  beginStateRead,
 });
 $("#topicReaderBackBtn").onclick = () => state.collection === "reports" ? reports.returnFromArticle() : state.collection === "summaries" ? summaries.returnFromArticle() : topics.returnFromArticle();
 function mountReportReader(report, rendered = false) {
@@ -713,7 +719,6 @@ async function loadFeed(append = false) {
   requestController?.abort();
   requestController = new AbortController();
   const sequence = ++state.sequence;
-  const stateVersion = stateWrites.version;
   const countsSnapshot = countSnapshot();
   const scope = filterCountScope();
   const previewKey = new URLSearchParams(feedParams()).toString();
@@ -750,11 +755,12 @@ async function loadFeed(append = false) {
     params.set("cursor_published_at", state.cursor.published_at);
     params.set("cursor_id", state.cursor.id);
   }
+  const stateRead = beginStateRead();
   try {
     const data = await api(`/api/${state.query ? "search" : "news"}?${params}`, { signal: requestController.signal });
     if (sequence !== state.sequence) return;
     state.batch = data.batch;
-    for (const item of data.items) stateWrites.reconcile(item.id, item, stateVersion);
+    for (const item of data.items) stateRead.reconcile(item);
     if (!append) state.items = [];
     const known = new Set(state.items.map((item) => item.id));
     state.items.push(...data.items.filter((item) => !known.has(item.id)));
@@ -801,7 +807,7 @@ async function loadFeed(append = false) {
     $("#feedCardList").append(node);
     indexStatus.connectionFailed = true;
     renderIndexStatus();
-  }
+  } finally { stateRead.finish(); }
 }
 async function searchNews(sequence, signal, params = feedParams()) {
   const matches = [];
@@ -1290,16 +1296,16 @@ async function selectNews(item, mobile = true, openedByUser = false, { skipRemem
   state.bodyMode = view?.mode || "translated";
   const sequence = ++state.detailSequence;
   const requestSequence = ++state.detailRequestSequence;
-  const stateVersion = stateWrites.version;
   renderFeed();
   renderReader();
   $("#detailScrollArea").scrollTop = 0;
   agent.select(item, null, { navigating: !!notificationAgent });
   if (mobile) enterReader();
+  const stateRead = beginStateRead();
   try {
     const data = await api(`/api/news/${encodeURIComponent(item.id)}/detail?view=reader`);
     if (sequence !== state.detailSequence || requestSequence !== state.detailRequestSequence || !navigationCurrent()) return false;
-    stateWrites.reconcile(item.id, data, stateVersion);
+    stateRead.reconcile(data, item.id);
     state.detail = data;
     updateDetailItem(item, data);
     renderReader();
@@ -1331,7 +1337,7 @@ async function selectNews(item, mobile = true, openedByUser = false, { skipRemem
     $("#retryReaderBtn").onclick = retryNotification || (() => selectNews(item, false, openedByUser));
     if (notificationAgent) throw error;
     return false;
-  }
+  } finally { stateRead.finish(); }
 }
 function pollDetail(item, sequence) {
   if (sequence !== state.detailSequence || state.selected?.id !== item.id) return;
@@ -1342,12 +1348,12 @@ function pollDetail(item, sequence) {
   )
     return;
   detailTimer = setTimeout(async () => {
-    const stateVersion = stateWrites.version;
     const requestSequence = ++state.detailRequestSequence;
+    const stateRead = beginStateRead();
     try {
       const data = await api(`/api/news/${encodeURIComponent(item.id)}/detail?view=reader`);
       if (sequence !== state.detailSequence || requestSequence !== state.detailRequestSequence) return;
-      stateWrites.reconcile(item.id, data, stateVersion);
+      stateRead.reconcile(data, item.id);
       const changed =
         data.archived_version !== state.detail.archived_version ||
         data.detail_status !== state.detail.detail_status ||
@@ -1366,7 +1372,7 @@ function pollDetail(item, sequence) {
     } catch {
       if (sequence === state.detailSequence && requestSequence === state.detailRequestSequence)
         toast("正文状态刷新失败，可点击重新加载。");
-    }
+    } finally { stateRead.finish(); }
   }, 3000);
 }
 function readerActions() {
@@ -1517,12 +1523,12 @@ function toggleState(item, flag, force, silent = false, complete = false) {
 async function refreshStateDetail(id) {
   if (!readingArticle() || state.selected?.id !== id) return;
   const sequence = state.detailSequence;
-  const stateVersion = stateWrites.version;
   const requestSequence = ++state.detailRequestSequence;
+  const stateRead = beginStateRead();
   try {
     const payload = await api(`/api/news/${encodeURIComponent(id)}/detail?view=reader`);
     if (state.selected?.id !== id || sequence !== state.detailSequence || requestSequence !== state.detailRequestSequence || stateWrites.has(id, "read_later")) return;
-    stateWrites.reconcile(id, payload, stateVersion);
+    stateRead.reconcile(payload, id);
     const item = state.selected;
     updateDetailItem(item, payload);
     state.detail = payload;
@@ -1532,7 +1538,7 @@ async function refreshStateDetail(id) {
   } catch {
     if (state.selected?.id === id && sequence === state.detailSequence && requestSequence === state.detailRequestSequence)
       toast("标记已保存，正文状态刷新失败，可点击重新加载。");
-  }
+  } finally { stateRead.finish(); }
 }
 function updateDetailItem(item, payload) {
   const patch = { detail_ready: payload.detail_ready ?? !!payload.detail?.content, detail_status: payload.detail_status, ai_status: payload.ai_status, ai_conclusion_zh: payload.ai?.conclusion_zh || "", has_note: payload.has_note, note_count: payload.notes?.length || 0 };
@@ -1563,14 +1569,14 @@ setInterval(async () => {
   const ids = candidates.filter(item => !item.archived_version && (["pending", "running"].includes(item.detail_status) || ["pending", "running"].includes(item.ai_status) || (item.read_later_at && !item.detail_ready && !["failed", "skipped", "canceled"].includes(item.detail_status)))).slice(0, 50).map(item => item.id);
   if (!ids.length) return;
   statusRefreshing = true;
-  const stateVersion = stateWrites.version;
   const feedSequence = state.sequence;
+  const stateRead = beginStateRead();
   try {
     const data = await api(`/api/news/status?${new URLSearchParams({ ids: ids.join(","), view: "reader" })}`);
     if (feedSequence !== state.sequence) return;
     let changed = false;
     for (const row of data.items) {
-      stateWrites.reconcile(row.id, row, stateVersion);
+      stateRead.reconcile(row);
       reports.updateItemState(row.id,row);
       summaries.updateItemState(row.id,row);
       const item = state.items.find(item => item.id === row.id);
@@ -1583,7 +1589,7 @@ setInterval(async () => {
     }
     if (changed) refreshBadges();
   } catch { /* The reader reports detailed fetch failures. Retry on the next tick. */ }
-  finally { statusRefreshing = false; }
+  finally { statusRefreshing = false; stateRead.finish(); }
 }, 3000);
 function pipelineLabel(payload) {
   if (!payload) return "正在读取正文…";

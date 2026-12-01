@@ -21,6 +21,25 @@ URL = "https://example.com/original-news"
 ITEM_ID = hashlib.sha256(f"2026-05-25|{URL}".encode()).hexdigest()
 
 
+def test_read_later_migration_preserves_pending_and_blocks_conflicts(tmp_path):
+    schema = ROOT / "schema.sql"
+    with sqlite3.connect(tmp_path / "legacy.sqlite3") as conn:
+        conn.executescript(schema.read_text())
+        conn.execute("DROP TRIGGER item_state_read_later_insert")
+        conn.execute("DROP TRIGGER item_state_read_later_update")
+        insert = "INSERT INTO item_state(item_id,read_later_at,read_later_done_at,updated_at) VALUES(?,?,?,'old')"
+        conn.executemany(insert, [("both", "queued", "done"), ("done", None, "done")])
+        for _ in range(2):
+            apply_schema(conn, schema)
+            assert conn.execute("""SELECT item_id,read_later_at,read_later_done_at,updated_at
+                                   FROM item_state ORDER BY item_id""").fetchall() == [
+                ("both", "queued", None, "old"), ("done", None, "done", "old")]
+            with pytest.raises(sqlite3.IntegrityError, match="conflicting_read_later_state"):
+                conn.execute(insert, ("invalid", "queued", "done"))
+            with pytest.raises(sqlite3.IntegrityError, match="conflicting_read_later_state"):
+                conn.execute("UPDATE item_state SET read_later_at='queued' WHERE item_id='done'")
+
+
 def test_feed_keys_survive_legacy_migration_and_external_writes(tmp_path):
     path = tmp_path / "library.sqlite3"
     schema = ROOT / "schema.sql"
