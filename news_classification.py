@@ -9,7 +9,6 @@ import hashlib
 import json
 import math
 import sqlite3
-import ssl
 import threading
 import time
 import uuid
@@ -18,11 +17,11 @@ from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
-import certifi
 import decision_protocol
 import model_apis
+from https_client import urlopen
 from settings import DEFAULT_CLASSIFICATION_CONCURRENCY, classification_concurrency
 
 RULES = json.loads((Path(__file__).parent / "classification/rules.json").read_text())
@@ -309,7 +308,7 @@ def classify(title: str, key: str, model: str, *, summary="", tracked_topics=Non
     req = Request(model_apis.API_PROVIDERS[provider]["test_url"], data=body,
                   headers={**model_apis.request_headers(key, provider), "Content-Type": "application/json"})
     try:
-        with urlopen(req, timeout=45, context=ssl.create_default_context(cafile=certifi.where())) as response:
+        with urlopen(req, timeout=45) as response:
             try:
                 payload = decision_protocol.normalize_response(provider, json.load(response), questions)
             except ValueError as exc:

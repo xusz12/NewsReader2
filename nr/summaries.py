@@ -6,14 +6,12 @@ from flask import jsonify, request
 
 import news_summaries
 import reader_sources
-from feed_sources import feed_source_subkey_sql, is_bloomberg_video_url, visible_news_sql
+from feed_sources import is_bloomberg_video_url, visible_news_sql
 from nr import reading
 
 
 def news_summary_feed_scope(conn):
     """Hidden sources remain summary candidates; global videos are excluded."""
-    conn.create_function("feed_source_subkey", 4, feed_source_subkey_sql)
-    conn.create_function("is_bloomberg_video_url", 1, lambda url: int(is_bloomberg_video_url(url)))
     visible_where, visible_args = reading._build_news_where_clause("", "unread", "feed", "all")
     visible_count = conn.execute(
         "SELECT COUNT(*) FROM items LEFT JOIN item_state st ON st.item_id=items.id "

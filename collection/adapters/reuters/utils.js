@@ -343,5 +343,3 @@ export function mapArticleDetail(article, bodyText, fallbackUrl = null) {
         body: trimOrNull(bodyText),
     };
 }
-
-export const __test__ = { MIN_LIMIT, MAX_LIMIT };

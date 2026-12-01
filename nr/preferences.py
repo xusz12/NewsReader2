@@ -35,7 +35,7 @@ from feed_sources import (
 )
 from llm_client import resolve_translation_default_model
 from nr import configuration, tracked_rules
-from nr.https_client import urlopen
+from https_client import urlopen
 from secret_store import SecretStoreError, delete_secret, has_secret, read_secret, write_secret
 from settings import (
     normalize_classification,

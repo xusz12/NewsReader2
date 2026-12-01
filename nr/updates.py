@@ -20,7 +20,7 @@ from flask import jsonify, request
 
 from network_access import discover_address_candidates, service_matches, verified_remote_addresses
 from nr import preferences
-from nr.https_client import verified_context
+from https_client import verified_context
 from updater import (
     REPOSITORY_URL as UPDATE_REPOSITORY_URL,
     STATE_PATH as UPDATE_STATE_PATH,

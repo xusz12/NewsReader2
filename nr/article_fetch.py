@@ -11,13 +11,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from flask import jsonify, send_from_directory
 
 from feed_sources import is_bloomberg_video_url
 from llm_client import LLMClientError, generate_twitter_comments_summary
 from nr import database
+from https_client import urlopen
 from opencli_runtime import resolve_command as resolve_opencli_command
 
 
@@ -174,8 +175,6 @@ def _extract_twitter_article_payload(parsed: object) -> dict:
     return record if isinstance(record, dict) else {}
 
 
-_TWITTER_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
-_TWITTER_VIDEO_HOSTS = {"video.twimg.com"}
 _TWITTER_VIDEO_PATTERNS = (".mp4", ".m3u8", ".mov", "amplify_video", "ext_tw_video", "/video/")
 
 

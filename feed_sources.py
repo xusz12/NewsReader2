@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 from functools import lru_cache
 from urllib.parse import urlparse
 
@@ -251,3 +252,8 @@ def derive_source_subkey(url: str | None, source_type: str | None, source: str |
 def feed_source_subkey_sql(url: str | None, source_type: str | None, source: str | None, source_name: str | None = None) -> str:
     item = derive_source_subkey(url, source_type, source, source_name)
     return item["key"] if item else ""
+
+
+def register_feed_functions(conn: sqlite3.Connection) -> None:
+    conn.create_function("feed_source_subkey", 4, feed_source_subkey_sql, deterministic=True)
+    conn.create_function("is_bloomberg_video_url", 1, is_bloomberg_video_url, deterministic=True)

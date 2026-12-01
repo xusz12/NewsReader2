@@ -1,7 +1,7 @@
 {
-  "checked_at": "2026-11-29T11:55:14.322322+00:00",
+  "checked_at": "2026-12-01T15:23:28.636416+00:00",
   "fingerprint_version": 2,
-  "fingerprint": "2ae2ca0152e26d5d89c6cd6882bbbbc7ffb8050f734e3eaf29122e6e2e864768",
+  "fingerprint": "efd47e7e05dda9c69d867b83f98128ef39a2f70c585fc3c8a505f588169f0dae",
   "newsreader_version": "0.6.19",
   "sources": [
     {
@@ -9,19 +9,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 17.23,
+      "seconds": 17.84,
       "error": "",
       "samples": [
         {
-          "title": "Yemen war can end 'tomorrow' if Houthis come to the table, Saudi-led coalition official says",
-          "url": "https://www.reuters.com/world/middle-east/yemen-war-can-end-tomorrow-if-houthis-come-table-saudi-led-coalition-official-2026-11-29/",
-          "time": "2026-11-29 18:43:42",
+          "title": "Israel's Eisenkot closer to ousting Netanyahu after clinching key coalition deal",
+          "url": "https://www.reuters.com/world/israels-eisenkot-reaches-coalition-agreement-with-centre-right-political-party-2026-12-01/",
+          "time": "2026-12-01 20:29:53",
           "source_name": "Reuters"
         },
         {
-          "title": "At risk of losing power, Netanyahu makes unity appeal to rival Eisenkot",
-          "url": "https://www.reuters.com/world/middle-east/risk-losing-power-netanyahu-makes-long-shot-unity-appeal-rival-eisenkot-2026-11-28/",
-          "time": "2026-11-29 01:21:08",
+          "title": "Iran will soon carry out plans to counter US blockade, navy official says",
+          "url": "https://www.reuters.com/world/middle-east/iran-will-soon-carry-out-plans-counter-us-blockade-guards-navy-official-says-2026-12-01/",
+          "time": "2026-12-01 19:58:36",
           "source_name": "Reuters"
         }
       ]
@@ -31,19 +31,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 4.7,
+      "seconds": 17.62,
       "error": "",
       "samples": [
         {
-          "title": "South Korea's Lee says North Korea-China summit hard to predict, though desirable",
-          "url": "https://www.reuters.com/world/china/south-koreas-lee-says-north-korea-china-summit-hard-predict-though-desirable-2026-11-29/",
-          "time": "2026-11-29 16:24:53",
+          "title": "Hosting Kim for first state visit, China's Xi urges deeper China-North Korea ties",
+          "url": "https://www.reuters.com/world/china/north-koreas-kim-jong-un-leaves-china-visit-kcna-reports-2026-11-30/",
+          "time": "2026-12-01 05:20:09",
           "source_name": "Reuters"
         },
         {
-          "title": "Philippines challenges Chinese vessel over 'illegal' survey off northern province",
-          "url": "https://www.reuters.com/world/china/philippines-challenges-chinese-vessel-over-illegal-survey-off-northern-province-2026-11-29/",
-          "time": "2026-11-29 13:18:30",
+          "title": "Inside Kim's slow and secure train",
+          "url": "https://www.reuters.com/world/china/slow-train-north-korea-how-kim-jong-un-travels-china-2026-12-01/",
+          "time": "2025-09-01 19:24:49",
           "source_name": "Reuters"
         }
       ]
@@ -53,19 +53,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 4.19,
+      "seconds": 4.39,
       "error": "",
       "samples": [
         {
-          "title": "Spain heads to polls with far right in sight of power",
-          "url": "https://www.reuters.com/world/europe/spain-heads-polls-with-far-right-sight-power-2026-11-29/",
-          "time": "2026-11-29 08:05:16",
+          "title": "Estonia seals Russia border with concrete blocks, razor wire amid sabotage fears",
+          "url": "https://www.reuters.com/world/estonia-seals-russia-border-with-concrete-blocks-razor-wire-amid-sabotage-fears-2026-12-01/",
+          "time": "2026-12-01 18:53:26",
           "source_name": "Reuters"
         },
         {
-          "title": "Yemen war can end 'tomorrow' if Houthis come to the table, Saudi-led coalition official says",
-          "url": "https://www.reuters.com/world/middle-east/yemen-war-can-end-tomorrow-if-houthis-come-table-saudi-led-coalition-official-2026-11-29/",
-          "time": "2026-11-29 18:43:42",
+          "title": "Trump envoys to give classified US Senate briefing as new Ukraine talks loom",
+          "url": "https://www.reuters.com/world/us/trump-envoys-give-classified-us-senate-briefing-new-ukraine-talks-loom-2026-12-01/",
+          "time": "2026-12-01 19:03:33",
           "source_name": "Reuters"
         }
       ]
@@ -75,19 +75,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 5.38,
+      "seconds": 4.44,
       "error": "",
       "samples": [
         {
-          "title": "Iran used Starlink in attacks on US forces: report",
-          "url": "https://www.reuters.com/business/media-telecom/iran-used-starlink-attacks-us-forces-washington-post-reports-2026-11-28/",
-          "time": "2026-11-29 07:27:10",
+          "title": "Nvidia CFO says export curbs, leadership turmoil have not dented growth plans",
+          "url": "https://www.reuters.com/technology/nvidia-cfo-says-export-curbs-leadership-turmoil-have-not-dented-growth-plans-2026-12-01/",
+          "time": "2026-12-01 23:19:01",
           "source_name": "Reuters"
         },
         {
-          "title": "US Black Friday online spend rises 11% to a new high of $13.1 billion",
-          "url": "https://www.reuters.com/business/retail-consumer/black-friday-online-shopping-rises-131-billion-us-adobe-analytics-data-shows-2026-11-28/",
-          "time": "2026-11-28 22:07:40",
+          "title": "Wall St kicks off December on upbeat note as AI stocks continue to recover",
+          "url": "https://www.reuters.com/business/wall-st-futures-gain-ai-stocks-extend-recovery-2026-12-01/",
+          "time": "2026-12-01 18:23:02",
           "source_name": "Reuters"
         }
       ]
@@ -97,19 +97,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 4.52,
+      "seconds": 3.95,
       "error": "",
       "samples": [
         {
-          "title": "Samsung Electronics gears up for debut of its first humanoid robot",
-          "url": "https://www.reuters.com/world/asia-pacific/samsung-electronics-gears-up-debut-its-first-humanoid-robot-2026-11-29/",
-          "time": "2026-11-29 11:31:52",
+          "title": "Nvidia CFO says export curbs, leadership turmoil have not dented growth plans",
+          "url": "https://www.reuters.com/technology/nvidia-cfo-says-export-curbs-leadership-turmoil-have-not-dented-growth-plans-2026-12-01/",
+          "time": "2026-12-01 23:19:01",
           "source_name": "Reuters"
         },
         {
-          "title": "US Black Friday online spend rises 11% to a new high of $13.1 billion",
-          "url": "https://www.reuters.com/business/retail-consumer/black-friday-online-shopping-rises-131-billion-us-adobe-analytics-data-shows-2026-11-28/",
-          "time": "2026-11-28 22:07:40",
+          "title": "Megaspeed records reveal $13 billion in Nvidia deals with Chinese companies",
+          "url": "https://www.reuters.com/world/china/megaspeed-records-reveal-13-billion-nvidia-deals-with-alibaba-unit-inspur-linked-2026-12-01/",
+          "time": "2026-12-01 16:11:46",
           "source_name": "Reuters"
         }
       ]
@@ -117,21 +117,21 @@
     {
       "section": "bloomberg_tech",
       "ok": true,
-      "raw_count": 4,
-      "valid_count": 4,
-      "seconds": 2.94,
+      "raw_count": 15,
+      "valid_count": 15,
+      "seconds": 3.96,
       "error": "",
       "samples": [
         {
-          "title": "UK Streaming Services Viewers to Pay BBC License Fee, Times Says",
-          "url": "https://www.bloomberg.com/news/articles/2026-11-29/uk-streaming-services-viewers-to-pay-bbc-license-fee-times-says",
-          "time": "2026-11-29 17:06:56",
+          "title": "Nvidia’s Huang Tells House He Didn’t Share Sensitive Data",
+          "url": "https://www.bloomberg.com/news/articles/2026-12-01/nvidia-s-jensen-huang-arrives-on-capitol-hill-for-questioning",
+          "time": "2026-12-01 21:32:44",
           "source_name": "Bloomberg"
         },
         {
-          "title": "United Fidelity Shut in Biggest US Bank Failure in Two Years",
-          "url": "https://www.bloomberg.com/news/articles/2026-11-28/united-fidelity-is-shut-in-biggest-us-bank-collapse-in-two-years",
-          "time": "2026-11-28 14:24:35",
+          "title": "Carney Warns AI Security Risk Will Grow After Canada Cyberattack",
+          "url": "https://www.bloomberg.com/news/articles/2026-12-01/canada-took-government-web-service-offline-after-ai-cyber-breach",
+          "time": "2026-12-01 11:23:26",
           "source_name": "Bloomberg"
         }
       ]
@@ -141,19 +141,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 1.65,
+      "seconds": 1.56,
       "error": "",
       "samples": [
         {
-          "title": "Iran reportedly used Starlink in military operations against U.S.",
-          "url": "https://techcrunch.com/2026/11/28/iran-reportedly-used-starlink-in-military-operations-against-u-s/",
-          "time": "2026-11-29 06:28:01",
+          "title": "Canada may take some public services offline following AI-powered hacks on government departments",
+          "url": "https://techcrunch.com/2026/12/01/canada-may-take-some-public-services-offline-following-ai-powered-hacks-on-government-departments/",
+          "time": "2026-12-01 23:18:24",
           "source_name": "TechCrunch"
         },
         {
-          "title": "Anthropic denies that Claude is ‘trained to sabotage work’",
-          "url": "https://techcrunch.com/2026/11/28/anthropic-denies-that-claude-is-trained-to-sabotage-work/",
-          "time": "2026-11-29 04:45:00",
+          "title": "Huang defends China chip strategy, denies national security violations",
+          "url": "https://techcrunch.com/2026/12/01/huang-defends-china-chip-strategy-denies-national-security-violations/",
+          "time": "2026-12-01 23:10:22",
           "source_name": "TechCrunch"
         }
       ]
@@ -163,19 +163,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 2.71,
+      "seconds": 2.29,
       "error": "",
       "samples": [
         {
-          "title": "2026 Kindle Paperwhite review: Page-turn buttons are back, for a price",
-          "url": "https://arstechnica.com/gadgets/2026/11/2026-kindle-paperwhite-review-page-turn-buttons-are-back-for-a-price/",
-          "time": "2026-11-28 20:00:20",
+          "title": "Is accountability coming for Trump administration's war on science?",
+          "url": "https://arstechnica.com/science/2026/12/is-accountability-coming-for-trump-administrations-war-on-science/",
+          "time": "2026-12-01 23:14:44",
           "source_name": "Ars Technica"
         },
         {
-          "title": "The best Black Friday deals Ars could find",
-          "url": "https://arstechnica.com/shopping/2026/11/the-best-black-friday-deals-ars-could-find/",
-          "time": "2026-11-28 01:05:37",
+          "title": "Earth just spent a full week above 2° C of warming for the first time",
+          "url": "https://arstechnica.com/science/2026/12/earth-just-spent-a-full-week-above-2-c-of-warming-for-the-first-time/",
+          "time": "2026-12-01 22:15:12",
           "source_name": "Ars Technica"
         }
       ]
@@ -185,7 +185,7 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 17.16,
+      "seconds": 1.6,
       "error": "",
       "samples": [
         {
@@ -207,7 +207,7 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 13.44,
+      "seconds": 1.57,
       "error": "",
       "samples": [
         {
@@ -228,20 +228,20 @@
       "section": "外汇交易员",
       "ok": true,
       "raw_count": 10,
-      "valid_count": 8,
-      "seconds": 7.54,
+      "valid_count": 9,
+      "seconds": 1.77,
       "error": "",
       "samples": [
         {
-          "title": "韩联社：韩国金融界29日达成共识，将向此前已承诺的10.76万亿韩元规模的证券市场稳定基金缴纳出资款。",
-          "url": "https://x.com/fxtrader/status/2126990594375557503?s=20",
-          "time": "2026-11-29 18:44",
+          "title": "美国劳工统计局周二公布的数据显示，10月职位空缺数量增至774万个，创下自2024年5月以来的最高纪录。数据超过了彭博社调查中所有经济学家的预期。",
+          "url": "https://x.com/fxtrader/status/2127784237424390515?s=20",
+          "time": "2026-12-01 23:17",
           "source_name": "外汇交易员"
         },
         {
-          "title": "乌克兰总统泽连斯基当地时间29日表示，乌克兰愿意沿当前战线停火、启动外交谈判，并称这一提议是乌方作出的“非常大的妥协”。 泽连斯基称，由于俄方拒绝从乌克兰领土撤军，基辅提议双方在现有阵地停止军事行动，通过外交途径解决冲突。沿当前战线停火并开启谈判，是乌克兰作出的重大让步。",
-          "url": "https://x.com/fxtrader/status/2126963444633211250?s=20",
-          "time": "2026-11-29 16:56",
+          "title": "瑞银：将2026年末黄金目标价从4500美元/盎司下调至4250美元/盎司，将2027年黄金年度均价预测从4800美元/盎司下调至4600美元/盎司。",
+          "url": "https://x.com/fxtrader/status/2127773931138662859?s=20",
+          "time": "2026-12-01 22:36",
           "source_name": "外汇交易员"
         }
       ]
@@ -251,19 +251,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 2.6,
+      "seconds": 2.09,
       "error": "",
       "samples": [
         {
-          "title": "RT @tylerpalmer: I read the Leopold SALP letter so you don’t have to. Top takeaways: -SpaceX goes to zero -Tesla goes to zero -anything E…",
-          "url": "https://x.com/WaylandZhang/status/2126875147101684059?s=20",
-          "time": "2026-11-29 11:05",
+          "title": "一句话：这是一个没有实际用处没有现实影响的理论，挂到了加密算法安全的主题热点。",
+          "url": "https://x.com/WaylandZhang/status/2127628155502653610?s=20",
+          "time": "2026-12-01 12:57",
           "source_name": "WaylandZhang"
         },
         {
-          "title": "RT @CrazyShyyt: Reinforcement Learning is officially cooked. Researchers from MIT and Cognizant AI Lab proved you can fine-tune billion-pa…",
-          "url": "https://x.com/WaylandZhang/status/2126131971575386204?s=20",
-          "time": "2026-11-27 09:52",
+          "title": "“ half of OpenAI and Anthropic employees are dating each other ” lol",
+          "url": "https://x.com/WaylandZhang/status/2127222351469432872?s=20",
+          "time": "2026-11-30 10:05",
           "source_name": "WaylandZhang"
         }
       ]
@@ -273,62 +273,62 @@
     {
       "name": "Reuters",
       "kind": "article",
-      "url": "https://www.reuters.com/world/middle-east/yemen-war-can-end-tomorrow-if-houthis-come-table-saudi-led-coalition-official-2026-11-29/",
+      "url": "https://www.reuters.com/world/israels-eisenkot-reaches-coalition-agreement-with-centre-right-political-party-2026-12-01/",
       "ok": true,
-      "title": "Yemen war can end 'tomorrow' if Houthis come to the table, Saudi-led coalition official says",
-      "length": 5397,
-      "seconds": 10.48,
+      "title": "Israel's Eisenkot closer to ousting Netanyahu after clinching key coalition deal",
+      "length": 1843,
+      "seconds": 10.07,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "50bfa6119fb335242feb7f14a8ceba9cdea42cede39aca9cdc416d9c2f716d18",
-      "preview": "RIYADH, Nov 29 (Reuters) - The war in Yemen could end \"tomorrow\" if the Iran-aligned Houthis agree to a UN-backed peace plan, but the Saudi-led coalition will s"
+      "content_sha256": "78b576bb534a492043b632f7bb43e562469b124e19b38692ab9db3423f054317",
+      "preview": "JERUSALEM, Dec 1 (Reuters) - Israel's Gadi Eisenkot moved closer on Tuesday to ousting Prime Minister Benjamin Netanyahu after reaching a deal with a key partne"
     },
     {
       "name": "Bloomberg",
       "kind": "article",
-      "url": "https://www.bloomberg.com/news/articles/2026-11-29/uk-streaming-services-viewers-to-pay-bbc-license-fee-times-says",
+      "url": "https://www.bloomberg.com/news/articles/2026-12-01/nvidia-s-jensen-huang-arrives-on-capitol-hill-for-questioning",
       "ok": true,
-      "title": "UK Streaming Services Viewers to Pay BBC License Fee, Times Says",
-      "length": 1662,
-      "seconds": 31.45,
+      "title": "Nvidia’s Huang Tells House He Didn’t Share Sensitive Data",
+      "length": 6868,
+      "seconds": 31.93,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "bb264a2967b8251a7446a59d35b7af274948db7357a98278724e8bc10d6f580a",
-      "preview": "UK viewers of streaming services including Netflix and Amazon Prime Video will have to pay the BBC license fee under plans to reform the way the public service "
+      "content_sha256": "f3ff626819cbc96f55d1074989cde10a9b8ec6123d9971a3b4817503112c82ec",
+      "preview": "Nvidia Corp. Chief Executive Officer Jensen Huang told lawmakers that he does not believe he provided sensitive information to an alleged Chinese spy at a close"
     },
     {
       "name": "TechCrunch",
       "kind": "article",
-      "url": "https://techcrunch.com/2026/11/28/iran-reportedly-used-starlink-in-military-operations-against-u-s/",
+      "url": "https://techcrunch.com/2026/12/01/canada-may-take-some-public-services-offline-following-ai-powered-hacks-on-government-departments/",
       "ok": true,
-      "title": "Iran reportedly used Starlink in military operations against U.S. | TechCrunch",
-      "length": 1178,
-      "seconds": 2.26,
+      "title": "Canada may take some public services offline following AI-powered hacks on government departments",
+      "length": 2504,
+      "seconds": 1.99,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "673535712d3df57a5a080ddafef9dd9fbbaabff9f50649ac053b5843020ef6c0",
-      "preview": "During the early days of the Trump administration’s war on Iran, SpaceX’s Starlink internet service was reportedly used by Iran in its military operations again"
+      "content_sha256": "c5d67fcc7be06b7e647d5420e780c2cd966c9a737c39237fe1a588cd91901020",
+      "preview": "The Canadian government said it may take some of its public web systems offline after it detected hackers inside the networks of several government departments,"
     },
     {
       "name": "Ars Technica",
       "kind": "article",
-      "url": "https://arstechnica.com/gadgets/2026/11/2026-kindle-paperwhite-review-page-turn-buttons-are-back-for-a-price/",
+      "url": "https://arstechnica.com/science/2026/12/is-accountability-coming-for-trump-administrations-war-on-science/",
       "ok": true,
-      "title": "2026 Kindle Paperwhite review: Page-turn buttons are back, for a price",
-      "length": 8980,
-      "seconds": 16.3,
+      "title": "Is accountability coming for Trump administration’s war on science?var abtest_2184172 = new ABTest(2184172, 'click');",
+      "length": 8894,
+      "seconds": 16.29,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "965e2d411e065e357b99539909bce34562114e6046c178ab8fd236d831605b2b",
-      "preview": "Supply pressures, shortages, and inflation have pushed tech prices relentlessly upward over the last half-decade, and even basic gadgets haven’t been immune. Th"
+      "content_sha256": "187e16add57d0d7a04d4ce6f912b4c0778530a81bfa44e199e1bbf3ccc77f9be",
+      "preview": "Representative Zoe Lofgren, who has served in Congress since 1995, currently represents California’s 18th district, which runs south from San Jose, incorporatin"
     },
     {
       "name": "Reuters list-style article",
@@ -337,7 +337,7 @@
       "ok": true,
       "title": "OpenAI to limit weapons information for teens on ChatGPT in violence-prevention push",
       "length": 1647,
-      "seconds": 5.34,
+      "seconds": 16.1,
       "error": "",
       "article_length": 0,
       "required_text_checks": 7,
@@ -352,7 +352,7 @@
       "ok": true,
       "title": "Israel's parliament sworn in as Eisenkot tries to forge a government",
       "length": 4206,
-      "seconds": 16.0,
+      "seconds": 16.27,
       "error": "",
       "article_length": 0,
       "required_text_checks": 2,
@@ -367,7 +367,7 @@
       "ok": true,
       "title": "ilyasut",
       "length": 1024,
-      "seconds": 17.03,
+      "seconds": 12.52,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
@@ -382,7 +382,7 @@
       "ok": true,
       "title": "mingchikuo",
       "length": 8641,
-      "seconds": 9.13,
+      "seconds": 6.8,
       "error": "",
       "article_length": 1906,
       "required_text_checks": 0,
@@ -397,7 +397,7 @@
       "ok": true,
       "title": "stripe",
       "length": 4755,
-      "seconds": 13.69,
+      "seconds": 7.87,
       "error": "",
       "article_length": 3851,
       "required_text_checks": 1,
@@ -415,7 +415,7 @@
     "version": "2.0.3",
     "isolated": true,
     "adapter_commit": "c28502779314773797d92306c9bebbc9fe03b6f0",
-    "adapter_version": "0.9.2+newsreader.1",
+    "adapter_version": "0.9.2+newsreader.2",
     "commands": [
       "ReutersBrowser news",
       "BloombergUser tech",
@@ -454,7 +454,7 @@
         "message": "OpenCLI 浏览器扩展 1.0.27 已连接。"
       }
     ],
-    "checked_at": "2026-11-29T11:55:16.328598+00:00"
+    "checked_at": "2026-12-01T15:23:30.569826+00:00"
   },
   "x_login": {
     "checks": [
@@ -474,12 +474,12 @@
         "message": "已验证当前浏览器中的 X 登录会话；此检查不代表全部账号的采集测试已通过。"
       }
     ],
-    "checked_at": "2026-11-29T11:55:38.701649+00:00"
+    "checked_at": "2026-12-01T15:23:31.888170+00:00"
   },
   "ok": true,
   "upstream": {
     "latest": "2.0.3",
-    "checked_at": "2026-11-29T11:59:34.523954+00:00",
+    "checked_at": "2026-12-01T15:28:10.714902+00:00",
     "retained_reason": ""
   },
   "offline_checks_passed": true

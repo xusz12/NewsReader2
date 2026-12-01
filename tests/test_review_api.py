@@ -737,6 +737,7 @@ def test_review_done_blocks_actions(tmp_path: Path, monkeypatch):
 
 def test_review_continue_observing(tmp_path: Path, monkeypatch):
     client, _ = _setup_review_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(reviews, "_today_str", lambda: "2026-11-30")
     idea_id = _create_standalone_idea(client)
     r = client.post("/api/reviews", json={
         "source_type": "standalone_idea", "source_key": str(idea_id),

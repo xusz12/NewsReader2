@@ -14,7 +14,7 @@
 | 模型、报告和运维 | 删除旧式 Pi 模型文本解析、旧流协议片段解析和 Pi 旧路由的资源探测。仅供测试的原生资源信任检查移入其夹具。也移除了未用的 Codex 登录状态探针、单值访问地址包装、报告索引刷新参数及其失去错误来源的分支。模型过滤测试改走现行目录，历史报告错误仍可显示。SQLite 自定义函数直接使用项目支持的 Python 版本所提供的接口。[模型设置](../nr/preferences.py) · [进程任务](../nr/agent_jobs.py) · [定期报告](../periodic_reports.py) · [数据库连接](../nr/database.py) |
 | 已退出主界面、仍对外可达的功能 | 市场工作台／标签、旧复盘、新闻提醒和手动追踪仍有 HTTP 契约与回归。其中市场笔记、来源快照和条目详情还互相引用。同步新闻对话与新对话也共用归档能力。整组下线涉及 API 和历史数据，若要继续瘦身，先确定支持期限、读取旧资料的替代路径和调用量。[市场](../nr/market.py) · [复盘](../nr/reviews.py) · [新闻提醒](../nr/reminders.py) · [手动追踪](../nr/tracked_topics.py) · [对话归档](../nr/news_chat.py) |
 | 动态入口与保留资产 | 保留浏览器编辑器生成的 `.ProseMirror-selectednode`、运行时拼接的高亮颜色类、HTML 解析器回调、运行时加载的扩展和设计规范明确交付的原始品牌资源。历史正文视图、旧版收藏迁移及会话续接仍支撑现有数据。设置模块将 `DEFAULT_DB_PATH` 明确列为外部 Python 调用方可导入的兼容常量。[编辑器](../frontend/idea-markdown-editor.js) · [品牌规范](brand-assets.md) · [数据兼容](data-compatibility.md) · [版本视图](../news_versions.py) |
-| 采集验收指纹 | 另有 5 个静态候选。正文模块的 `_TWITTER_IMAGE_EXTENSIONS`、`_TWITTER_VIDEO_HOSTS`，两处未用导入 `DEFAULT_SCHEDULE`、`subprocess`，以及 Reuters 适配器的 `__test__` 导出。涉及的 4 个文件参与实站验收指纹。本次保留它们并复算指纹，与仓内 12 个来源和 9 类正文的验收记录一致。可随下次实站验收一起移除。[正文适配](../nr/article_fetch.py) · [采集](../news_collection.py) · [Reuters 工具](../collection/adapters/reuters/utils.js) · [指纹算法](../scripts/verify_collection_runtime.py) · [验收记录](../collection/opencli-release.json) |
+| 采集验收指纹 | 已删除正文模块的两个未用常量、采集和验收脚本各一个未用导入，以及 Reuters 的测试导出。它们涉及的文件参与实站验收指纹。每次推送前用 `npm run check:release` 核对当前代码和仓内验收记录。[指纹算法](../scripts/verify_collection_runtime.py) · [发布检查](../scripts/check_opencli_release.py) |
 
 
 <details>
@@ -131,8 +131,8 @@ stateDiagram-v2
 | 单条采集与入库前翻译 · 主库 | `pending → running → ready → done`。暂时失败进入 `retry_wait`，用尽次数后隔离为 `failed`。过租重新领取，按身份或墓碑终止为 `duplicate / deleted`。备用翻译按配置和错误条件切换。 | [条目队列](../news_collection.py) · [标题与摘要翻译](../collection_translation.py) · [重复处理](../news_versions.py) |
 | 发布到新闻库 · 主库 | 翻译就绪的条目可分批发布。批次抓取已经结束时，`publication_status` 仍可为 `pending`。发布成功落下边界与时间，失败记录错误，可单独重试。 | [发布及入库](../news_collection.py) |
 | 采集异常与环境检查 · 主库／浏览器 | 异常发生 → 显示待查看 → 按具体异常标识确认。新失败可再次提示，历史热力图保留。环境与 X 登录检测另行保存结果，重新检测浏览器能让先前的登录结果变为待复查。 | [异常记录](../news_collection.py) · [环境探测](../collection_environment.py) · [环境面板](../static/collection-environment.js) |
-| 正文抓取 · 主库／子进程 | 等待 → 占有任务 → 成功缓存、暂时失败延后或最终失败。排队可撤销。重启时按进程和尝试次数恢复，可重试错误才重排。历史版本、代际和所有权共同约束回写。 | [正文队列](../nr/details.py) · [适配及错误分类](../nr/article_fetch.py) |
-| 正文翻译与重新翻译 · 主库／模型 | 排队 → 领取 → 成功或失败。同 URL 的重复请求合并。新闻换版时，仅将原领取号仍匹配的任务标为 `AI_INTERRUPTED`，清空执行者与领取号。写回事务失败后，线程下次处理翻译队列或同一进程重启线程时也会恢复中断任务。旧库无所有者、原进程已退出或 PID 被复用时同样可恢复，其他活进程的任务继续执行。重新翻译成功前保留原有译文。 | [翻译任务](../nr/details.py) · [中断及并发回归](../tests/test_opencli_details.py) |
+| 正文抓取 · 主库／子进程 | 等待 → 占有任务 → 成功缓存、暂时失败延后或最终失败。排队可撤销。领取时记录进程号、启动时间和唯一领取号。写回时核对领取号和新闻版本。写库中断后，线程在下次领取前按已用尝试次数安排重试或结束任务。 | [正文队列](../nr/details.py) · [适配及错误分类](../nr/article_fetch.py) |
+| 正文翻译与重新翻译 · 主库／模型 | 排队 → 领取 → 成功或失败。同 URL 的重复请求合并。新闻换版时，仅将原领取号仍匹配的任务标为 `AI_INTERRUPTED`，清空执行者与领取号。写回事务失败后，线程在下一轮领取前恢复中断任务，同一进程重启线程时也会恢复。两个队列都有积压时轮流领取。旧库无所有者、原进程已退出或 PID 被复用时同样可恢复，其他活进程的任务继续执行。重新翻译成功前保留原有译文。 | [翻译任务](../nr/details.py) · [中断及并发回归](../tests/test_opencli_details.py) |
 | 翻译服务回退 · 进程／模型 | 依据来源决定正文翻译或结构化精读 → 首选服务 → 允许时切换其他服务和配置的本机运行时 → 校验译文、记录成功来源或汇总失败。单次尝试与上一行的持久化作业各有重试边界。 | [正文翻译路由](../nr/details.py) · [结果校验](../llm_client.py) · [采集翻译](../collection_translation.py) |
 | 媒体缓存 · 文件／主库 | 正文中的媒体引用 → 下载、校验、写入本地或回退展示。删除来源时辨识共享引用，暂存与恢复受删除事务约束。 | [抓取与媒体处理](../nr/article_fetch.py) · [文件引用清理](../source_deletion.py) |
 | 单篇新闻分类 · 主库 | 待分类 → 领取中 → 有效类别或失败／等待重试。标题指纹、规则版本和租约决定能否提交。标题或规则变化后旧结果失效。已读范围可改变可领取集合。 | [队列与匹配](../news_classification.py) |
@@ -214,7 +214,7 @@ stateDiagram-v2
 | JavaScript 与适配器 | Node 单元测试 106 项通过，7 个 Vitest 适配器文件的 369 项通过。Pi 的项目资源信任断言继续运行在原生 SDK 测试夹具中。[桥接测试](../tests/oar_bridge.test.mjs) · [适配器测试配置](../vitest.adapters.config.mjs) |
 | 浏览器 | 全套 974 项中首轮 973 项通过。唯一失败来自旧断言，要求 320px 新闻选区工具栏两侧各留 8px。现行规范要求七个 44px 触控目标在 320px 贴边排列。同步断言后，含该用例的 212 项全过。最后对主题和阅读写入又分别复跑 105 项、42 项，均通过。这些复跑有重叠。[工具栏规范](design-token-mapping.md) · [修正用例](../tests/ui/v010.spec.js) · [多宽度回归](../tests/ui/reader-polish.spec.js) |
 | 样式删除前后 | 在同一个隔离应用页面轮换基线及清理后的主样式表。390px 手机比较新闻列表、正文和设置目录，1440px 桌面比较新闻列表与正文分栏、设置页。每种布局覆盖浅色、深色、系统随浅、系统随深和墨水屏。等待内容加载完毕后比较 PNG 解码像素，25 对画面均完全一致。 |
-| 采集实站 | 本次使用隔离数据和适配器测试。仓内 12 个来源、9 类正文的上次实站记录已通过指纹复核。[已有实站证据](../collection/opencli-release.json) |
+| 采集实站 | 2026-12-01 在本机 Chrome Bridge 上重跑 12 个来源和 9 类正文，全部通过。发布记录由实站报告与离线回归生成，`npm run check:release` 校验通过。采集输入再变更时，发版前须重新验收。[验收步骤](opencli-integration.md#更新策略) · [仓内记录](../collection/opencli-release.json) |
 
 两处并发测试也校准了等待条件。个人助手显示上一轮回复完成后，调度线程还可能持有工作锁。测试在推进模拟时钟或手工改记忆前等待调度器结束本轮工作。[提醒并发](../tests/test_personal_assistant_reminders.py) · [上下文恢复](../tests/test_oar_assistant.py)
 

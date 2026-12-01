@@ -2,8 +2,8 @@
 
 NewsReader 使用 npm 正式依赖 `@jackwener/opencli` **2.0.3**，版本号为精确值，
 传递依赖由 `package-lock.json` 锁定。所需自定义 adapter 源码直接保存在
-`collection/adapters/`，以 `xusz12/clis` v0.9.2 为基线，组合版本 `0.9.2+newsreader.1`
-增加 Reuters 视频转录排除补丁。来源提交、本地补丁、逐文件校验值和
+`collection/adapters/`，以 `xusz12/clis` v0.9.2 为基线，组合版本 `0.9.2+newsreader.2`
+排除 Reuters 视频转录，并移除其工具模块中未使用的测试导出。来源提交、本地补丁、逐文件校验值和
 12 项必需命令记录在 `collection/opencli-manifest.json`。
 
 v0.5.4 的全部来源、正文及隔离检查结果见 [2026-11-12 验收记录](opencli-verification-2026-11-12.md)。

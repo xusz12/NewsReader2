@@ -1355,3 +1355,53 @@ def test_oar_task_request_preserves_model_and_material_policy(runtime, web, tmp_
     else:
         assert (payload['provider'], payload['model'], payload['reasoning_effort']) == ('provider', 'selected', 'high')
     assert ns.encoded_input_size(payload['prompt'], config) < 2 * len(payload['prompt'].encode())
+
+
+def test_prepare_queries_preferences_once_using_the_selected_window(setup, monkeypatch):
+    path, _, service, _, _, _, add, _ = setup
+    today = ns.date.today()
+    older = (today - ns.timedelta(days=3)).isoformat()
+    service.settings_getter()["news_summary"] = {"max_days": 2, "max_items": 10}
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE items SET date='1999-01-01' WHERE id='1'")
+        conn.execute("UPDATE items SET date=? WHERE id='2'", (today.isoformat(),))
+        conn.execute("UPDATE items SET date=? WHERE id='3'", (older,))
+        add(conn, 4, dt="0000-00-00")
+        for item_id in ("2", "4"):
+            conn.execute("INSERT INTO item_state(item_id,important_at,updated_at) VALUES(?,'important','now')", (item_id,))
+
+    statements = []
+    connect = service.connection
+
+    def traced(path):
+        conn = connect(path)
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    monkeypatch.setattr(service, "connection", traced)
+    _, _, result = preview(service)
+    material = stored_preview(path, result)
+    queries = [sql for sql in statements if "ORDER BY st.important_at DESC" in sql]
+    assert len(queries) == 1
+    assert material["scope"]["window_start"] == (today - ns.timedelta(days=1)).isoformat()
+    assert [pref["date"] for pref in material["preferences"]] == [older]
+
+
+def test_feed_sql_functions_stay_deterministic_across_summary_queries(setup, monkeypatch):
+    from contextlib import closing
+    from nr.database import Database
+
+    path, _, service, *_ = setup
+    monkeypatch.setattr(configuration, "current_runtime_settings", lambda: {"feed": {"hidden_source_subkeys": []}})
+    db = Database()
+    db.path = path
+    for connect in (db.connect, lambda: service.connection(path)):
+        with closing(connect()) as conn:
+            active = conn.execute("SELECT is_bloomberg_video_url(url) FROM items")
+            assert active.fetchone()[0] == 0
+            for _ in range(2):
+                summaries.news_summary_feed_scope(conn)
+            flags = dict(conn.execute("""SELECT name,flags FROM pragma_function_list
+                WHERE name IN ('feed_source_subkey','is_bloomberg_video_url')"""))
+            assert len(flags) == 2 and all(value & 0x800 for value in flags.values())
+            assert active.fetchall()

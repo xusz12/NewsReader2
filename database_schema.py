@@ -12,6 +12,8 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
     if "archived_at" not in {r[1] for r in conn.execute("PRAGMA table_info(event_topics)")}:
         conn.execute("ALTER TABLE event_topics ADD COLUMN archived_at TEXT")
     for table, additions in {
+        "detail_jobs": (("next_attempt_at", "TEXT"), ("worker_pid", "INTEGER"), ("worker_start", "TEXT"),
+                        ("claim_id", "TEXT"), ("auto_translate", "INTEGER NOT NULL DEFAULT 0")),
         "ai_jobs": (("worker_pid", "INTEGER"), ("worker_start", "TEXT"), ("claim_id", "TEXT")),
         "item_classifications": (("provider", "TEXT NOT NULL DEFAULT 'jev'"),),
         "event_topics": (("horizontal_rule", "TEXT NOT NULL DEFAULT ''"), ("rules_revision", "INTEGER NOT NULL DEFAULT 1")),
@@ -32,10 +34,6 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
     conn.execute("""UPDATE topic_jobs SET status='cancelled',lease_token=NULL,lease_until=0,error=''
         WHERE kind='update' AND status IN ('pending','running','failed')""")
     topic_tracking.seed_ingestions(conn)
-    detail_job_cols = {r[1] for r in conn.execute("PRAGMA table_info(detail_jobs)")}
-    for name, kind in (("next_attempt_at", "TEXT"), ("worker_pid", "INTEGER"), ("auto_translate", "INTEGER NOT NULL DEFAULT 0")):
-        if name not in detail_job_cols:
-            conn.execute(f"ALTER TABLE detail_jobs ADD COLUMN {name} {kind}")
     source_file_cols = {
         r[1]
         for r in conn.execute("PRAGMA table_info(source_files)").fetchall()

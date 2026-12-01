@@ -30,7 +30,7 @@ import x_accounts
 from news_identity import canonical_url, identity_key
 
 ROOT = Path(__file__).resolve().parent
-from collection_schedule import DEFAULT_SCHEDULE, normalize_schedule
+from collection_schedule import normalize_schedule
 LEASE_SECONDS = 180
 ITEM_RETRY_DELAYS = (60, 300)
 TRANSLATION_DUE = """status='pending' OR (status='retry_wait' AND retry_at<=:clock)

@@ -5,12 +5,11 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-import ssl
-import certifi
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify_collection_runtime import FINGERPRINT_VERSION, ROOT, SAMPLE_FILE, content_fingerprint
+from https_client import urlopen
 
 RECORD = ROOT / "collection/opencli-release.json"
 RETEST = "请运行 npm run test:collection:live 重新验收。"
@@ -52,7 +51,7 @@ def main():
     args = parser.parse_args()
     manifest = json.loads((ROOT / "collection/opencli-manifest.json").read_text())
     request = Request("https://registry.npmjs.org/@jackwener%2fopencli/latest", headers={"User-Agent": "NewsReader-release-check"})
-    with urlopen(request, timeout=20, context=ssl.create_default_context(cafile=certifi.where())) as response:
+    with urlopen(request, timeout=20) as response:
         latest = json.load(response)["version"]
     report = json.loads((args.record or RECORD).read_text())
     validate_report(report)

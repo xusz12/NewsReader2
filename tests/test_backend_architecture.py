@@ -42,6 +42,8 @@ def test_features_have_one_way_dependencies():
                 continue
             for name in names:
                 assert name.split(".", 1)[0] != "app", f"{path.name} imports {name}"
+                if path in leaf_modules and path.stem != "launcher":
+                    assert name.split(".", 1)[0] != "nr", f"{path.name} imports {name}"
                 if name.startswith("nr."):
                     deps.add(name.split(".")[1])
         if path in features:

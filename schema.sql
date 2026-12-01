@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS detail_jobs (
   finished_at TEXT,
   next_attempt_at TEXT,
   worker_pid INTEGER,
+  worker_start TEXT,
+  claim_id TEXT,
   auto_translate INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );

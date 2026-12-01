@@ -2,7 +2,8 @@
 
 from nr import configuration
 
-from nr import https_client, preferences
+import https_client
+from nr import preferences
 import io
 import json
 import ssl

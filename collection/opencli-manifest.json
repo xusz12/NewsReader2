@@ -5,7 +5,7 @@
   "adapters": {
     "repository": "https://github.com/xusz12/clis",
     "commit": "c28502779314773797d92306c9bebbc9fe03b6f0",
-    "version": "0.9.2+newsreader.1",
+    "version": "0.9.2+newsreader.2",
     "files": {
       "ars-home/README.md": "5c2d9b9df36261eb1eb4a2e2c8c61e8542a402941f43536f27c7637375b0152f",
       "ars-home/article-recovery.js": "ed99274e5cb6976b4ece8f07f6cc746ff2ec7d4287c70d47a0512eef02b9690a",
@@ -24,7 +24,7 @@
       "reuters/article-recovery.test.js": "2dcac879eb35218d480f9174ffedd07c4897671668bdcc3a6c0fb5d73ffed905",
       "reuters/reuters.test.js": "a1db2dbc143001f31d9ed210e3d7687b2c7ee2070dd1e90d9ea31176b07e4e21",
       "reuters/search.js": "018f93bc3f244db973a5e807327d04529363b4f6c8c12d9f98d333a52930785b",
-      "reuters/utils.js": "5691b781ec351aa9be3dba0a110cf1d3dcfa8e5978abec13795721df21e76df7",
+      "reuters/utils.js": "f8bdea522e1b8361d44b1312d8081bce47dbd952441bcc67d1da8e99738c7a43",
       "rss-feed.js": "6fa4fef7d78f7e705c94950cc08fa995f4915d3a1b9adcb1d9e9e015dff1cd81",
       "rss-feed.md": "3877e5c0fdf11b7fb3a526284c024139ce1cee17c70f078f4de779105bd01636",
       "rss-feed.test.js": "1c0ff8112e1b2b07df4a1eb6e4ada11ed878c0b23871eab6118ee54778d4d99f",
@@ -39,7 +39,7 @@
       {
         "file": "reuters/utils.js",
         "upstream_sha256": "123515b47fb120e7da9590e2d04889bb4359ff5a9aeb1b4128fb5ede19355a52",
-        "reason": "排除报道容器内的视频转录组件，保留真正的报道及列表正文"
+        "reason": "排除报道容器内的视频转录组件，保留真正的报道及列表正文，移除未使用的测试导出"
       },
       {
         "file": "reuters/article-cleaning.test.js",

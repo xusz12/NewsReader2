@@ -7,7 +7,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from feed_sources import feed_source_subkey_sql, is_bloomberg_video_url
+from feed_sources import register_feed_functions
 from settings import resolve_db_path
 
 
@@ -44,8 +44,7 @@ class Database:
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=15)
         conn.row_factory = sqlite3.Row
-        conn.create_function("feed_source_subkey", 4, feed_source_subkey_sql, deterministic=True)
-        conn.create_function("is_bloomberg_video_url", 1, is_bloomberg_video_url, deterministic=True)
+        register_feed_functions(conn)
         return conn
 
     def agent_connect(self) -> sqlite3.Connection:

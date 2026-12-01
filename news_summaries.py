@@ -9,6 +9,7 @@ from pathlib import Path
 from datetime import datetime, date, timedelta
 import codex_client
 import news_summary_selection as selection
+from feed_sources import register_feed_functions
 from settings import feature_model_config
 from oar_client import (
     bridge_command,
@@ -134,7 +135,7 @@ def select_items(c, where="WHERE st.read_at IS NULL", args=()):
     ]
 
 
-def snapshot(c, scope_getter=None):
+def snapshot(c, scope_getter=None, *, limits=None):
     scope_query = scope_getter(c) if scope_getter else ("WHERE st.read_at IS NULL", [])
     rows = select_items(c, *scope_query[:2])
     if not rows:
@@ -150,14 +151,16 @@ def snapshot(c, scope_getter=None):
             if i["body"].strip()
             else "摘要" if i["summary"].strip() else "仅标题"
         )
+    cutoff = selection.window(rows, limits)[0] if limits is not None else first_date or date.today().isoformat()
     prefs = [
         dict(r)
         for r in c.execute(
             """SELECT i.title,i.source,COALESCE(NULLIF(i.date,''),substr(i.published_at,1,10)) date
  FROM items i JOIN item_state st ON st.item_id=i.id WHERE NULLIF(st.important_at,'') IS NOT NULL
  AND COALESCE(NULLIF(i.date,''),substr(i.published_at,1,10))<? ORDER BY st.important_at DESC,i.id LIMIT 60""",
-            (first_date or date.today().isoformat(),),
+            (cutoff,),
         )
+        if limits is None or selection.news_date(r["date"])
     ]
     return {
         "visibility_counts": scope_query[2] if len(scope_query) > 2 else {},
@@ -478,6 +481,7 @@ class Service:
             Path(path).resolve().as_uri() + "?mode=rw", uri=True, timeout=15
         )
         c.row_factory = sqlite3.Row
+        register_feed_functions(c)
         c.execute("PRAGMA foreign_keys=ON")
         return c
 
@@ -632,18 +636,7 @@ class Service:
                     c.commit()
                     return {"preview": self.preview_public(row)}
                 config = capture_config(self.settings_getter())
-                s = snapshot(c, self.scope_getter)
-                start, _, _ = selection.window(s["items"], config["limits"])
-                # Separate historical preference hints, never current input IDs/count.
-                prefs = c.execute(
-                    """SELECT i.title,i.source,COALESCE(NULLIF(i.date,''),substr(i.published_at,1,10)) date
- FROM items i JOIN item_state st ON st.item_id=i.id WHERE NULLIF(st.important_at,'') IS NOT NULL
- AND COALESCE(NULLIF(i.date,''),substr(i.published_at,1,10))<? ORDER BY st.important_at DESC,i.id LIMIT 60""",
-                    (start,),
-                ).fetchall()
-                s["preferences"] = [
-                    dict(r) for r in prefs if selection.news_date(r["date"])
-                ]
+                s = snapshot(c, self.scope_getter, limits=config["limits"])
                 s = clean_for_runtime(s, config)
                 s["visibility_scope"] = "feed-all-sources-v2"
                 visible_count = s.get("visibility_counts", {}).get("feed_visible_unread_count")

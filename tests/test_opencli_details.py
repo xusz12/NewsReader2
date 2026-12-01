@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timedelta
 from unittest.mock import Mock
 
@@ -31,6 +32,7 @@ def reader(tmp_path, monkeypatch):
     monkeypatch.setattr(app.runtime.db, 'media_dir', tmp_path / "media")
     monkeypatch.setenv("NEWS_READER_APP_SETTINGS_PATH", str(tmp_path / "settings.json"))
     monkeypatch.setattr(database, 'now_ts', lambda: STAMP)
+    monkeypatch.setattr(details, 'process_start', lambda pid: 'fixture worker start')
     with app.runtime.db.connect() as conn:
         apply_schema(conn, app.runtime.db.schema_path)
     return app
@@ -405,12 +407,14 @@ def test_restart_in_same_process_releases_failed_write_and_allows_http_retry(
         worker.thread.join(10)
 
 
+@pytest.mark.parametrize("busy_detail_queue", [False, True])
 def test_translation_worker_recovers_on_next_poll_after_a_write_error(
-    reader, translation_client, reject_translation_commit, monkeypatch
+    reader, translation_client, reject_translation_commit, monkeypatch, busy_detail_queue
 ):
     worker = details.DetailWorker(reader.runtime.db, reader.runtime.fetcher, threading.Lock())
     worker.stop_event = Mock(spec=threading.Event)
     worker.stop_event.is_set.side_effect = (False, False, True)
+    monkeypatch.setattr(worker, "process_pending_jobs_once", Mock(side_effect=(False, busy_detail_queue)))
     translate = Mock(return_value={"body_zh": "未提交的译文"})
     monkeypatch.setattr(details, "generate_news_translation", translate)
     assert translation_client.post("/api/news/item/detail/retry", json={"mode": "ai"}).status_code == 200
@@ -433,7 +437,8 @@ def test_translation_owner_is_read_once_at_worker_start_outside_the_write_lock(r
         events.append("owner")
         return "worker start"
 
-    def poll():
+    def poll(owner):
+        assert owner == (os.getpid(), "worker start")
         events.append("poll")
         return False
 
@@ -557,3 +562,169 @@ def test_schema_migration_preserves_legacy_jobs_and_content(reader):
     assert conn.execute("SELECT status,attempts,worker_pid,worker_start,claim_id FROM ai_jobs").fetchone() == ("running", 1, None, None, None)
     assert conn.execute("SELECT content FROM article_details").fetchone()[0] == BODY
     conn.close()
+
+
+@pytest.mark.parametrize("table", ["detail_jobs", "ai_jobs"])
+@pytest.mark.parametrize("autocommit", [False, pytest.param(True, marks=pytest.mark.skipif(
+    not hasattr(sqlite3.Connection, "autocommit"), reason="sqlite3 autocommit requires Python 3.12"))])
+def test_enqueue_owns_only_standalone_transactions(reader, table, autocommit):
+    db = reader.runtime.db
+
+    def enqueue(conn, url):
+        if table == "ai_jobs":
+            return details.enqueue_ai_job(conn, url)
+        return details.enqueue_detail_job(conn, "item", url, "test")
+
+    with closing(db.connect()) as conn, closing(sqlite3.connect(db.path, timeout=0)) as observer:
+        if autocommit:
+            conn.autocommit = True
+        assert enqueue(conn, URL)
+        assert not enqueue(conn, URL)
+        assert not conn.in_transaction
+        with observer:
+            observer.execute("BEGIN IMMEDIATE")
+            assert observer.execute(f"SELECT status FROM {table} WHERE url=?", (URL,)).fetchone() == ("pending",)
+
+        conn.execute("BEGIN IMMEDIATE")
+        assert enqueue(conn, "another")
+        assert not enqueue(conn, URL)
+        assert conn.in_transaction
+        conn.execute("ROLLBACK")
+        assert not observer.execute(f"SELECT 1 FROM {table} WHERE url='another'").fetchone()
+
+        conn.execute(f"""CREATE TRIGGER reject_queue BEFORE INSERT ON {table}
+            BEGIN SELECT RAISE(ABORT, 'rejected'); END""")
+        with pytest.raises(sqlite3.IntegrityError, match="rejected"):
+            enqueue(conn, "another")
+        assert not conn.in_transaction
+        with observer:
+            observer.execute("BEGIN IMMEDIATE")
+
+
+def test_recovery_checks_each_foreign_process_outside_the_lock_and_rechecks_claims(reader, monkeypatch):
+    db = reader.runtime.db
+    pid = os.getpid() + 1
+    queues = ("detail_jobs", "ai_jobs")
+    with db.connect() as conn:
+        for table in queues:
+            conn.executemany(f"""INSERT INTO {table}(url,status,attempts,worker_pid,worker_start,claim_id,updated_at)
+                VALUES(?,'running',1,?,?,?,?)""", [
+                    (url, pid, start, "first", STAMP) for url, start in
+                    (("interrupted", "old"), ("reclaimed", "old"), ("live", "current"), ("legacy", None))
+                ])
+
+    def lookup(foreign_pid):
+        assert foreign_pid == pid
+        with closing(sqlite3.connect(db.path, timeout=0)) as writer, writer:
+            writer.execute("BEGIN IMMEDIATE")
+            for table in queues:
+                writer.execute(f"UPDATE {table} SET claim_id='second' WHERE url='reclaimed'")
+        return "current"
+
+    alive = Mock(return_value=True)
+    start = Mock(side_effect=lookup)
+    monkeypatch.setattr(details, "_detail_worker_process_alive", alive)
+    monkeypatch.setattr(details, "process_start", start)
+    assert reader.runtime.details.recover_interrupted_jobs() == 2
+    alive.assert_called_once_with(pid)
+    start.assert_called_once_with(pid)
+    with db.connect() as conn:
+        for table, status, attempts in (("detail_jobs", "pending", 1), ("ai_jobs", "failed", 2)):
+            row = conn.execute(f"SELECT status,attempts,worker_pid,worker_start,claim_id FROM {table} WHERE url='interrupted'").fetchone()
+            assert tuple(row) == (status, attempts, None, None, None)
+            running = conn.execute(f"SELECT url,claim_id FROM {table} WHERE status='running'").fetchall()
+            assert dict(running) == {"legacy": "first", "live": "first", "reclaimed": "second"}
+
+
+def test_detail_write_failure_recovers_and_retries_in_the_same_thread(reader, monkeypatch):
+    db = reader.runtime.db
+    worker = details.DetailWorker(db, reader.runtime.fetcher, threading.Lock())
+    queue(reader)
+    payload = dict(source="Twitter/X", title="test", author="", published_at=STAMP, content=BODY,
+                   content_length=len(BODY), raw_json="{}")
+    fetch = Mock(return_value=(True, payload, ""))
+    monkeypatch.setattr(reader.runtime.fetcher, "run_opencli_detail", fetch)
+    with db.connect() as conn:
+        conn.execute("""CREATE TRIGGER reject_finish BEFORE UPDATE OF status ON detail_jobs
+            WHEN OLD.status='running' AND NEW.status IN ('success','pending') BEGIN SELECT RAISE(ABORT, 'write failure'); END""")
+
+    worker.stop_event = Mock(spec=threading.Event)
+    worker.stop_event.is_set.side_effect = (False, False, False, False, True)
+    states = []
+
+    def after_poll(seconds):
+        row = job(reader)
+        states.append((row["status"], row["attempts"], bool(row["claim_id"])))
+        if len(states) == 2:
+            with db.connect() as conn:
+                conn.execute("DROP TRIGGER reject_finish")
+        if len(states) == 3:
+            advance(reader, monkeypatch, 5)
+
+    worker.stop_event.wait.side_effect = after_poll
+    worker.detail_worker_loop()
+    assert states == [("running", 1, True), ("running", 1, True), ("pending", 1, False), ("success", 2, False)]
+    assert fetch.call_count == 2
+    assert job(reader)["worker_start"] is None
+
+
+@pytest.mark.parametrize("replace_claim", [False, True])
+@pytest.mark.parametrize("fetch_succeeds", [False, True])
+def test_detail_writeback_cannot_publish_a_stale_version_or_finish_a_replaced_claim(
+    reader, monkeypatch, replace_claim, fetch_succeeds
+):
+    db = reader.runtime.db
+    queue(reader)
+
+    def changed_during_fetch(url):
+        with db.connect() as conn:
+            claim = conn.execute("SELECT worker_pid,worker_start,claim_id FROM detail_jobs WHERE url=?", (url,)).fetchone()
+            assert claim["claim_id"] and (claim["worker_pid"], claim["worker_start"]) == (os.getpid(), "fixture worker start")
+            if replace_claim:
+                conn.execute("UPDATE detail_jobs SET claim_id='new' WHERE url=?", (url,))
+            else:
+                conn.execute("INSERT INTO news_article_heads VALUES (?, 'new-version')", (identity_key(url),))
+        payload = dict(source="test", title="old", author="", published_at=STAMP, content=BODY,
+                       content_length=len(BODY), raw_json="{}")
+        return fetch_succeeds, payload, "NETWORK_ERROR: temporary"
+
+    monkeypatch.setattr(reader.runtime.fetcher, "run_opencli_detail", changed_during_fetch)
+    assert reader.runtime.details.process_pending_jobs_once()
+    row = job(reader)
+    assert (row["status"], row["attempts"], row["claim_id"]) == (("running", 1, "new") if replace_claim else ("failed", 1, None))
+    if not replace_claim:
+        assert row["worker_pid"] is None and row["worker_start"] is None and row["last_error"].startswith("INTERRUPTED:")
+    with db.connect() as conn:
+        assert not conn.execute("SELECT 1 FROM article_details UNION ALL SELECT 1 FROM ai_jobs").fetchone()
+
+
+def test_migrate_running_detail_job_twice(tmp_path, reader):
+    with closing(sqlite3.connect(tmp_path / "legacy.db")) as conn:
+        conn.execute("""CREATE TABLE detail_jobs(url TEXT PRIMARY KEY,item_id TEXT,source TEXT,status TEXT NOT NULL,
+            attempts INTEGER,last_error TEXT,queued_at TEXT,started_at TEXT,finished_at TEXT,next_attempt_at TEXT,
+            worker_pid INTEGER,auto_translate INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL)""")
+        conn.execute("INSERT INTO detail_jobs(url,status,attempts,worker_pid,updated_at) VALUES(?,'running',2,123,?)", (URL, STAMP))
+        for _ in range(2):
+            apply_schema(conn, reader.runtime.db.schema_path)
+        assert conn.execute("SELECT status,attempts,worker_pid,worker_start,claim_id FROM detail_jobs").fetchone() == (
+            "running", 2, 123, None, None)
+
+
+def test_worker_alternates_between_backlogged_queues(reader, monkeypatch):
+    worker = details.DetailWorker(reader.runtime.db, reader.runtime.fetcher, threading.Lock())
+    worker.stop_event = Mock(spec=threading.Event)
+    worker.stop_event.is_set.side_effect = (False, False, False, False, True)
+    calls = []
+
+    def detail(owner):
+        calls.append("detail")
+        return True
+
+    def translate(owner):
+        calls.append("translation")
+        return True
+
+    monkeypatch.setattr(worker, "process_pending_jobs_once", detail)
+    monkeypatch.setattr(worker, "process_pending_ai_once", translate)
+    worker.detail_worker_loop()
+    assert calls == ["detail", "translation", "detail", "translation"]

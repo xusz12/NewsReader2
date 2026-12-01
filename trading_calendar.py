@@ -8,16 +8,14 @@ import logging
 import os
 from pathlib import Path
 import re
-import ssl
 import tempfile
 import threading
 from urllib.parse import urljoin, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request
 from zoneinfo import ZoneInfo
 
-import certifi
+from https_client import urlopen
 from settings import resolve_db_path
-
 from trading_calendar_data import read_cache, read_years, validate_year
 
 TZ = ZoneInfo("Asia/Shanghai")
@@ -131,7 +129,7 @@ def fetch_page(url):
         raise ValueError("calendar_invalid_source")
     request = Request(url, headers={"User-Agent": "NewsReader/1.0 (trading-calendar)",
                                    "Accept": "text/html", "Accept-Encoding": "identity"})
-    with urlopen(request, timeout=12, context=ssl.create_default_context(cafile=certifi.where())) as response:
+    with urlopen(request, timeout=12) as response:
         if not official_url(response.url):
             raise ValueError("calendar_invalid_source")
         data = response.read(MAX_PAGE_BYTES + 1)

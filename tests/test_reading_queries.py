@@ -3,8 +3,6 @@
 import feed_sources
 import sqlite3
 
-from nr import database
-
 from nr import configuration
 from urllib.parse import urlencode
 
@@ -41,12 +39,12 @@ def test_combined_facets_match_legacy_queries_and_cursor_pages(api, endpoint, qu
 
 def test_list_evaluates_visibility_once_then_only_hydrates_page(api, monkeypatch):
     module, client = api
-    original = database.is_bloomberg_video_url
+    original = feed_sources.is_bloomberg_video_url
     calls = []
     def visible(url):
         calls.append(url)
         return original(url)
-    monkeypatch.setattr(database, 'is_bloomberg_video_url', visible)
+    monkeypatch.setattr(feed_sources, 'is_bloomberg_video_url', visible)
     data = client.get("/api/news?read_filter=unread&include_facets=1&per=10").json
     assert data["total"] == 36 and len(data["items"]) == 10
     assert len(calls) <= 46  # One filtered scope plus the 10 visible page rows.
