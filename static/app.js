@@ -193,8 +193,7 @@ const settings = new SettingsPanel({
   },
   onSaved: () => {
     feedPreviews.clear();
-    sourceGroups = [];
-    sourceCatalogByCollection.clear();
+    invalidateSourceCatalog();
     refreshClassification();
     loadFeed();
     refreshBadges();
@@ -203,10 +202,9 @@ const settings = new SettingsPanel({
   onSources: renderSources,
   onSourceDeleted: ({deleted_item_ids: ids}) => {
     feedPreviews.clear();
-    sourceGroups = [];
+    invalidateSourceCatalog();
     const deleted = new Set(ids);
     stateWrites.version++;
-    sourcesSequence++;
     sourceCountsByCollection.clear();
     for (const id of deleted) {
       state.readerViews.delete(id);
@@ -743,6 +741,7 @@ async function loadFeed(append = false) {
     ...feedParams(),
     page: String(state.page + 1),
     include_facets: "1",
+    view: "reader",
     feed_filters: "1",
   });
   if (append && state.batch !== null) params.set("batch", String(state.batch));
@@ -811,7 +810,7 @@ async function searchNews(sequence, signal, params = feedParams()) {
     pages = 1;
   do {
     const data = await api(
-      `/api/search?${new URLSearchParams({ ...params, ...(batch == null ? {} : {batch:String(batch)}), feed_filters: "1", page: String(page), per: "100" })}`,
+      `/api/search?${new URLSearchParams({ ...params, ...(batch == null ? {} : {batch:String(batch)}), feed_filters: "1", view: "reader", page: String(page), per: "100" })}`,
       { signal },
     );
     batch = data.batch;
@@ -904,11 +903,12 @@ async function pollCollection() {
     $("#retryCollectionTranslationBtn").hidden = !(failed || publicationFailed);
     $("#retryCollectionTranslationBtn").textContent = failed && publicationFailed ? "重试失败项" : failed ? "重试隔离新闻" : "重试入库";
     if (previous && (previous.batch !== data.batch || previous.source_errors !== data.source_errors)) {
-      sourceGroups = [];
-      sourceCatalogByCollection.clear();
+      if (previous.batch !== data.batch) {
+        invalidateSourceCatalog();
+        void refreshClassification();
+      }
       void refreshBadges();
       void upstreamErrors.refreshBadge();
-      if (previous.batch !== data.batch) void refreshClassification();
     }
     if (state.batch !== null && !state.loading && ["feed","important","favorites","read_later"].includes(state.collection)) {
       if (Number.isSafeInteger(data.batch) && data.batch <= state.batch) {
@@ -1095,13 +1095,19 @@ async function updateBadges() {
     renderCategories();
   };
   if (state.collection === "summaries") summaries.refreshScope();
-  void loadSources();
+  const sourcesCached = sourceGroups !== null;
+  if (sourcesCached) void loadSources();
   try {
     await Promise.allSettled([
-      api("/api/nav-summary").then(data => {
+      api("/api/nav-summary?view=reader").then(data => {
         if (!countsAreCurrent(snapshot)) return;
+        const catalogScope = JSON.stringify(data.summary.source_catalog_scope);
+        if (sourcesCached && catalogScope && sourceCatalogScope !== catalogScope) invalidateSourceCatalog();
+        sourceCatalogScope = catalogScope;
         navSummary = data.summary;
         renderNavCounts();
+      }).finally(() => {
+        if (!sourcesCached || sourceGroups === null) void loadSources();
       }),
       hasFeed ? api(`/api/${state.query ? "search" : "news"}?${params}`).then(count => {
         if (!countsAreCurrent(snapshot) || feedSequence !== state.sequence || scope !== filterCountScope()) return;
@@ -1120,9 +1126,16 @@ async function updateBadges() {
   }
 }
 let sourcesSequence = 0;
-let sourceGroups = [];
+let sourceGroups = null;
+let sourceCatalogScope;
 const sourceCountsByCollection = new Map();
 const sourceCatalogByCollection = new Map();
+function invalidateSourceCatalog() {
+  sourcesSequence++;
+  sourceGroups = null;
+  sourceCatalogScope = undefined;
+  sourceCatalogByCollection.clear();
+}
 async function loadSources() {
   const currentCollection = state.collection;
   if (["reports", "topics", "summaries"].includes(currentCollection)) return;
@@ -1132,7 +1145,7 @@ async function loadSources() {
   try {
     // Source availability covers the whole collection; badges still count unread items.
     const includeCatalog = readFilter === "unread" && !sourceCatalogByCollection.has(currentCollection);
-    const data = await api(`/api/sources?collection=${collection}&read_filter=${readFilter}${includeCatalog ? "&include_catalog=1" : ""}${sourceGroups.length ? "" : "&source_groups=1"}`);
+    const data = await api(`/api/sources?collection=${collection}&read_filter=${readFilter}${includeCatalog ? "&include_catalog=1" : ""}${sourceGroups ? "" : "&source_groups=1"}`);
     if (sequence !== sourcesSequence || currentCollection !== state.collection) return;
     if (data.groups && countsAreCurrent(snapshot)) sourceGroups = data.groups;
     if (countsAreCurrent(snapshot)) sourceCountsByCollection.set(currentCollection, data.sources);
@@ -1146,7 +1159,7 @@ async function loadSources() {
 }
 function renderSources() {
   $("#sourceFilters").closest(".nav-section").hidden = ["topics", "reports", "summaries"].includes(state.collection);
-  const groups = sourceGroups.length ? sourceGroups : settings.saved?.feed_source_subkeys?.groups || [];
+  const groups = sourceGroups?.length ? sourceGroups : settings.saved?.feed_source_subkeys?.groups || [];
   const sourceCounts = sourceCountsByCollection.get(state.collection) || [];
   const showCount = ["feed", "read_later", "favorites"].includes(state.collection) && sourceCountsByCollection.has(state.collection);
   const counts = new Map(sourceCounts.map(source => [source.key, source]));
@@ -1284,7 +1297,7 @@ async function selectNews(item, mobile = true, openedByUser = false, { skipRemem
   agent.select(item, null, { navigating: !!notificationAgent });
   if (mobile) enterReader();
   try {
-    const data = await api(`/api/news/${encodeURIComponent(item.id)}/detail`);
+    const data = await api(`/api/news/${encodeURIComponent(item.id)}/detail?view=reader`);
     if (sequence !== state.detailSequence || requestSequence !== state.detailRequestSequence || !navigationCurrent()) return false;
     stateWrites.reconcile(item.id, data, stateVersion);
     state.detail = data;
@@ -1332,7 +1345,7 @@ function pollDetail(item, sequence) {
     const stateVersion = stateWrites.version;
     const requestSequence = ++state.detailRequestSequence;
     try {
-      const data = await api(`/api/news/${encodeURIComponent(item.id)}/detail`);
+      const data = await api(`/api/news/${encodeURIComponent(item.id)}/detail?view=reader`);
       if (sequence !== state.detailSequence || requestSequence !== state.detailRequestSequence) return;
       stateWrites.reconcile(item.id, data, stateVersion);
       const changed =
@@ -1511,7 +1524,7 @@ async function refreshStateDetail(id) {
   const requestSequence = refreshReader ? ++state.detailRequestSequence : null;
   try {
     if (!refreshReader) {
-      const data = await api(`/api/news/status?${new URLSearchParams({ ids: id })}`);
+      const data = await api(`/api/news/status?${new URLSearchParams({ ids: id, view: "reader" })}`);
       if (feedSequence !== state.sequence) return;
       const item = state.items.find(row => row.id === id);
       const status = data.items.find(row => row.id === id);
@@ -1524,7 +1537,7 @@ async function refreshStateDetail(id) {
       }
       return;
     }
-    const payload = await api(`/api/news/${encodeURIComponent(id)}/detail`);
+    const payload = await api(`/api/news/${encodeURIComponent(id)}/detail?view=reader`);
     if (state.selected?.id !== id || sequence !== state.detailSequence || requestSequence !== state.detailRequestSequence || stateWrites.has(id, "read_later")) return;
     stateWrites.reconcile(id, payload, stateVersion);
     const item = state.selected;
@@ -1570,7 +1583,7 @@ setInterval(async () => {
   const stateVersion = stateWrites.version;
   const feedSequence = state.sequence;
   try {
-    const data = await api(`/api/news/status?${new URLSearchParams({ ids: ids.join(",") })}`);
+    const data = await api(`/api/news/status?${new URLSearchParams({ ids: ids.join(","), view: "reader" })}`);
     if (feedSequence !== state.sequence) return;
     let changed = false;
     for (const row of data.items) {
@@ -2079,8 +2092,6 @@ $("#markAllReadBtn").onclick = event => busy(event.currentTarget, markAllRead);
 document.addEventListener("visibilitychange", trackFeedReading);
 function syncVisibleCounts() {
   if (document.hidden) return;
-  sourceGroups = [];
-  sourceCatalogByCollection.clear();
   refreshBadges();
 }
 document.addEventListener("visibilitychange", syncVisibleCounts);

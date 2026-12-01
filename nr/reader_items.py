@@ -11,6 +11,11 @@ from feed_sources import derive_source_key, visible_news_sql
 
 ITEM_DATE_SQL = "COALESCE(NULLIF(items.date, ''), substr(items.published_at, 1, 10))"
 NEWS_SORT_ORDERS = {"default", "reverse"}
+REMINDER_COUNTS = """
+    COUNT(nr.id) AS active_reminder_count,
+    COUNT(CASE WHEN nr.remind_at <= datetime('now', 'localtime') THEN 1 END) AS due_reminder_count,
+    MIN(nr.remind_at) AS next_remind_at,"""
+REMINDER_JOIN = "LEFT JOIN news_reminders nr ON nr.item_id=items.id AND nr.status='active'"
 
 
 def parse_news_sort_order(args) -> str:
@@ -35,7 +40,7 @@ def reader_subject(conn, item_id):
     return conn.execute("SELECT id, title, url, source, published_at FROM items WHERE id=?", (item_id,)).fetchone()
 
 
-def serialize_news_rows(items: list[dict], market_tags_map: dict[str, list[dict]], conn) -> list[dict]:
+def serialize_news_rows(items: list[dict], market_tags_map: dict[str, list[dict]] | None, conn) -> list[dict]:
     if not items:
         return items
     news_classification.attach(conn, items)
@@ -54,9 +59,10 @@ def serialize_news_rows(items: list[dict], market_tags_map: dict[str, list[dict]
         item["note_count"] = (len(notes) if structured else 1) if item.get("has_note") else 0
         item["note_preview"] = build_note_preview(item.pop("note_preview_source", None))
         item["latest_note_preview"] = build_note_preview(notes[-1]) if structured else item["note_preview"]
-        tags = market_tags_map.get(item.get("url") or "", [])
-        item["market_tags"] = tags
-        item["has_market_tags"] = 1 if tags else 0
+        if market_tags_map is not None:
+            tags = market_tags_map.get(item.get("url") or "", [])
+            item["market_tags"] = tags
+            item["has_market_tags"] = 1 if tags else 0
         item["source_key"] = derive_source_key(item.get("url"), item.get("source_type"), item.get("source"))
         date_key, date_label = derive_date_meta(item.get("published_at"), item.get("date"))
         item["date_key"] = date_key
@@ -64,7 +70,7 @@ def serialize_news_rows(items: list[dict], market_tags_map: dict[str, list[dict]
     return items
 
 
-def load_news_item_map(conn: sqlite3.Connection, item_ids: list[str]) -> dict[str, dict]:
+def load_news_item_map(conn: sqlite3.Connection, item_ids: list[str], *, reader_view=False) -> dict[str, dict]:
     ordered_ids = [item_id for item_id in item_ids if item_id]
     if not ordered_ids:
         return {}
@@ -83,24 +89,8 @@ def load_news_item_map(conn: sqlite3.Connection, item_ids: list[str]) -> dict[st
                aj.status AS ai_status,
                aj.last_error AS ai_error,
                CASE WHEN aa.url IS NULL THEN 0 ELSE 1 END AS ai_ready,
-               aa.conclusion_zh AS ai_conclusion_zh,
-               (
-                 SELECT COUNT(*)
-                 FROM news_reminders nr
-                 WHERE nr.item_id = items.id AND nr.status = 'active'
-               ) AS active_reminder_count,
-               (
-                 SELECT COUNT(*)
-                 FROM news_reminders nr
-                 WHERE nr.item_id = items.id
-                   AND nr.status = 'active'
-                   AND nr.remind_at <= datetime('now', 'localtime')
-               ) AS due_reminder_count,
-               (
-                 SELECT MIN(nr.remind_at)
-                 FROM news_reminders nr
-                 WHERE nr.item_id = items.id AND nr.status = 'active'
-               ) AS next_remind_at
+               {"" if reader_view else REMINDER_COUNTS}
+               aa.conclusion_zh AS ai_conclusion_zh
         FROM items
         LEFT JOIN item_state st ON st.item_id = items.id
         LEFT JOIN news_item_detail_jobs dj ON dj.item_id=items.id
@@ -108,13 +98,14 @@ def load_news_item_map(conn: sqlite3.Connection, item_ids: list[str]) -> dict[st
         LEFT JOIN article_notes an ON an.url = items.url
         LEFT JOIN news_item_ai_jobs aj ON aj.item_id=items.id
         LEFT JOIN news_item_ai aa ON aa.item_id=items.id
+        {"" if reader_view else REMINDER_JOIN}
         WHERE items.id IN ({placeholders})
           AND {visible_news_sql(by_id=True)}
+        {"" if reader_view else "GROUP BY items.id"}
         """,
         ordered_ids,
     ).fetchall()
-    urls = [row["url"] for row in rows if row["url"]]
-    market_tags_map = load_market_tags_map(conn, urls)
+    market_tags_map = None if reader_view else load_market_tags_map(conn, [row["url"] for row in rows if row["url"]])
     serialized = serialize_news_rows([dict(row) for row in rows], market_tags_map, conn)
     return {item["id"]: item for item in serialized}
 

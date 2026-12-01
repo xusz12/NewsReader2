@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
 async function sidebarCounts(page, count) {
-  await page.route('**/api/nav-summary', route => route.fulfill({ json: {
+  await page.route('**/api/nav-summary?view=reader', route => route.fulfill({ json: {
     ok: true, summary: { feed_unread: count, read_later_unread: count, favorites: count },
   } }));
   await page.route('**/api/sources?*', route => route.fulfill({ json: {

@@ -568,6 +568,7 @@ def test_session_schema_skips_warm_migrations_and_repairs_a_replaced_library(tmp
 
     monkeypatch.setattr(sessions.db, "agent_connect", traced_connection)
     with closing(sessions.connect()) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert not any(sql.lstrip().upper().startswith(("CREATE", "ALTER")) for sql in commands)
         conn.execute("DROP INDEX idx_agent_notifications_unread")
     with closing(sessions.connect()) as conn:
@@ -582,5 +583,6 @@ def test_session_schema_skips_warm_migrations_and_repairs_a_replaced_library(tmp
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(lambda _: sessions.ensure_agent_db(), range(8)))
     with closing(sessions.connect()) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
         assert {"preserved", "agent_sessions", "agent_jobs", "agent_messages", "agent_notifications"} <= tables

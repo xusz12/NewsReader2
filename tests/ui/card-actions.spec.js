@@ -120,7 +120,7 @@ test('a slow article refresh does not block another read-later click or other bu
   await start(page);
   const gate = deferred();
   let refreshes = 0;
-  await page.route('**/api/news/ui-064/detail', async route => {
+  await page.route('**/api/news/ui-064/detail?view=reader', async route => {
     const response = await route.fetch();
     refreshes++;
     await gate.promise;
@@ -143,7 +143,7 @@ test('a slow article refresh does not block another read-later click or other bu
 
 test('a detail snapshot taken before the click cannot overwrite the saved flag', async ({ page }) => {
   const gate = deferred(), captured = deferred();
-  await page.route('**/api/news/ui-064/detail', async route => {
+  await page.route('**/api/news/ui-064/detail?view=reader', async route => {
     const response = await route.fetch();
     captured.resolve();
     await gate.promise;
@@ -169,7 +169,7 @@ test('saving read-later refreshes an unopened failed card using only its lightwe
   });
   await start(page);
   let details = 0;
-  page.on('request', request => { if (request.url().endsWith('/ui-063/detail')) details++; });
+  page.on('request', request => { if (request.url().endsWith('/ui-063/detail?view=reader')) details++; });
   const later = page.locator('[data-id="ui-063"] [data-state="read_later"]');
   await later.click();
   await expect(later).toHaveAttribute('aria-busy', 'false');
@@ -216,7 +216,7 @@ test('late status polling preserves a newer read-later save without rebuilding c
 test('a late initial detail response cannot replace the ready body from a newer state refresh', async ({ page }) => {
   const gate = deferred(), captured = deferred();
   let first = true;
-  await page.route('**/api/news/ui-064/detail', async route => {
+  await page.route('**/api/news/ui-064/detail?view=reader', async route => {
     if (!first) return route.continue();
     first = false;
     const data = await (await route.fetch()).json();
@@ -230,7 +230,7 @@ test('a late initial detail response cannot replace the ready body from a newer 
   await button(page, 'read_later').click();
   await expect(button(page, 'read_later')).toHaveAttribute('aria-busy', 'false');
   await expect(page.locator('#articleBodyContent')).not.toBeEmpty();
-  const lateResponse = page.waitForResponse('**/api/news/ui-064/detail');
+  const lateResponse = page.waitForResponse('**/api/news/ui-064/detail?view=reader');
   gate.resolve();
   await (await lateResponse).finished();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));

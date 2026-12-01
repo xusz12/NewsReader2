@@ -49,7 +49,7 @@ test("宽屏偏好持久化，助手和中屏的临时展开各自结束时恢�
 test("紧凑轨仅显示有更新的三类红点，保留图标位置、焦点与完整名称", async ({page,browserName}) => {
   await page.setViewportSize({width:1024,height:768});
   const summary = {feed_unread:125,read_later_unread:2,topics_unseen:132,favorites:14};
-  await page.route("**/api/nav-summary", route => route.fulfill({json:{ok:true,summary}}));
+  await page.route("**/api/nav-summary?view=reader", route => route.fulfill({json:{ok:true,summary}}));
   await page.goto("/");
   const nav = page.locator("#leftNavDrawer");
   await expect(nav.locator(".has-updates")).toHaveCount(3);

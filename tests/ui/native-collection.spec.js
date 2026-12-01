@@ -10,6 +10,30 @@ async function start(page) {
   await expect(page.locator('#pipelineStatus')).not.toContainText('正在连接');
 }
 
+test('idle counts reuse the source catalog and a new batch refreshes it', async ({page, request}) => {
+  await page.clock.install();
+  const catalogs = [];
+  await page.route('**/api/sources?*', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    catalogs.push([params.has('include_catalog'), params.has('source_groups')]);
+    const data = await (await route.fetch()).json();
+    if (data.groups) data.groups = [];
+    await route.fulfill({json:data});
+  });
+  await start(page);
+  await expect(page.locator('[data-source="all"] .nav-badge')).toBeVisible();
+  expect(catalogs.at(-1)).toEqual([true, true]);
+  const sync = page.waitForResponse(resp => new URL(resp.url()).pathname === '/api/sources');
+  await page.clock.fastForward(30000);
+  await sync;
+  expect(catalogs.at(-1)).toEqual([false, false]);
+  await request.post('/__test/new-news');
+  const refresh = page.waitForResponse(resp => new URL(resp.url()).searchParams.get('source_groups') === '1');
+  await page.evaluate(() => document.dispatchEvent(new Event('collection:changed')));
+  await refresh;
+  expect(catalogs.at(-1)).toEqual([true, true]);
+});
+
 test('unchanged ingestion skips the feed count and an outstanding arrival follows the current filter', async ({page,request}) => {
   const counts = [];
   page.on('request', req => {

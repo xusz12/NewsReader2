@@ -118,7 +118,7 @@ test('old nav, list-total and source responses cannot undo a newer read', async 
     await held.promise;
     await route.fulfill({ response });
   };
-  await page.route('**/api/nav-summary', intercept(0));
+  await page.route('**/api/nav-summary?view=reader', intercept(0));
   await page.route('**/api/news?*count_only=1*', intercept(1));
   await page.route('**/api/sources?collection=feed&read_filter=unread*', intercept(2));
   try {

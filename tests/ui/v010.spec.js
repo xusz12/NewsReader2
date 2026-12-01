@@ -55,7 +55,7 @@ test('unconfigured translation settings ignore stale default candidates and pres
 });
 
 test('reader displays a concrete Chinese fetch error without diagnosis', async ({ page }) => {
-  await page.route('**/api/news/ui-064/detail', async route => {
+  await page.route('**/api/news/ui-064/detail?view=reader', async route => {
     const data = await (await route.fetch()).json();
     data.detail_status = 'failed';
     data.job = { ...(data.job || {}), last_error: 'BROWSER_CONNECT: Browser Bridge extension not connected' };

@@ -166,7 +166,7 @@ for (const beforeSend of [false, true]) test(`迟到的文章快照保留已完�
     new MutationObserver(() => window.replacedAgentAnswers.push(el.innerText))
       .observe(el, {childList:true, subtree:true, characterData:true});
   });
-  await page.route('**' + detail, route => route.fulfill({json:stale}), {times:1});
+  await page.route('**' + detail + '?view=reader', route => route.fulfill({json:stale}), {times:1});
   await Promise.all([
     page.waitForResponse(res => new URL(res.url()).pathname === detail),
     page.locator('[data-id="ui-064"] .news-card-title').evaluate(node => node.click()),
@@ -341,7 +341,7 @@ test('target success then detail 503 preserves notice after closing; successful 
   await start(page);
   const result = await complete(request, { item_id: 'ui-000', answer: '详情加载成功前必须保留的回复' });
   const latest = await complete(request, { item_id: 'ui-000', new_session: true, answer: '不能替换指定会话的较新回复' });
-  await page.route('**/api/news/ui-000/detail', route => route.fulfill({ status: 503, json: { ok: false, error: 'fixture_detail_failed' } }));
+  await page.route('**/api/news/ui-000/detail?view=reader', route => route.fulfill({ status: 503, json: { ok: false, error: 'fixture_detail_failed' } }));
   await openNotice(page, result.job_id);
   await expect(page.locator('#retryReaderBtn')).toBeVisible();
   await expect(page.locator('#agentNotificationsStatus')).toContainText('通知已保留');
@@ -350,7 +350,7 @@ test('target success then detail 503 preserves notice after closing; successful 
   await wake(page);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect((await snapshot(request)).notifications.map(row => row.id)).toContain(result.job_id);
-  await page.unroute('**/api/news/ui-000/detail');
+  await page.unroute('**/api/news/ui-000/detail?view=reader');
   await page.locator('#retryReaderBtn').click();
   await expect(page.locator('#agentChatStream')).toContainText('详情加载成功前必须保留的回复');
   await expect(page.locator('#agentChatStream')).not.toContainText('不能替换指定会话的较新回复');

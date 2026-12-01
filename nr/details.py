@@ -540,6 +540,7 @@ class DetailWorker:
 def register(app, db, store):
     @app.get("/api/news/<item_id>/detail")
     def api_news_detail(item_id: str):
+        reader_view = request.args.get("view") == "reader"
         conn = db.connect()
         try:
             item = conn.execute(
@@ -566,7 +567,7 @@ def register(app, db, store):
             news_versions.attach(conn, [version_meta])
             related_ids = [version_meta.get(key) for key in ("previous_item_id", "latest_item_id")
                            if version_meta.get(key) and version_meta[key] != item_id]
-            related = reader_items.load_news_item_map(conn, related_ids) if related_ids else {}
+            related = reader_items.load_news_item_map(conn, related_ids, reader_view=reader_view) if related_ids else {}
             version_meta["previous_version"] = related.get(version_meta.get("previous_item_id"))
             version_meta["latest_version"] = related.get(version_meta.get("latest_item_id"))
             job = None
@@ -575,9 +576,6 @@ def register(app, db, store):
             ai_job = None
             ai = None
             note_row = None
-            market_tags: list[dict] = []
-            tracked_topic_choices: list[dict] = []
-            reminders: list[dict] = []
             highlight_payload = {
                 "body_ready": False,
                 "body_kind": highlights.ARTICLE_HIGHLIGHT_BODY_KIND,
@@ -595,28 +593,10 @@ def register(app, db, store):
                     for body_kind in sorted(highlights.ARTICLE_HIGHLIGHT_BODY_KINDS)
                 },
             }
-            reminder_summary = {
-                "active_total": 0,
-                "due_total": 0,
-                "done_total": 0,
-                "dismissed_total": 0,
-                "total": 0,
-            }
             state_row = conn.execute(
                 "SELECT read_at, important_at, read_later_at, read_later_done_at, favorite_at FROM item_state WHERE item_id=?",
                 (item_id,),
             ).fetchone()
-            market_tag_choices = market.load_market_tag_definitions(conn, active_only=True)
-            tracked_topic_choices = tracked_topics.load_tracked_topic_choices(conn)
-            reminders = load_item_reminders(conn, item_id)
-            reminder_summary = {
-                "total": len(reminders),
-                "active_total": sum(1 for reminder in reminders if reminder["status"] == "active"),
-                "due_total": sum(1 for reminder in reminders if reminder["is_due"]),
-                "done_total": sum(1 for reminder in reminders if reminder["status"] == "done"),
-                "dismissed_total": sum(1 for reminder in reminders if reminder["status"] == "dismissed"),
-            }
-            detail = None
             detail_out = None
             if url:
                 job = conn.execute(
@@ -639,7 +619,6 @@ def register(app, db, store):
                     "SELECT note, created_at, updated_at FROM article_notes WHERE url=?",
                     (url,),
                 ).fetchone()
-                market_tags = reader_items.load_market_tags_map(conn, [url]).get(url, [])
                 highlight_payload = highlights.load_article_highlights_response(conn, url, item_id=item_id)
 
                 detail_out = dict(detail) if detail else None
@@ -658,6 +637,26 @@ def register(app, db, store):
                         detail_out["media_images"] = []
                 if detail_out and "raw_json" in detail_out:
                     del detail_out["raw_json"]
+            legacy = {}
+            if not reader_view:
+                market_tags = reader_items.load_market_tags_map(conn, [url]).get(url, []) if url else []
+                reminders = load_item_reminders(conn, item_id)
+                legacy = {
+                    "market_tags": market_tags,
+                    "has_market_tags": int(bool(market_tags)),
+                    "market_tag_choices": market.load_market_tag_definitions(conn, active_only=True),
+                    "tracked_topic_choices": tracked_topics.load_tracked_topic_choices(conn),
+                    "reminders": reminders,
+                    "reminder_summary": {
+                        "total": len(reminders),
+                        "active_total": sum(r["status"] == "active" for r in reminders),
+                        "due_total": sum(r["is_due"] for r in reminders),
+                        "done_total": sum(r["status"] == "done" for r in reminders),
+                        "dismissed_total": sum(r["status"] == "dismissed" for r in reminders),
+                    },
+                    "chat_context": news_chat.build_news_chat_context(
+                        item=item, detail=detail, ai=ai, note_row=note_row, market_tags=market_tags),
+                }
         finally:
             conn.close()
 
@@ -697,19 +696,7 @@ def register(app, db, store):
                 "highlight_body_kind": highlight_payload["body_kind"],
                 "highlight_content_hash": highlight_payload["content_hash"],
                 "highlight_surfaces": highlight_payload["highlight_surfaces"],
-                "market_tags": market_tags,
-                "has_market_tags": 1 if market_tags else 0,
-                "market_tag_choices": market_tag_choices,
-                "tracked_topic_choices": tracked_topic_choices,
-                "reminders": reminders,
-                "reminder_summary": reminder_summary,
-                "chat_context": news_chat.build_news_chat_context(
-                    item=item,
-                    detail=detail,
-                    ai=ai,
-                    note_row=note_row,
-                    market_tags=market_tags,
-                ),
+                **legacy,
                 "agent": agent_payload,
             }
         )

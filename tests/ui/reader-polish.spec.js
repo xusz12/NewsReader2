@@ -63,7 +63,7 @@ test('persistent highlights in body, conclusion and points, including formatted 
 
 test('restored highlights preserve article text when source edits change their resolved order', async ({ page }) => {
   const body = '先出现的判断与后出现的判断。';
-  await page.route('**/api/news/ui-064/detail', async route => {
+  await page.route('**/api/news/ui-064/detail?view=reader', async route => {
     const data = await (await route.fetch()).json();
     data.ai.body_zh = body;
     // Existing records retain their original order after the text has moved.
@@ -108,7 +108,7 @@ test('empty thoughts are quiet and tweets without insights hide the notes box', 
   await expect(page.locator('.research-notes')).toHaveClass(/notes-empty/);
   await expect(page.locator('.research-notes h3, .thoughts-count')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '写想法', exact: true })).toBeVisible();
-  await page.route('**/api/news/ui-064/detail', async route => {
+  await page.route('**/api/news/ui-064/detail?view=reader', async route => {
     const data = await (await route.fetch()).json();
     data.ai = null; data.ai_status = 'none';
     await route.fulfill({ json: data });

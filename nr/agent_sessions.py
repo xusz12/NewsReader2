@@ -264,6 +264,7 @@ class AgentSessions:
             raise
 
     def _migrate_schema(self, conn: sqlite3.Connection) -> None:
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(
             """
         CREATE TABLE IF NOT EXISTS agent_sessions (

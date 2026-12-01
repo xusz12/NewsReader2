@@ -149,7 +149,7 @@ test('new idea resolves to one saved record even when the selection changes duri
 });
 
 test('missing article body retains notes and late article responses cannot replace standalone editing', async ({ page }) => {
-  await page.route('**/api/news/ui-064/detail', async route => {
+  await page.route('**/api/news/ui-064/detail?view=reader', async route => {
     const data = await (await route.fetch()).json();
     data.detail = null; data.ai = null; data.detail_status = 'failed'; data.ai_status = 'none';
     await route.fulfill({ json: data });
@@ -159,14 +159,14 @@ test('missing article body retains notes and late article responses cannot repla
   await expect(page.locator('.saved-note')).toContainText('既有研究判断');
   await expect(page.locator('#articleBodyContent')).toHaveCount(0);
   await expect(page.locator('#fetchArticleBtn')).toBeEnabled();
-  await page.unroute('**/api/news/ui-064/detail');
+  await page.unroute('**/api/news/ui-064/detail?view=reader');
   let release;
   const gate = new Promise(resolve => { release = resolve; });
-  await page.route('**/api/news/ui-064/detail', async route => { await gate; await route.continue(); });
+  await page.route('**/api/news/ui-064/detail?view=reader', async route => { await gate; await route.continue(); });
   await linked(page).click();
   await standaloneCard(page).click();
   await page.locator('#ideaNote').fill('迟到响应不应覆盖此草稿');
-  const response = page.waitForResponse(r => r.url().endsWith('/ui-064/detail'));
+  const response = page.waitForResponse(r => r.url().endsWith('/ui-064/detail?view=reader'));
   release();
   await response;
   await expect(page.locator('#detailPanelFeed')).toBeHidden();

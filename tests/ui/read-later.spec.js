@@ -106,12 +106,12 @@ test('opening only completes after the body loads successfully; retry preserves 
   await request.patch('/api/news/ui-064/state', { data: { read_later: true } });
   await start(page);
   await page.locator('#navReadLaterBtn').click();
-  await page.route('**/api/news/ui-064/detail', route => route.fulfill({ status: 500, json: { error: '正文读取失败' } }));
+  await page.route('**/api/news/ui-064/detail?view=reader', route => route.fulfill({ status: 500, json: { error: '正文读取失败' } }));
   await card(page).locator('.news-card-title').click();
   await expect(page.locator('#retryReaderBtn')).toBeVisible();
   await expect(later(page)).toHaveText('全文待看');
   expect((await detail(request, 'ui-064')).read_later_done_at).toBeNull();
-  await page.unroute('**/api/news/ui-064/detail');
+  await page.unroute('**/api/news/ui-064/detail?view=reader');
   await page.locator('#retryReaderBtn').click();
   await expect(page.locator('#articleBodyContent')).not.toBeEmpty();
   await expect(later(page)).toHaveText('已看完');
@@ -135,7 +135,7 @@ async function pipeline(page, initial) {
     if (item) patch(item);
     await route.fulfill({ json: data });
   });
-  await page.route('**/api/news/ui-064/detail', async route => route.fulfill({ json: patch(await (await route.fetch()).json()) }));
+  await page.route('**/api/news/ui-064/detail?view=reader', async route => route.fulfill({ json: patch(await (await route.fetch()).json()) }));
   await page.route('**/api/news/status?*', async route => {
     const data = await (await route.fetch()).json();
     const item = data.items.find(row => row.id === 'ui-064');
@@ -255,7 +255,7 @@ for (const leave of ['settings', 'hidden', 'mobile back', 'leave and return']) {
     let release, captured;
     const gate = new Promise(resolve => { release = resolve; });
     const started = new Promise(resolve => { captured = resolve; });
-    await page.route('**/api/news/ui-064/detail', async route => {
+    await page.route('**/api/news/ui-064/detail?view=reader', async route => {
       const response = await route.fetch();
       captured();
       await gate;

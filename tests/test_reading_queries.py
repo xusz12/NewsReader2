@@ -103,6 +103,33 @@ def test_read_later_counts_do_not_open_article_bodies(api, monkeypatch):
     assert sum(row["count"] for row in sources["sources"]) == 1
 
 
+def test_reader_view_skips_legacy_queries_and_keeps_reader_data(api, monkeypatch):
+    module, client = api
+    statements = []
+    connect = module.runtime.db.connect
+
+    def traced():
+        conn = connect()
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    monkeypatch.setattr(module.runtime.db, "connect", traced)
+    legacy_fields = {"market_tags", "has_market_tags", "market_tag_choices", "tracked_topic_choices",
+                     "reminders", "reminder_summary", "chat_context"}
+    url = "/api/news/n00/detail"
+    full = client.get(url).json
+    full_count = len(statements)
+    statements.clear()
+    reader = client.get(url, query_string={"view": "reader"}).json
+    assert reader == {k: v for k, v in full.items() if k not in legacy_fields}
+    assert len(statements) == full_count - 4
+    for endpoint in ("/api/nav-summary", "/api/news", "/api/news/status?ids=n00"):
+        response = client.get(endpoint + ("&" if "?" in endpoint else "?") + "view=reader")
+        assert response.status_code == 200
+    sql = " ".join(statements).lower()
+    assert all(table not in sql for table in ("news_reminders", "market_tag_definitions", "tracked_topics", "review_chains"))
+
+
 @pytest.mark.parametrize("collection,flag", [("favorites", "favorite"), ("important", "important")])
 def test_sparse_saved_collections_preserve_both_batch_boundaries(api, collection, flag):
     module, client = api

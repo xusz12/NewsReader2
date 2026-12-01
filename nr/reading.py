@@ -116,24 +116,28 @@ def count_pending_review_chains(conn: sqlite3.Connection) -> int:
     return int((row["c"] if row else 0) or 0)
 
 
-def load_nav_summary(conn: sqlite3.Connection) -> dict:
+def load_nav_summary(conn: sqlite3.Connection, *, reader_view=False) -> dict:
     hidden, hidden_args = build_feed_source_hidden_clause("feed", resolved_keys=True)
     feed_condition = "st.read_at IS NULL" + (f" AND {hidden}" if hidden else "")
     keys_table = "feed_source_keys" if hidden else "feed_video_flags"
     row = conn.execute(f"""SELECT
+        {"COUNT(*) AS library_items," if reader_view else ""}
         COALESCE(SUM(CASE WHEN {feed_condition} THEN 1 ELSE 0 END),0) AS feed_unread,
         COALESCE(SUM(CASE WHEN {READ_LATER_PENDING_SQL} THEN 1 ELSE 0 END),0) AS read_later_unread,
         COALESCE(SUM(st.favorite_at IS NOT NULL),0) AS favorites
         FROM {keys_table} AS keys LEFT JOIN item_state st ON st.item_id=keys.item_id
         WHERE keys.is_video=0""", hidden_args).fetchone()
-    pending_review = count_pending_review_chains(conn)
-    return {
+    summary = {
         "feed_unread": row["feed_unread"],
         "read_later_unread": row["read_later_unread"],
         "favorites": row["favorites"],
-        "pending_review": pending_review,
         "topics_unseen": topic_tracking.unseen_topic_count(conn),
     }
+    if reader_view:
+        summary["source_catalog_scope"] = [row["library_items"], sorted(hidden_args)]
+    else:
+        summary["pending_review"] = count_pending_review_chains(conn)
+    return summary
 
 
 def _build_news_where_clause(
@@ -238,7 +242,7 @@ def register(app, db):
     def api_nav_summary():
         conn = db.connect()
         try:
-            return jsonify({"ok": True, "summary": load_nav_summary(conn)})
+            return jsonify({"ok": True, "summary": load_nav_summary(conn, reader_view=request.args.get("view") == "reader")})
         finally:
             conn.close()
 
@@ -298,7 +302,7 @@ def register(app, db):
                 return jsonify({"ok": True, **result})
             has_more = len(ids) > per if cursor_mode else page * per < result["total"]
             ids = ids[:per]
-            item_map = reader_items.load_news_item_map(conn, ids)
+            item_map = reader_items.load_news_item_map(conn, ids, reader_view=request.args.get("view") == "reader")
             items = [item_map[ident] for ident in ids if ident in item_map]
             revision = news_classification.completed_revision(conn)
         next_cursor = None

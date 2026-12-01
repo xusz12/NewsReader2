@@ -15,6 +15,26 @@ async function start(page) {
 test.beforeEach(async ({request}) => { await request.post('/__test/source-deletion'); });
 test.afterEach(async ({request}) => { await request.post('/__test/source-deletion', {data:{clear:true}}); });
 
+test('a remote deletion refreshes source catalogs even when the ingestion batch stays the same', async ({page, request}) => {
+  await request.post('/__test/reset-collection');
+  await request.post('/__test/new-news');
+  try {
+    await page.goto('/');
+    await expect(page.locator('[data-source="all"] .nav-badge')).toBeVisible();
+    const initial = (await (await request.get('/api/collection')).json()).batch;
+    const path = `/api/settings/sources/${key}`;
+    const { source } = await (await request.get(path)).json();
+    expect((await request.delete(path, {data:{confirmation_token:source.confirmation_token}})).ok()).toBeTruthy();
+    expect((await (await request.get('/api/collection')).json()).batch).toBe(initial);
+    const updated = page.waitForResponse(resp => {
+      const url = new URL(resp.url());
+      return url.pathname === '/api/sources' && url.searchParams.has('source_groups') && url.searchParams.has('include_catalog');
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await updated;
+  } finally { await request.post('/__test/reset-collection'); }
+});
+
 for (const width of [1440, 390]) for (const appearance of ['light', 'dark', 'system-light', 'system-dark', 'eink']) {
   test(`source deletion preview and cancel ${width} ${appearance}`, async ({page, request}) => {
     await page.setViewportSize({width, height:850});

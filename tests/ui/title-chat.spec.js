@@ -80,7 +80,7 @@ for (const width of [1440, 390]) {
 }
 
 test('full text arriving during a title conversation retains history and title scope until a new session', async ({ page, request }) => {
-  await page.route(`**/api/news/${itemId}/detail`, async route => {
+  await page.route(`**/api/news/${itemId}/detail?view=reader`, async route => {
     const response = await route.fetch();
     const json = await response.json();
     if (!json.detail?.content) json.detail_status = 'running';

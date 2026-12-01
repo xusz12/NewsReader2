@@ -485,7 +485,7 @@ test("stale detail response cannot overwrite the selected article", async ({
   page,
 }) => {
   await ready(page);
-  await page.route("**/api/news/ui-000/detail", async (route) => {
+  await page.route("**/api/news/ui-000/detail?view=reader", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 500));
     await route.continue();
   });
@@ -738,7 +738,7 @@ test("failed settings save keeps draft and allows retry", async ({ page, request
   await expect(page.locator("#settingsSaveBtn")).toBeEnabled();
 });
 test("unsafe article markup and links remain inert text", async ({ page }) => {
-  await page.route("**/api/news/ui-000/detail", async (route) => {
+  await page.route("**/api/news/ui-000/detail?view=reader", async (route) => {
     const response = await route.fetch();
     const data = await response.json();
     data.ai.body_zh =

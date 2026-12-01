@@ -88,7 +88,7 @@ for (const width of [1440, 390]) {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     let fetched = false;
-    await page.route('**/api/news/*/detail', async route => {
+    await page.route('**/api/news/*/detail?view=reader', async route => {
       const data = await (await route.fetch()).json();
       if (!fetched) Object.assign(data, { detail: null, ai: null, detail_status: 'missing', ai_status: 'missing', job: null, ai_job: null, notes: [], note: null, has_note: false });
       await route.fulfill({ json: data });
@@ -137,7 +137,7 @@ test('thoughts are integrated into the digest with counts and deletion', async (
 });
 
 test('pipeline distinguishes translation while original remains available', async ({ page }) => {
-  await page.route('**/api/news/*/detail', async route => {
+  await page.route('**/api/news/*/detail?view=reader', async route => {
     const response = await route.fetch();
     const data = await response.json();
     data.detail_status = 'success'; data.ai_status = 'running'; data.ai = null;
@@ -176,7 +176,7 @@ test('重译全文按钮可以重新提交中断的翻译', async ({ page, reque
 
 test('pipeline shows retry waiting and only exposes terminal failures', async ({ page }) => {
   let status = 'pending';
-  await page.route('**/api/news/*/detail', async route => {
+  await page.route('**/api/news/*/detail?view=reader', async route => {
     const data = await (await route.fetch()).json();
     Object.assign(data, { detail_status: status, detail: null, ai: null, ai_status: 'none',
       job: { status, attempts: status === 'failed' ? 3 : 1, last_error: 'TIMEOUT',

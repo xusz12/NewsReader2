@@ -47,7 +47,7 @@ test('badges start hidden while loading and keep the full count accessible above
   await page.setViewportSize({ width: 360, height: 800 });
   let release;
   const held = new Promise(resolve => { release = resolve; });
-  await page.route('**/api/nav-summary', async route => {
+  await page.route('**/api/nav-summary?view=reader', async route => {
     await held;
     await route.fulfill({ json: { summary: { feed_unread: 120, read_later_unread: 245, favorites: 0 } } });
   });
