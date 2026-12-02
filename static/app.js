@@ -654,27 +654,39 @@ function card(item) {
       return `<button class="${action.className}" type="button" data-state="${flag}" aria-pressed="${action.active}" aria-busy="${action.saving}" title="${action.title}" ${flag === "favorite" && state.removingFavorites ? "disabled" : ""}>${icon(flag)}<span>${action.label}</span></button>`;
     }).join("")}</div></div></li>`;
 }
-function renderFeed() {
+function renderFeed(added = null) {
   const list = $("#feedCardList");
   const scroll = list.scrollTop;
   const groups = new Map();
-  for (const item of state.items) {
+  for (const item of added ?? state.items) {
     const date = newsDate(item);
     if (!groups.has(date)) groups.set(date, []);
     groups.get(date).push(item);
   }
-  list.innerHTML =
-    [...groups].map(([date, items]) => `<li class="feed-date-group" data-date="${e(date)}">
+  let html = "";
+  for (const [date, items] of groups) {
+    const cards = items.map(card).join("");
+    const existing = added && $(`.feed-date-group[data-date="${CSS.escape(date)}"] .feed-date-cards`, list);
+    if (existing) existing.insertAdjacentHTML("beforeend", cards);
+    else html += `<li class="feed-date-group" data-date="${e(date)}">
       <div class="feed-date-heading"><h2 class="feed-date-title">${e(date === "unknown" ? "日期未知" : date)}</h2><span class="feed-date-count">${feedDateCount(date)}</span></div>
-      <ul class="feed-date-cards">${items.map(card).join("")}</ul></li>`).join("") +
-    (state.loading
-      ? '<li class="list-message" role="status">正在读取新闻…</li>'
-      : !state.items.length
-        ? '<li class="list-message">当前范围没有新闻。可切换筛选，或前往设置「采集与处理 → 采集排期」立即采集。</li>'
-        : state.more
-          ? '<li class="load-more-row"><button class="btn-secondary" id="loadMoreBtn" type="button">加载更多</button></li>'
-          : '<li class="list-message feed-end">已读到列表末尾</li>');
-  list.scrollTop = scroll;
+      <ul class="feed-date-cards">${cards}</ul></li>`;
+  }
+  html += state.loading
+    ? '<li class="list-message" role="status">正在读取新闻…</li>'
+    : !state.items.length
+      ? '<li class="list-message">当前范围没有新闻。可切换筛选，或前往设置「采集与处理 → 采集排期」立即采集。</li>'
+      : state.more
+        ? '<li class="load-more-row"><button class="btn-secondary" id="loadMoreBtn" type="button">加载更多</button></li>'
+        : '<li class="list-message feed-end">已读到列表末尾</li>';
+  if (added !== null) {
+    for (const row of $$(":scope > .list-message, :scope > .load-more-row", list)) row.remove();
+    list.insertAdjacentHTML("beforeend", html);
+    if (!state.loading) renderFeedDateCounts();
+  } else {
+    list.innerHTML = html;
+    list.scrollTop = scroll;
+  }
   scheduleFeedDateHeaders();
   renderFilters();
   requestAnimationFrame(trackFeedReading);
@@ -740,8 +752,9 @@ async function loadFeed(append = false) {
     lastFeedScroll = 0;
     $("#feedCardList").scrollTop = 0;
   }
+  const focusNext = append && document.activeElement?.id === "loadMoreBtn";
   state.loading = true;
-  renderFeed();
+  renderFeed(append ? [] : null);
   const params = new URLSearchParams({
     ...feedParams(),
     page: String(state.page + 1),
@@ -763,7 +776,8 @@ async function loadFeed(append = false) {
     for (const item of data.items) stateRead.reconcile(item);
     if (!append) state.items = [];
     const known = new Set(state.items.map((item) => item.id));
-    state.items.push(...data.items.filter((item) => !known.has(item.id)));
+    const added = data.items.filter(item => !known.has(item.id));
+    state.items.push(...added);
     state.page = data.page;
     if (countsAreCurrent(countsSnapshot)) {
       state.dateCounts = data.date_counts || {};
@@ -785,7 +799,11 @@ async function loadFeed(append = false) {
       state.selected =
         state.items.find((item) => item.id === state.selected.id) ||
         state.selected;
-    renderFeed();
+    renderFeed(append ? added : null);
+    if (focusNext && document.activeElement === document.body) {
+      const next = added.length ? $(`#feedCardList [data-id="${CSS.escape(added[0].id)}"]`) : $("#loadMoreBtn");
+      next?.focus({preventScroll:true});
+    }
     readerActions();
     if (!state.selected && state.items.length && !singlePane.matches)
       selectNews(state.items[0], false);
@@ -795,7 +813,7 @@ async function loadFeed(append = false) {
   } catch (error) {
     if (error.name === "AbortError" || sequence !== state.sequence) return;
     state.loading = false;
-    renderFeed();
+    renderFeed(append ? [] : null);
     const node = document.createElement("li");
     node.className = "list-message error-state";
     node.textContent = errorText(error);
@@ -805,6 +823,7 @@ async function loadFeed(append = false) {
     retry.onclick = () => loadFeed(append);
     node.append(retry);
     $("#feedCardList").append(node);
+    if (focusNext && document.activeElement === document.body) retry.focus({preventScroll:true});
     indexStatus.connectionFailed = true;
     renderIndexStatus();
   } finally { stateRead.finish(); }

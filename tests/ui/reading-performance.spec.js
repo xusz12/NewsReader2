@@ -76,3 +76,23 @@ test('idea search reaches beyond the first page and only loads the editor on dem
     for (const idea of created) await request.delete(`/api/standalone-ideas/${idea.standalone_id}`);
   }
 });
+
+for (const width of [1440, 390]) {
+  test(`appending a news page preserves existing cards, focus and date groups at ${width}px`, async ({ page, request }) => {
+    await request.post('/__test/reset-reading');
+    await page.setViewportSize({width, height:900});
+    await page.goto('/', {waitUntil:'networkidle'});
+    const list = page.locator('#feedCardList');
+    const cards = list.locator('.news-card');
+    await expect(cards).toHaveCount(30);
+    const first = await cards.first().elementHandle();
+    const group = await list.locator('.feed-date-group').first().elementHandle();
+    await first.evaluate(node => node.focus({preventScroll:true}));
+    await list.locator('#loadMoreBtn').evaluate(button => button.click());
+    await expect(cards).toHaveCount(60);
+    expect(await first.evaluate(node => node.isConnected && document.activeElement === node)).toBe(true);
+    expect(await group.evaluate(node => node.isConnected)).toBe(true);
+    const dates = await list.locator('.feed-date-group').evaluateAll(nodes => nodes.map(node => node.dataset.date));
+    expect(new Set(dates).size).toBe(dates.length);
+  });
+}
