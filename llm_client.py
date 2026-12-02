@@ -293,7 +293,6 @@ def generate_twitter_comments_summary(
     except Exception as exc:  # pragma: no cover - env-specific
         raise LLMClientError(f"OPENAI_SDK_IMPORT_FAILED: {exc}") from exc
 
-    client = OpenAI(api_key=api_key, base_url="https://api.deepseek.com/beta")
     model_name = (model or "").strip() or _configured_model()
     tools = [
         {
@@ -314,6 +313,7 @@ def generate_twitter_comments_summary(
         }
     ]
 
+    client = OpenAI(api_key=api_key, base_url="https://api.deepseek.com/beta")
     try:
         resp = client.chat.completions.create(
             model=model_name,
@@ -331,6 +331,8 @@ def generate_twitter_comments_summary(
         )
     except Exception as exc:
         raise LLMClientError(f"DEEPSEEK_CALL_FAILED: {exc}") from exc
+    finally:
+        client.close()
 
     choices = getattr(resp, "choices", None) or []
     if not choices:

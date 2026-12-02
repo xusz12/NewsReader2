@@ -23,6 +23,25 @@ def test_no_credentials_has_no_default_model_candidates(tmp_path, monkeypatch, s
     assert client.post('/api/settings/translation/models', json={}).json['error'] == 'missing_api_key'
 
 
+def test_settings_read_and_save_use_local_catalog_until_explicit_refresh(tmp_path, monkeypatch):
+    _, client, *_ = _setup_agent_api_fixture(tmp_path, monkeypatch)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-fixture-deepseek")
+    calls = []
+
+    def offline(request, timeout):
+        calls.append(request.full_url)
+        raise urllib.error.URLError("offline")
+
+    monkeypatch.setattr(preferences, "urlopen", offline)
+    for response in (client.get("/api/settings"), client.put("/api/settings", json={"llm": {}})):
+        assert response.status_code == 200
+        assert response.json["api_status"]["deepseek"]["models_endpoint_reachable"] is None
+        assert response.json["model_catalogs"]["translation"]["options"]
+    assert calls == []
+    assert client.post("/api/settings/apis/deepseek/models").status_code == 502
+    assert calls == [preferences.DEEPSEEK_MODELS_URL]
+
+
 def test_removing_credentials_clears_candidates(tmp_path, monkeypatch):
     app, client, *_ = _setup_agent_api_fixture(tmp_path, monkeypatch)
     monkeypatch.delenv('DEEPSEEK_API_KEY', raising=False)

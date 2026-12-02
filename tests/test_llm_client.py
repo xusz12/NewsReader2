@@ -20,6 +20,29 @@ def _install_fake_openai(monkeypatch, create_impl):
     monkeypatch.setitem(sys.modules, "openai", fake_module)
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_twitter_comment_client_closes_on_success_and_failure(monkeypatch, fails):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
+    closed = []
+
+    def create(**kwargs):
+        if fails:
+            raise RuntimeError("offline")
+        function = types.SimpleNamespace(arguments=json.dumps({"summary_text": "评论摘要"}))
+        message = types.SimpleNamespace(tool_calls=[types.SimpleNamespace(function=function)])
+        return types.SimpleNamespace(model="fixture", choices=[types.SimpleNamespace(message=message)])
+
+    _install_fake_openai(monkeypatch, create)
+    monkeypatch.setattr(sys.modules["openai"].OpenAI, "close", lambda self: closed.append(self), raising=False)
+    args = dict(title="标题", source="X", comments_text="评论", comment_count=1, model="fixture")
+    if fails:
+        with pytest.raises(llm_client.LLMClientError, match="DEEPSEEK_CALL_FAILED"):
+            llm_client.generate_twitter_comments_summary(**args)
+    else:
+        assert llm_client.generate_twitter_comments_summary(**args)["summary_text"] == "评论摘要"
+    assert len(closed) == 1
+
+
 def test_generate_article_ai_success(monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "fake-key")
 

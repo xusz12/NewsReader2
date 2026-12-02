@@ -176,7 +176,7 @@ module.runtime.jobs.summaries.runner = fixture_summary
 # Do not inspect local credentials or call model catalogs in UI tests.
 preferences.provider_secret_value = lambda provider: ''
 preferences.provider_has_configured_key = lambda provider: False
-preferences.deepseek_settings_snapshot = lambda model: {
+preferences.deepseek_settings_snapshot = lambda model, *, refresh=False: {
     'service': {'configured': False, 'status_text': '未配置密钥'},
     'catalog': {'options': []},
 }

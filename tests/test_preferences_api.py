@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Barrier
+from unittest.mock import mock_open
 
 import pi_models
 import pytest
@@ -356,7 +357,7 @@ def test_deepseek_model_catalog_fallback_keeps_saved_model(tmp_path: Path, monke
     importlib.reload(app_module)
     monkeypatch.setattr(preferences, 'urlopen', lambda request, timeout=0: (_ for _ in ()).throw(urllib.error.HTTPError(preferences.DEEPSEEK_MODELS_URL, 503, "boom", None, None)))
 
-    snapshot = preferences.deepseek_settings_snapshot("deepseek-custom-x")
+    snapshot = preferences.deepseek_settings_snapshot("deepseek-custom-x", refresh=True)
     assert snapshot["service"]["configured"] is True
     assert snapshot["service"]["models_endpoint_reachable"] is False
     assert snapshot["service"]["used_fallback"] is True
@@ -645,6 +646,16 @@ def test_settings_save_normalizes_deprecated_deepseek_model(tmp_path: Path, monk
         {"llm": {"translation": {"provider": "deepseek", "model": "deepseek-chat"}}}
     )
     assert normalized["llm"]["translation"]["model"] == "deepseek-v4-flash"
+
+
+def test_database_validation_reads_only_the_sqlite_header(tmp_path, monkeypatch):
+    path = tmp_path / "library.sqlite3"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE sample (id INTEGER)")
+    opened = mock_open(read_data=b"SQLite format 3\x00")
+    monkeypatch.setattr(Path, "open", opened)
+    assert preferences.Preferences(None).validate_existing_database_path(str(path)) == str(path)
+    opened().read.assert_called_once_with(16)
 
 
 def test_database_settings_connect_selected_db_in_fresh_process(tmp_path: Path, monkeypatch):

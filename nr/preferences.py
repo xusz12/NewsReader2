@@ -178,7 +178,7 @@ def parse_deepseek_model_options(payload: object) -> list[dict]:
     return [build_model_option(model_id, source="official") for model_id in sort_deepseek_model_ids(ids)]
 
 
-def deepseek_settings_snapshot(saved_model: str) -> dict:
+def deepseek_settings_snapshot(saved_model: str, *, refresh: bool = False) -> dict:
     resolved_default_model = resolve_translation_default_model()
     configured = provider_has_configured_key("deepseek")
     options = fallback_model_options(DEEPSEEK_MODEL_FALLBACKS, source="fallback") if configured else []
@@ -195,6 +195,8 @@ def deepseek_settings_snapshot(saved_model: str) -> dict:
         if not api_key:
             status_text = "检测到已配置 key，但当前读取失败，使用默认候选。"
             last_error = "read_failed"
+        elif not refresh:
+            status_text = "点击获取模型以读取可用目录。"
         else:
             request = Request(
                 DEEPSEEK_MODELS_URL,
@@ -274,7 +276,7 @@ def pi_chat_settings_snapshot(saved_model: str, saved_provider: str = "") -> dic
 def managed_api_snapshot(provider: str, saved_model: str = "", *, refresh: bool = False) -> dict:
     provider = model_apis.canonical_provider(provider)
     if provider == "deepseek":
-        return deepseek_settings_snapshot(saved_model)
+        return deepseek_settings_snapshot(saved_model, refresh=refresh)
     config = model_apis.API_PROVIDERS[provider]
     key = provider_secret_value(provider)
     configured = bool(key) or provider_has_configured_key(provider)
@@ -441,8 +443,9 @@ end try
         if not os.access(candidate, os.W_OK):
             raise ValueError("database_path_not_writable")
         try:
-            if candidate.read_bytes()[:16] != b"SQLite format 3\x00":
-                raise ValueError("database_path_not_sqlite")
+            with candidate.open("rb") as stream:
+                if stream.read(16) != b"SQLite format 3\x00":
+                    raise ValueError("database_path_not_sqlite")
             uri = f"file:{candidate.as_posix()}?mode=ro"
             with sqlite3.connect(uri, uri=True, timeout=5) as conn:
                 conn.execute("PRAGMA schema_version").fetchone()
