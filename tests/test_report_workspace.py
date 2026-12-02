@@ -56,6 +56,39 @@ def test_paging_exposes_every_source_and_large_fields_are_explicitly_continued(w
     assert "error" in workspace.invoke("report_sources", {"offset": -1})
 
 
+def test_source_page_only_measures_requested_records_and_advances_by_emitted_count(workspace, monkeypatch):
+    measured = []
+
+    def estimate(text):
+        measured.append(json.loads(text)["ref"])
+        return 45
+
+    monkeypatch.setattr(rw.report_model, "estimate_tokens", estimate)
+    workspace.page_tokens = 100
+    page = workspace.invoke("report_sources", {"offset": 1, "limit": 3})
+    assert [item["ref"] for item in page["items"]] == ["N00002", "N00003"]
+    assert (page["total"], page["next_offset"]) == (5, 3)
+    assert measured == ["N00002", "N00003", "N00004"]
+    measured.clear()
+    assert workspace.invoke("report_sources", {"offset": 5}) == {"items": [], "total": 5, "next_offset": None}
+    assert not measured
+
+
+def test_reads_skip_state_copy_and_draft_read_survives_restart(workspace, monkeypatch):
+    review_all(workspace)
+    plan = plan_all(workspace)
+    workspace.invoke("report_draft", {"part_id": "main", "revision": plan["revision"],
+                     "briefs": [{"text": "复核材料", "refs": list(workspace.sources)}]})
+    with monkeypatch.context() as patch:
+        patch.setattr(rw.copy, "deepcopy", lambda *_: pytest.fail("只读工具复制了工作状态"))
+        for name, args in (("report_status", {}), ("report_source", {"ref": "N00001"}),
+                           ("report_sources", {}), ("report_events", {})):
+            assert "error" not in workspace.invoke(name, args)
+    workspace.invoke("report_draft", {"part_id": "main"})
+    restored = rw.Workspace(workspace.snapshot, workspace.config, state_store=workspace.store)
+    assert restored.drafts_read()
+
+
 def test_preliminary_omissions_can_be_reconsidered_using_titles_before_plan(workspace):
     for batch, refs in workspace.batches.items():
         workspace.invoke("report_review", {"batch_id": batch, "events": [], "omitted": refs})

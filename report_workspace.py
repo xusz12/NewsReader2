@@ -184,14 +184,17 @@ class Workspace:
                 "event_count": len(self.events()), "plan": plan, "selection_locked": plan is not None,
                 "drafts": list(self.state["drafts"]), "drafts_pending_review": self.unread_drafts(), "finished": self.state["final"] is not None}
 
-    def page(self, items, offset=0, limit=100):
+    def page(self, items, offset=0, limit=100, *, prepare=None):
         if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0 or offset > len(items):
             raise ValueError("offset 超出结果范围")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit 应在 1—100 之间")
         result, size = [], 0
         for item in items[offset:offset+limit]:
-            cost = report_model.estimate_tokens(encoded(item))
+            if prepare is None:
+                cost = report_model.estimate_tokens(encoded(item))
+            else:
+                item, cost = prepare(item)
             if size + cost > self.page_tokens:
                 if not result:
                     raise ValueError("该条记录超过单页预算，请使用 report_source 读取原始来源或缩短该事件记录")
@@ -206,16 +209,18 @@ class Workspace:
         matches = [self.sources[r] for r in refs if (not start or self.sources[r]["published_at"] >= start)
                    and (not end or self.sources[r]["published_at"] < end)
                    and (not query or query.casefold() in self.sources[r]["title"].casefold())]
-        items, selected = [], self.selected_refs()
-        for source in matches:
+        selected = self.selected_refs()
+
+        def prepare(source):
             material = news_material(source) if source["ref"] in selected else headline_material(source)
-            if report_model.estimate_tokens(encoded(material)) <= self.page_tokens // 2:
-                items.append(material)
-            else:
-                # Explicit pointer, never pretend a snippet is the whole input.
-                items.append({"ref": source["ref"], "published_at": source["published_at"],
-                              "title_preview": source["title"][:300], "requires_source_read": True})
-        return self.page(items, offset, limit)
+            cost = report_model.estimate_tokens(encoded(material))
+            if cost <= self.page_tokens // 2:
+                return material, cost
+            pointer = {"ref": source["ref"], "published_at": source["published_at"],
+                       "title_preview": source["title"][:300], "requires_source_read": True}
+            return pointer, report_model.estimate_tokens(encoded(pointer))
+
+        return self.page(matches, offset, limit, prepare=prepare)
 
     def _source(self, ref, offset=0):
         raw = encoded(self.material(self.sources[ref]))
@@ -350,10 +355,13 @@ class Workspace:
             if self.config.get("_cancelled", lambda: False)():
                 raise RuntimeError("report_interrupted")
             self.last_activity = time.monotonic()
-            before = copy.deepcopy(self.state)
+            before = self.state
             try:
                 if name not in methods or not isinstance(arguments, dict):
                     raise ValueError("未知报告工具或无效参数")
+                if name in ("report_status", "report_sources", "report_source", "report_events"):
+                    return methods[name](**arguments)
+                before = copy.deepcopy(self.state)
                 result = methods[name](**arguments)
                 if self.state != before:
                     self.persist()
