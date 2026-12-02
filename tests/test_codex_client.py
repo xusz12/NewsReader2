@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sqlite3
 import sys
 import threading
 import uuid
@@ -496,3 +497,44 @@ def test_background_execution_not_gated_by_openai_login(tmp_path, monkeypatch, m
     assert app.runtime.agent.process_pending_agent_once()
     job = app.runtime.sessions.load_agent_payload(item['id'])['jobs'][-1]
     assert job['status'] == 'succeeded', job['error']
+
+
+def test_restart_after_codex_mapping_write_before_database_commit(tmp_path, monkeypatch):
+    app, client, item, *_ = _setup_agent_api_fixture(tmp_path, monkeypatch)
+    log = fake_codex(tmp_path, monkeypatch)
+    select_codex(app, monkeypatch)
+    path = f"/api/news/{item['id']}/agent"
+    job = client.post(path + "/jobs", json={"question": "中断前的问题"}).json
+    session_id = job["session"]["id"]
+    directory = app.runtime.sessions.agent_session_runtime_dir("newsreader-codex-agent-" + session_id)
+    with app.runtime.db.agent_connect() as conn:
+        conn.execute("""CREATE TRIGGER interrupt_codex_binding BEFORE UPDATE OF executor_session_id ON agent_sessions
+            WHEN NEW.executor_session_id <> '' BEGIN SELECT RAISE(ABORT, 'interrupt_codex_binding'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match="interrupt_codex_binding"):
+        app.runtime.agent.process_pending_agent_once()
+    assert codex.read_thread(directory, CONFIG) == THREAD
+    with app.runtime.db.agent_connect() as conn:
+        assert conn.execute("SELECT executor_session_id FROM agent_sessions WHERE id=?", (session_id,)).fetchone()[0] == ""
+        assert conn.execute("SELECT status FROM agent_jobs WHERE id=?", (job["job_id"],)).fetchone()[0] in {"running", "streaming"}
+        assert conn.execute("SELECT COUNT(*) FROM agent_notifications").fetchone()[0] == 0
+        conn.execute("DROP TRIGGER interrupt_codex_binding")
+
+    restarted = app.create_app()
+    runtime = restarted.extensions["newsreader"]
+    runtime.initialize()
+    assert runtime.sessions.mark_agent_jobs_interrupted() == 1
+    assert runtime.sessions.mark_agent_jobs_interrupted() == 0
+    client = restarted.test_client()
+    interrupted, = client.get(path + "/session").json["jobs"]
+    assert (interrupted["status"], interrupted["error"], interrupted["answer_text"]) == ("interrupted", "service_restarted", "")
+    assert client.post(path + "/jobs/" + job["job_id"] + "/retry").status_code == 202
+    assert runtime.agent.process_pending_agent_once()
+    failed = client.get(path + "/session").json["jobs"][-1]
+    assert (failed["status"], failed["error"], failed["answer_text"]) == ("failed", "codex_session_invalid", "")
+    assert len(log.read_text().splitlines()) == 1
+    fresh = client.post(path + "/session", json={"new_session": True}).json["session"]
+    assert fresh["id"] != session_id
+    assert client.post(path + "/jobs", json={"question":"从新会话继续", "session_id":fresh["id"]}).status_code == 202
+    assert runtime.agent.process_pending_agent_once()
+    assert client.get(path + "/session").json["jobs"][-1]["status"] == "succeeded"
+    assert [json.loads(line)["resume"] for line in log.read_text().splitlines()] == ["", ""]
