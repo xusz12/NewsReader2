@@ -1,5 +1,6 @@
 """Lightweight standalone editing and linked idea list contracts."""
 import pytest
+from legacy_news_seed import seed_legacy_note
 from api_fixtures import _setup_agent_api_fixture
 
 
@@ -84,7 +85,7 @@ def test_retired_research_data_survives_restart_and_trend_notes_remain_readable(
 
 
 def test_linked_preview_uses_last_entry_without_splitting_legacy_text(fixture):
-    _, client, item, *_ = fixture
+    app, client, item, *_ = fixture
     path = f"/api/news/{item['id']}"
     client.post(path + "/notes", json={"note": "早期想法"})
     client.post(path + "/notes", json={"note": "最新想法", "quote": {"text": "依据", "source": "original"}})
@@ -92,7 +93,7 @@ def test_linked_preview_uses_last_entry_without_splitting_legacy_text(fixture):
     assert idea["note_count"] == 2
     assert idea["latest_note_preview"] == "最新想法"
     assert client.get(path + "/detail").json["notes"][-1]["quote_text"] == "依据"
-    client.put(path + "/note", json={"note": "历史笔记\n\n---\n分隔线之后"})
+    seed_legacy_note(app.runtime.db, item["url"], "历史笔记\n\n---\n分隔线之后")
     idea = client.get("/api/ideas?type=article").json["items"][0]
     assert idea["note_count"] == 1
     assert idea["latest_note_preview"].startswith("历史笔记")

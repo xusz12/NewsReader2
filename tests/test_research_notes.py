@@ -2,6 +2,7 @@
 
 from nr import configuration, ideas
 import pytest
+from legacy_news_seed import seed_legacy_note
 from api_fixtures import _setup_agent_api_fixture
 
 
@@ -13,7 +14,7 @@ def fixture(tmp_path, monkeypatch):
 def test_quote_metadata_round_trip_and_delete_cleanup(fixture):
     app, client, item, *_ = fixture
     path = f"/api/news/{item['id']}"
-    client.put(path + '/note', json={'note': '历史想法'})
+    seed_legacy_note(app.runtime.db, item["url"], "历史想法")
     response = client.post(path + '/notes', json={
         'note': '我的判断', 'author': 'agent', 'archive_summary': '冒充归档',
         'quote': {'text': '正文 <script>不执行</script>', 'source': 'original', 'paragraph': 2},
@@ -30,11 +31,9 @@ def test_quote_metadata_round_trip_and_delete_cleanup(fixture):
     assert client.delete(path + '/notes/' + entry['id']).json['note_count'] == 1
     with app.runtime.db.connect() as conn:
         assert conn.execute('SELECT COUNT(*) FROM article_note_metadata').fetchone()[0] == 0
-    client.post(path + '/notes', json={'note': '带译文', 'quote': {'text': '译文片段', 'source': 'translated'}})
-    client.put(path + '/note', json={'note': '旧客户端整体替换'})
-    assert client.get(path + '/detail').json['notes'][0]['author'] == 'user'
-    with app.runtime.db.connect() as conn:
-        assert conn.execute('SELECT COUNT(*) FROM article_note_metadata').fetchone()[0] == 0
+    reply = client.post(path + '/notes', json={'note': '带译文', 'quote': {'text': '译文片段', 'source': 'translated'}})
+    assert client.put(path + '/note', json={'note': '旧客户端整体替换'}).status_code == 404
+    assert client.get(path + '/detail').json['notes'] == reply.json['notes']
 
 
 @pytest.mark.parametrize('quote', [[], {}, {'text': 'x', 'source': 'unknown'},

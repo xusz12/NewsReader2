@@ -61,7 +61,7 @@ test('红绿蓝高亮保存、刷新恢复，键盘换色保留定位与批注',
     await expect(page.locator(selector + ' mark').first()).toHaveClass(new RegExp('highlight-' + color));
   }
   const saved = (await (await request.get(path + '/highlights')).json()).highlight_surfaces.ai_zh.highlights[0];
-  await request.put(path + '/highlights/' + saved.id + '/annotation', { data: { annotation_text: '保留原来的批注' } });
+  expect((await request.post('/__test/legacy-highlight/' + saved.id)).ok()).toBe(true);
   await page.reload();
   await expect(page.locator(paragraph + ' mark').first()).toHaveClass(/highlight-red/);
   await expect(page.locator('.digest-lead mark').first()).toHaveClass(/highlight-green/);

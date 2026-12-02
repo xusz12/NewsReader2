@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { chooseTheme } from './helpers.js';
+import { clearArticleNotes, chooseTheme } from './helpers.js';
 
 const article = '/api/news/ui-064';
 const errors = {
@@ -11,7 +11,7 @@ const errors = {
 async function prepare(request, runtime) {
   await request.post('/__test/reset-reading');
   await request.post('/__test/reset-agent');
-  await request.put(article + '/note', { data: { note: '' } });
+  await clearArticleNotes(request, article);
   const settings = await (await request.get('/api/settings')).json();
   await request.put('/api/settings', { data: { llm: settings.llm,
     agent: { ...settings.agent, runtime }, feed: { hidden_source_subkeys: [] } } });
@@ -90,7 +90,7 @@ for (const [runtime, width, theme, colorScheme, code] of scenarios) {
 test('late archive results stay with their article while another archive runs', async ({ page, request }) => {
   await prepare(request, 'codex');
   const other = '/api/news/ui-063';
-  await request.put(other + '/note', { data: { note: '' } });
+  await clearArticleNotes(request, other);
   await request.post('/__test/agent-complete', { data: { item_id: 'ui-063', answer: '另一篇新闻的独立研究：应关注企业融资成本的实际变化，判断政策传导仍需更多证据。' } });
   await openArticle(page);
   let releaseFirst, releaseSecond;

@@ -21,3 +21,9 @@ def confirm_all_read(client, json=None):
     if preview.status_code != 200:
         return preview
     return client.post("/api/news/mark-all-read", json={"preview_id": preview.json["preview_id"]})
+
+
+def seed_legacy_note(db, url, text):
+    with closing(db.connect()) as conn, conn:
+        conn.execute("""INSERT INTO article_notes(url,note,created_at,updated_at) VALUES (?,?,'2020-01-01 08:00:00','2020-01-01 08:00:00')
+            ON CONFLICT(url) DO UPDATE SET note=excluded.note,updated_at=excluded.updated_at""", (url, text))

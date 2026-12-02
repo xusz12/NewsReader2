@@ -842,7 +842,6 @@ def register(app, store, worker):
         except ValueError as exc:
             return jsonify(ok=False, error=str(exc)), 409
 
-    @app.get("/api/news/<item_id>/agent")
     @app.get("/api/news/<item_id>/agent/session")
     def api_agent_session(item_id: str):
         item, detail = store._load_visible_agent_article(item_id)

@@ -14,6 +14,11 @@ from legacy_news_seed import seed_news
 from nr import highlights
 
 
+def seed_annotation(module, ident, text):
+    with module.runtime.db.connect() as conn:
+        conn.execute("UPDATE article_highlights SET annotation_text=? WHERE id=?", (text, ident))
+
+
 def test_article_highlights_api_persists_validates_and_reanchors(tmp_path: Path, monkeypatch):
     daily_dir = tmp_path / "DailyNews" / "2026年8月"
     daily_dir.mkdir(parents=True)
@@ -97,42 +102,10 @@ def test_article_highlights_api_persists_validates_and_reanchors(tmp_path: Path,
     assert created_payload["highlight"]["annotation_text"] == ""
     assert created_payload["highlight"]["content_hash"] == highlights.article_highlight_content_hash(body)
 
-    annotation_get = client.get(
-        f"/api/news/{first['id']}/highlights/{highlight_id}/annotation"
-    )
-    assert annotation_get.status_code == 200
-    assert annotation_get.get_json()["annotation_text"] == ""
-    annotation_saved = client.put(
-        f"/api/news/{first['id']}/highlights/{highlight_id}/annotation",
-        json={"annotation_text": "  先记录这段判断  "},
-    )
-    assert annotation_saved.status_code == 200
-    assert annotation_saved.get_json()["highlight"]["annotation_text"] == "先记录这段判断"
-    assert annotation_saved.get_json()["highlight"]["updated_at"]
-    annotation_edited = client.put(
-        f"/api/news/{first['id']}/highlights/{highlight_id}/annotation",
-        json={"annotation_text": "修改后的纯文本批注"},
-    )
-    assert annotation_edited.status_code == 200
-    assert annotation_edited.get_json()["highlight"]["annotation_text"] == "修改后的纯文本批注"
-    invalid_annotation_type = client.put(
-        f"/api/news/{first['id']}/highlights/{highlight_id}/annotation",
-        json={"annotation_text": ["不允许"]},
-    )
-    assert invalid_annotation_type.status_code == 400
-    assert invalid_annotation_type.get_json()["error"] == "invalid_annotation_type"
-    empty_annotation = client.put(
-        f"/api/news/{first['id']}/highlights/{highlight_id}/annotation",
-        json={"annotation_text": "  \n  "},
-    )
-    assert empty_annotation.status_code == 400
-    assert empty_annotation.get_json()["error"] == "empty_annotation"
-    too_long_annotation = client.put(
-        f"/api/news/{first['id']}/highlights/{highlight_id}/annotation",
-        json={"annotation_text": "字" * 2001},
-    )
-    assert too_long_annotation.status_code == 400
-    assert too_long_annotation.get_json()["error"] == "annotation_too_long"
+    seed_annotation(app_module, highlight_id, "修改后的纯文本批注")
+    url = f"/api/news/{first['id']}/highlights/{highlight_id}/annotation"
+    for method in ("GET", "PUT", "PATCH", "DELETE"):
+        assert client.open(url, method=method).status_code == 404
 
     for color in ("red", "blue", "green"):
         recolored = client.patch(
@@ -147,16 +120,6 @@ def test_article_highlights_api_persists_validates_and_reanchors(tmp_path: Path,
     assert same_hash["highlights"][0]["resolved_end_offset"] == end
     assert same_hash["highlights"][0]["color"] == "green"
     assert same_hash["highlights"][0]["annotation_text"] == "修改后的纯文本批注"
-
-    annotation_cleared = client.delete(
-        f"/api/news/{first['id']}/highlights/{highlight_id}/annotation"
-    )
-    assert annotation_cleared.status_code == 200
-    assert annotation_cleared.get_json()["highlight"]["id"] == highlight_id
-    assert annotation_cleared.get_json()["highlight"]["annotation_text"] == ""
-    assert client.get(
-        f"/api/news/{first['id']}/highlights/{highlight_id}/annotation"
-    ).get_json()["annotation_text"] == ""
 
     points_body = "要点一内容第二个要点"
     points_start = points_body.index("第二个要点")
@@ -177,12 +140,7 @@ def test_article_highlights_api_persists_validates_and_reanchors(tmp_path: Path,
     assert points_payload["highlight"]["color"] == "blue"
     points_id = points_payload["highlight"]["id"]
     assert points_payload["highlight_surfaces"]["ai_points_zh"]["highlights"][0]["status"] == "active"
-    points_annotation = client.put(
-        f"/api/news/{first['id']}/highlights/{points_id}/annotation",
-        json={"annotation_text": "要点批注"},
-    )
-    assert points_annotation.status_code == 200
-    assert points_annotation.get_json()["highlight"]["annotation_text"] == "要点批注"
+    seed_annotation(app_module, points_id, "要点批注")
     points_list = client.get(f"/api/news/{first['id']}/highlights?body_kind=ai_points_zh").get_json()
     assert points_list["body_kind"] == "ai_points_zh"
     assert points_list["highlights"][0]["color"] == "blue"
@@ -215,12 +173,7 @@ def test_article_highlights_api_persists_validates_and_reanchors(tmp_path: Path,
     assert conclusion_payload["highlight"]["color"] == "pink"
     conclusion_id = conclusion_payload["highlight"]["id"]
     assert conclusion_payload["highlight_surfaces"]["ai_conclusion_zh"]["highlights"][0]["status"] == "active"
-    conclusion_annotation = client.put(
-        f"/api/news/{first['id']}/highlights/{conclusion_id}/annotation",
-        json={"annotation_text": "总结批注"},
-    )
-    assert conclusion_annotation.status_code == 200
-    assert conclusion_annotation.get_json()["highlight"]["annotation_text"] == "总结批注"
+    seed_annotation(app_module, conclusion_id, "总结批注")
     conclusion_list = client.get(
         f"/api/news/{first['id']}/highlights?body_kind=ai_conclusion_zh"
     ).get_json()
@@ -299,12 +252,6 @@ def test_article_highlights_api_persists_validates_and_reanchors(tmp_path: Path,
     cross_news_delete = client.delete(f"/api/news/{second['id']}/highlights/{highlight_id}")
     assert cross_news_delete.status_code == 404
     assert cross_news_delete.get_json()["error"] == "highlight_not_found"
-    cross_news_annotation = client.put(
-        f"/api/news/{second['id']}/highlights/{highlight_id}/annotation",
-        json={"annotation_text": "越权"},
-    )
-    assert cross_news_annotation.status_code == 404
-    assert cross_news_annotation.get_json()["error"] == "highlight_not_found"
     cross_news_recolor = client.patch(
         f"/api/news/{second['id']}/highlights/{highlight_id}",
         json={"color": "pink"},
@@ -350,11 +297,7 @@ def test_article_highlights_api_persists_validates_and_reanchors(tmp_path: Path,
     )
     assert created.status_code == 201
     reanchor_id = created.get_json()["highlight"]["id"]
-    reanchor_annotation = client.put(
-        f"/api/news/{first['id']}/highlights/{reanchor_id}/annotation",
-        json={"annotation_text": "重定位后仍应保留"},
-    )
-    assert reanchor_annotation.status_code == 200
+    seed_annotation(app_module, reanchor_id, "重定位后仍应保留")
     with app_module.runtime.db.connect() as conn:
         conn.execute(
             "UPDATE article_ai SET body_zh=?, updated_at=? WHERE url=?",
@@ -582,13 +525,7 @@ def test_twitter_detail_highlights_use_stable_article_detail_and_gate_ordinary_n
     assert recolored.status_code == 200
     assert recolored.get_json()["highlight"]["color"] == "pink"
 
-    annotated = client.put(
-        f"/api/news/{twitter_id}/highlights/{highlight_id}/annotation",
-        json={"annotation_text": "推文批注"},
-    )
-    assert annotated.status_code == 200
-    assert annotated.get_json()["highlight"]["annotation_text"] == "推文批注"
-
+    seed_annotation(app_module, highlight_id, "推文批注")
     listed = client.get(
         f"/api/news/{twitter_id}/highlights?body_kind=twitter_detail"
     ).get_json()

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 import periodic_reports as pr
 from test_periodic_reports import db, due, SETTINGS
-from test_report_previews import create
+from test_report_previews import seed_trial
 
 
 @pytest.fixture
@@ -42,9 +42,9 @@ def test_read_only_calendar_and_empty_state(service, db, monkeypatch):
 def test_queue_errors_phases_and_automatic_latest_exclude_samples(service, db):
     formal = due(db)
     service.settings = lambda: SETTINGS  # Creating fixtures, not observing.
-    trial = create(service, "noon")
-    imported = create(service, "weekly")
-    failed = create(service, "morning")
+    trial = seed_trial(service, "noon")
+    imported = seed_trial(service, "weekly")
+    failed = seed_trial(service, "morning")
     with closing(db()) as conn:
         conn.execute("UPDATE periodic_reports SET status='pending',error='report_index_permission_denied',attempts=1,updated_at='2026-10-30T16:00:00+08:00',next_attempt=? WHERE id=?",
                      (pr.now().timestamp()+300, formal["id"]))
@@ -111,7 +111,7 @@ def test_missing_or_broken_calendar_visible_without_guessing_trading_days(servic
 
 def test_history_is_bounded_and_endpoint_cannot_start_work(service, db, monkeypatch):
     service.settings = lambda: SETTINGS
-    for _ in range(25): create(service)
+    for _ in range(25): seed_trial(service)
     token = service.manual_options()["database_token"]
     custom = service.create_manual("evening", "2026-10-29T10:00:00+08:00", "2026-10-29T11:00:00+08:00", "a"*32, token)
     with closing(db()) as conn:

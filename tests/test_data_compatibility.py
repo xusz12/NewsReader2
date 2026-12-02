@@ -150,7 +150,9 @@ def test_existing_database_and_daily_input_keep_history(tmp_path: Path, monkeypa
         assert data["ai"]["body_zh"] == "历史中文正文"
         assert data["note"]["note"] == "原有想法，保留内容和时间"
         assert data["note"]["created_at"] == STAMP
-        assert len(data["reminders"]) == 1  # Removed UI features do not delete old data.
+        assert "reminders" not in data
+        with sqlite3.connect(database) as stored:
+            assert stored.execute("SELECT event_title FROM news_reminders WHERE item_id=?", (ITEM_ID,)).fetchone() == ("历史提醒",)
         for collection in ("favorites", "important", "read_later"):
             news = client.get(f"/api/news?collection={collection}&read_filter=all").get_json()
             assert any(item["id"] == ITEM_ID for item in news["items"])

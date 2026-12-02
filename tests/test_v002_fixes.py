@@ -8,6 +8,7 @@ from nr import database
 import json
 from urllib.error import HTTPError
 import pytest
+from legacy_news_seed import seed_legacy_note
 from api_fixtures import _setup_agent_api_fixture
 
 @pytest.fixture
@@ -18,7 +19,7 @@ def fixture(tmp_path, monkeypatch):
 def test_comments_preserve_legacy_and_delete_one_at_a_time(fixture):
     app, client, item, *_ = fixture
     path = f"/api/news/{item['id']}"
-    client.put(path + '/note', json={'note': '原来的想法'})
+    seed_legacy_note(app.runtime.db, item["url"], "原来的想法")
     assert client.get(path + '/detail').json['notes'][0]['id'] == 'legacy'
     first = client.post(path + '/notes', json={'note': '第二条 <script>'}).json
     assert [row['note'] for row in first['notes']] == ['原来的想法', '第二条 <script>']
@@ -35,11 +36,9 @@ def test_comments_preserve_legacy_and_delete_one_at_a_time(fixture):
         assert client.delete(path + '/notes/' + row['id']).status_code == 200
     assert client.get(path + '/detail').json['has_note'] == 0
     assert client.get('/api/news?collection=notes').json['total'] == 0
-    # Old PUT callers can still replace the aggregate coherently.
-    client.post(path + '/notes', json={'note': '被替换'})
-    client.put(path + '/note', json={'note': '旧客户端编辑'})
-    assert [row['note'] for row in client.get(path + '/detail').json['notes']] == ['旧客户端编辑']
-    assert client.delete(path + '/notes/legacy').json['has_note'] == 0
+    client.post(path + '/notes', json={'note': '保留的评论'})
+    assert client.put(path + '/note', json={'note': '旧客户端编辑'}).status_code == 404
+    assert [row['note'] for row in client.get(path + '/detail').json['notes']] == ['保留的评论']
 
 
 def test_note_filter_intersects_important_collection(fixture):
@@ -76,16 +75,16 @@ def test_translation_catalog_masks_key_and_probe_uses_selected_model(fixture, mo
         calls.append(request)
         return Reply({'data': [{'id': 'model-one'}]} if request.full_url.endswith('/models') else {'choices': [{'message': {'content': 'OK'}}]})
     monkeypatch.setattr(preferences, 'urlopen', urlopen)
-    catalog = client.post('/api/settings/translation/models', json={}).json
+    catalog = client.post('/api/settings/apis/deepseek/models', json={}).json
     assert catalog['service']['masked_key'] == 'sk-f••••••••9876'
     assert secret not in json.dumps(catalog)
     assert catalog['catalog']['options'][0]['value'] == 'model-one'
-    result = client.post('/api/settings/translation/test', json={'model': 'custom-model'}).json
+    result = client.post('/api/settings/apis/deepseek/test', json={'model': 'custom-model'}).json
     assert result['ok'] and result['model'] == 'custom-model'
     assert json.loads(calls[-1].data)['model'] == 'custom-model'
     def fail(*args, **kwargs): raise HTTPError('url', 401, secret, None, None)
     monkeypatch.setattr(preferences, 'urlopen', fail)
-    result = client.post('/api/settings/translation/test', json={'model': 'custom-model'})
+    result = client.post('/api/settings/apis/deepseek/test', json={'model': 'custom-model'})
     assert result.status_code == 502
     assert secret not in result.text
     assert '401' in result.json['message']

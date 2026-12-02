@@ -270,52 +270,11 @@ def test_feed_source_subkey_settings_roundtrip_normalizes_values(tmp_path: Path,
     assert saved["feed"]["hidden_source_subkeys"] == ["reuters/middle-east", "x/macromargin", "bloomberg/tech"]
 
 
-def test_settings_tracked_default_rule_params_roundtrip(tmp_path: Path, monkeypatch):
-    daily_dir = tmp_path / "DailyNews" / "2026年6月"
-    daily_dir.mkdir(parents=True)
-    db_path = tmp_path / "news_index.sqlite3"
-    settings_path = tmp_path / "app_settings.json"
-    monkeypatch.setenv("NEWS_READER_DAILY_NEWS_DIR", str(tmp_path / "DailyNews"))
-    monkeypatch.setenv("NEWS_READER_DB_PATH", str(db_path))
-    monkeypatch.setenv("NEWS_READER_APP_SETTINGS_PATH", str(settings_path))
-
-    import app as app_module
-
-    importlib.reload(app_module)
-    app_module.ensure_db()
-    client = app_module.app.test_client()
-
-    save_res = client.put(
-        "/api/settings/tracked-default-rule-params",
-        json={
-            "default_rule_params": {
-                "title_weight": 1.8,
-                "note_weight": 1.2,
-                "summary_weight": 0.9,
-                "content_weight": 0.5,
-                "strong_score": 1.4,
-                "core_score": 1.1,
-                "context_score": 0.8,
-                "exclude_penalty": 1.6,
-                "threshold": 9,
-            }
-        },
-    )
-    assert save_res.status_code == 200
-    saved = save_res.get_json()
-    assert saved["tracked"]["default_rule_params"]["threshold"] == 9
-    assert saved["tracked"]["default_rule_params"]["title_weight"] == 1.8
-    saved_file = json.loads(settings_path.read_text(encoding="utf-8"))
-    assert saved_file["tracked"]["default_rule_params"]["exclude_penalty"] == 1.6
-
-    assert client.get("/api/settings").json["tracked"] == saved["tracked"]
-
-    reset_res = client.put(
-        "/api/settings/tracked-default-rule-params",
-        json={"default_rule_params": {"threshold": 6}},
-    )
-    assert reset_res.status_code == 200
-    assert reset_res.get_json()["tracked"]["default_rule_params"]["threshold"] == 6
+def test_retired_tracking_settings_are_ignored_in_old_files(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"tracked": {"default_rule_params": {"threshold": "old"}}}))
+    monkeypatch.setenv("NEWS_READER_APP_SETTINGS_PATH", str(path))
+    assert "tracked" not in configuration.current_runtime_settings()
 
 
 def test_settings_translation_resolved_default_model_respects_env(tmp_path: Path, monkeypatch):

@@ -1,4 +1,4 @@
-import { openSettingsItem, expandProvider, answerConfirm } from './helpers.js';
+import { clearArticleNotes, openSettingsItem, expandProvider, answerConfirm } from './helpers.js';
 import { test, expect } from '@playwright/test';
 
 test.beforeEach(async ({ request }) => { await request.post('/__test/reset-reading'); });
@@ -120,7 +120,8 @@ for (const width of [1440, 390]) {
 }
 
 test('thoughts are integrated into the digest with counts and deletion', async ({ page, request }) => {
-  await request.put('/api/news/ui-064/note', { data: { note: '原有评论' } });
+  await clearArticleNotes(request, '/api/news/ui-064');
+  await request.post('/api/news/ui-064/notes', { data: { note: '原有评论' } });
   await request.post('/api/news/ui-064/notes', { data: { note: '新评论 <script>不会执行</script>' } });
   await start(page);
   await expect(page.locator('.digest-box .digest-thoughts .saved-note')).toHaveCount(2);

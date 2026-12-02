@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { chooseTheme, openNavigation } from './helpers.js';
+import { clearArticleNotes, chooseTheme, openNavigation } from './helpers.js';
 
 const path = '/api/news/ui-064';
 const linked = page => page.locator('[data-idea-id="article:ui-064"]');
@@ -55,7 +55,7 @@ test.beforeEach(async ({ request }) => {
   await request.post('/__test/reset-reading');
   const settings = await (await request.get('/api/settings')).json();
   await request.put('/api/settings', { data: { llm: { ...settings.llm, pi_chat: { provider: 'test', model: 'test-model' } }, agent: { ...settings.agent, runtime: 'pi' }, feed: { hidden_source_subkeys: [] } } });
-  await request.put(path + '/note', { data: { note: '' } });
+  await clearArticleNotes(request, path);
   await request.post(path + '/notes', { data: { note: '既有研究判断', quote: { text: '原文引用证据', source: 'original', paragraph: 2 } } });
   const ideas = (await (await request.get('/api/ideas?type=standalone&per=100')).json()).items;
   for (const idea of ideas) await request.delete(`/api/standalone-ideas/${idea.standalone_id}`);

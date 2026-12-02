@@ -88,7 +88,7 @@ def test_global_search_mvp(tmp_path: Path, monkeypatch):
     finally:
         conn.close()
 
-    note_res = client.put(f"/api/news/{alpha['id']}/note", json={"note": "我的独特想法 AlphaX"})
+    note_res = client.post(f"/api/news/{alpha['id']}/notes", json={"note": "我的独特想法 AlphaX"})
     assert note_res.status_code == 200
 
     tag_key = "宏观Beta"
@@ -119,13 +119,8 @@ def test_global_search_mvp(tmp_path: Path, monkeypatch):
     assert note_hit["items"][0]["note_preview"] == "我的独特想法 AlphaX"
 
     tag_key_hit = client.get(f"/api/search?q={tag_key}&per=20").get_json()
-    assert tag_key_hit["total"] == 1
-    assert tag_key_hit["items"][0]["title"] == "AlphaTitle"
-
-    tag_label_hit = client.get("/api/search?q=大宏观&per=20").get_json()
-    assert tag_label_hit["total"] == 1
-    assert tag_label_hit["items"][0]["title"] == "AlphaTitle"
-    assert tag_label_hit["items"][0]["market_tags"][0]["tag"] == "大宏观"
+    assert tag_key_hit["total"] == 0
+    assert client.get("/api/search?q=大宏观&per=20").json["total"] == 0
 
     dedup_hit = client.get("/api/search?q=AlphaX&per=20").get_json()
     assert dedup_hit["total"] == 1
@@ -423,8 +418,8 @@ def test_news_sort_order_switches_default_and_reverse_by_collection(tmp_path: Pa
     assert client.patch(f"/api/news/{title_to_id['Alpha Early']}/state", json={"important": True, "read_later": True}).status_code == 200
     assert client.patch(f"/api/news/{title_to_id['Beta Late']}/state", json={"important": True, "read_later": True}).status_code == 200
     assert client.patch(f"/api/news/{title_to_id['Beta Early']}/state", json={"important": True}).status_code == 200
-    assert client.put(f"/api/news/{title_to_id['Alpha Late']}/note", json={"note": "排序测试想法 A"}).status_code == 200
-    assert client.put(f"/api/news/{title_to_id['Beta Early']}/note", json={"note": "排序测试想法 B"}).status_code == 200
+    assert client.post(f"/api/news/{title_to_id['Alpha Late']}/notes", json={"note": "排序测试想法 A"}).status_code == 200
+    assert client.post(f"/api/news/{title_to_id['Beta Early']}/notes", json={"note": "排序测试想法 B"}).status_code == 200
 
     with sqlite3.connect(db_path) as conn:
         conn.executemany("""INSERT INTO article_market_tags(url, tag, direction, created_at, updated_at)
@@ -446,10 +441,8 @@ def test_news_sort_order_switches_default_and_reverse_by_collection(tmp_path: Pa
     notes_reverse = client.get("/api/news?collection=notes&sort_order=reverse&per=20").get_json()["items"]
     assert [item["title"] for item in notes_reverse] == ["Alpha Late", "Beta Early"]
 
-    tags_default = client.get("/api/news?collection=market_tags&per=20").get_json()["items"]
-    assert [item["title"] for item in tags_default] == ["Beta Early", "Alpha Early"]
-    tags_reverse = client.get("/api/news?collection=market_tags&sort_order=reverse&per=20").get_json()["items"]
-    assert [item["title"] for item in tags_reverse] == ["Alpha Early", "Beta Early"]
+    assert client.get("/api/news?collection=market_tags").status_code == 400
+    assert client.get("/api/sources?collection=market_tags").status_code == 400
 
     for collection, unread_titles in [
         ("feed", ["Alpha Late"]),
@@ -508,8 +501,8 @@ def test_unified_ideas_feed_combines_article_and_trend_notes(tmp_path: Path, mon
     alpha = next(item for item in items if item["title"] == "Idea Alpha")
     beta = next(item for item in items if item["title"] == "Idea Beta")
 
-    assert client.put(f"/api/news/{alpha['id']}/note", json={"note": "新闻想法 Alpha"}).status_code == 200
-    assert client.put(f"/api/news/{beta['id']}/note", json={"note": "新闻想法 Beta"}).status_code == 200
+    assert client.post(f"/api/news/{alpha['id']}/notes", json={"note": "新闻想法 Alpha"}).status_code == 200
+    assert client.post(f"/api/news/{beta['id']}/notes", json={"note": "新闻想法 Beta"}).status_code == 200
 
     with sqlite3.connect(db_path) as conn:
         conn.execute(
@@ -654,7 +647,7 @@ def test_search_range_and_time_filters(tmp_path: Path, monkeypatch):
     assert client.get("/api/search?q=RangeNeedle&range=all&time=all&per=20").get_json()["total"] == 4
     assert client.get("/api/search?q=RangeNeedle&range=important&time=all&per=20").get_json()["total"] == 1
     assert client.get("/api/search?q=RangeNeedle&range=notes&time=all&per=20").get_json()["total"] == 2
-    assert client.get("/api/search?q=RangeNeedle&range=market_tags&time=all&per=20").get_json()["total"] == 2
+    assert client.get("/api/search?q=RangeNeedle&range=market_tags&time=all&per=20").status_code == 400
     assert client.get("/api/search?q=RangeNeedle&range=detail_ready&time=all&per=20").get_json()["total"] == 3
 
     assert client.get("/api/search?q=RangeNeedle&range=all&time=today&per=20").get_json()["total"] == 1
@@ -950,7 +943,7 @@ def test_news_section_order_date_asc_and_intra_date_asc_for_feed(tmp_path: Path,
     assert titles == ["D2-early", "D2-later", "D1-early", "D1-middle"]
 
 
-def test_reading_checkpoint_save_get_and_locate(tmp_path: Path, monkeypatch):
+def test_reading_checkpoint_save_and_get(tmp_path: Path, monkeypatch):
     daily_dir = tmp_path / "DailyNews" / "2026年5月"
     daily_dir.mkdir(parents=True)
     (daily_dir / "dailyFreshNews_2026-05-25.md").write_text(
@@ -989,48 +982,7 @@ def test_reading_checkpoint_save_get_and_locate(tmp_path: Path, monkeypatch):
     cp = got.get_json()["checkpoint"]
     assert cp["url"] == "https://example.com/d"
 
-    loc = client.get("/api/reading-checkpoint/locate?scope=feed&per=2")
-    assert loc.status_code == 200
-    payload = loc.get_json()
-    assert payload["ok"] is True
-    assert payload["found"] is True
-    assert payload["url"] == "https://example.com/d"
-    # 使用当前后端排序规则定位到目标并返回分页位置
-    assert payload["page"] == 1
-    assert payload["offset"] == 1
-
-
-def test_reading_checkpoint_locate_not_found(tmp_path: Path, monkeypatch):
-    daily_dir = tmp_path / "DailyNews" / "2026年5月"
-    daily_dir.mkdir(parents=True)
-    (daily_dir / "dailyFreshNews_2026-05-25.md").write_text(
-        """## Reuters · World（1条）
-### [A](https://example.com/a)
-- 发布时间：2026-05-30 08:00:00
-""",
-        encoding="utf-8",
-    )
-    db_path = tmp_path / "news_index.sqlite3"
-    monkeypatch.setenv("NEWS_READER_DAILY_NEWS_DIR", str(tmp_path / "DailyNews"))
-    monkeypatch.setenv("NEWS_READER_DB_PATH", str(db_path))
-
-    import app as app_module
-
-    importlib.reload(app_module)
-    app_module.ensure_db()
-    client = app_module.app.test_client()
-    assert seed_news(client, json={}).status_code == 200
-    assert client.put(
-        "/api/reading-checkpoint",
-        json={"scope": "feed", "url": "https://example.com/not-exist", "title": "X"},
-    ).status_code == 200
-
-    loc = client.get("/api/reading-checkpoint/locate?scope=feed&per=20")
-    assert loc.status_code == 200
-    payload = loc.get_json()
-    assert payload["ok"] is True
-    assert payload["found"] is False
-    assert payload["reason"] == "not_in_current_scope"
+    assert client.get("/api/reading-checkpoint/locate?scope=feed").status_code == 404
 
 
 def test_article_note_save_read_and_clear(tmp_path: Path, monkeypatch):
@@ -1058,8 +1010,8 @@ def test_article_note_save_read_and_clear(tmp_path: Path, monkeypatch):
     item_id = item["id"]
     assert int(item.get("has_note") or 0) == 0
 
-    save = client.put(
-        f"/api/news/{item_id}/note",
+    save = client.post(
+        f"/api/news/{item_id}/notes",
         json={"note": "这是我的第一条想法。"},
     )
     assert save.status_code == 200
@@ -1080,7 +1032,7 @@ def test_article_note_save_read_and_clear(tmp_path: Path, monkeypatch):
     assert int(listed.get("has_note") or 0) == 1
     assert listed["note_preview"] == "这是我的第一条想法。"
 
-    clear = client.put(f"/api/news/{item_id}/note", json={"note": "   "})
+    clear = client.delete(f"/api/news/{item_id}/notes/{save_payload['notes'][0]['id']}")
     assert clear.status_code == 200
     clear_payload = clear.get_json()
     assert clear_payload["ok"] is True
@@ -1121,8 +1073,8 @@ def test_notes_collection_and_sources_filter(tmp_path: Path, monkeypatch):
     reuters_item = next(x for x in items if "reuters.com" in (x.get("url") or ""))
     bloomberg_item = next(x for x in items if "bloomberg.com" in (x.get("url") or ""))
 
-    assert client.put(f"/api/news/{reuters_item['id']}/note", json={"note": "R note"}).status_code == 200
-    assert client.put(f"/api/news/{bloomberg_item['id']}/note", json={"note": "B note"}).status_code == 200
+    assert client.post(f"/api/news/{reuters_item['id']}/notes", json={"note": "R note"}).status_code == 200
+    assert client.post(f"/api/news/{bloomberg_item['id']}/notes", json={"note": "B note"}).status_code == 200
 
     notes_all = client.get("/api/news?collection=notes&per=20")
     assert notes_all.status_code == 200
@@ -1143,7 +1095,8 @@ def test_notes_collection_and_sources_filter(tmp_path: Path, monkeypatch):
     assert "reuters" in keys
     assert "bloomberg" in keys
 
-    assert client.put(f"/api/news/{reuters_item['id']}/note", json={"note": ""}).status_code == 200
+    note_id = client.get(f"/api/news/{reuters_item['id']}/detail").json["notes"][0]["id"]
+    assert client.delete(f"/api/news/{reuters_item['id']}/notes/{note_id}").status_code == 200
     notes_after_clear = client.get("/api/news?collection=notes&per=20").get_json()
     assert notes_after_clear["total"] == 1
     assert notes_after_clear["items"][0]["source_key"] == "bloomberg"
@@ -1203,7 +1156,7 @@ def test_nav_summary_counts_use_independent_collection_semantics(tmp_path: Path,
         "feed_unread": 1,
         "read_later_unread": 1,
         "favorites": 0,
-        "pending_review": 1,
+        "source_catalog_scope": [4, ["reuters/middle-east"]],
         "topics_unseen": 0,
     }
 

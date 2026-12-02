@@ -153,7 +153,7 @@ Pi 直接调用模型时传入由报告 ID 派生的 `sessionId`，同一报告�
 
 创建请求可附带 `model_override`（`runtime`、`model`、`reasoning_effort`，Pi 另含 `provider`）。服务端只允许这些字段，校验目录模型及推理能力，保留 Codex 的只读沙箱限制，拒绝 NR Profile／服务商覆盖，创建时写入该报告的不可变配置；Pi 在未指定推理强度时使用原生默认值，显式选择 `off` 时通过 OAR 关闭推理。Codex 执行统一固定 `service_tier="default"` 并关闭 `features.fast_mode`，不继承本机 Fast；已创建报告及重试同样适用，推理程度不变。目录校验在 SQLite 写事务外完成。同一 UUID 的重放直接保留原绑定，不重新查询模型能力；五类日期报告均支持覆盖，快照共享规则不变。
 
-`DELETE /api/reports/<id>` 接收数据库令牌，事务内验证运行状态、写入删除标识、删除报告与步骤。旧 `preview-options / previews / <id>/preview` 接口保留兼容旧前端；旧试生成仍使用 `trial:` 与 `is_preview`，新入口不再创建试生成。旧 `/api/daily-briefings` 仅保留兼容，不为新入口供稿。
+`DELETE /api/reports/<id>` 接收数据库令牌，事务内验证运行状态、写入删除标识、删除报告与步骤。手动生成和对比共用现行报告接口。历史试生成仍以 `trial:` 与 `is_preview` 标识，可在报告列表打开或删除。旧 `/api/daily-briefings` 仅保留兼容，不为新入口供稿。
 
 数据库备份应保留以上全部报告表，包括暂停历史和维护排期。源码回退不需要删除新增表；重新升级会延用原启用边界。
 
@@ -183,7 +183,7 @@ Pi 直接调用模型时传入由报告 ID 派生的 `sessionId`，同一报告�
 
 `tests/test_report_comparison.py` 验证创建时绑定、提交重放、三份真正并行、总并发上限、快照唯一性、材料变化隔离、跨类型复用、旧快照采用、失败及重试、租约心跳和删除清理；`tests/ui/report-comparison.spec.js` 验证通过设置切换后入队的模型归属、相同取材时间、任务与正文标签、多份运行记录以及桌面／手机各主题的布局。均使用隔离数据库与模拟模型，不发起真实模型请求。
 
-`tests/test_report_pause.py` 验证五类暂停跨期、重启持久化、普通停机补期、重复请求、并发入队边界、暂停期间编辑排期与独立清理；`tests/test_report_maintenance.py` 验证清理持久排期、过期与活跃材料保护、事务失败重试、多实例去重和生成计时迁移；`tests/test_report_windows.py` 验证五类窗口独立配置、跨日／闰月、历史补报、保存与旧客户端兼容、手动所见范围绑定、快照共享与取材边界；`tests/test_report_schedule.py` 验证启动时间与新闻窗口独立、过早时间校验、旧配置等候完整窗口、延后取材不扩展、既有报告重试不改窗口、旧表单保护、生效历史、改时去重、立即唤醒和最近排期排序；`tests/test_periodic_reports.py` 使用隔离库验证启用边界、交易日、窗口、刷新与并发取材、调度独立于模型、唤醒补期、租约与重试；`tests/test_report_observation.py` 验证观察只读、排期与健康状态、错误、元数据隔离和历史上限；`tests/ui/schedule-settings.spec.js` 验证状态刷新、草稿保护、停止轮询及主题／手机布局；`tests/test_report_manual.py` 验证日期窗口、历史自定义报告兼容、进度、提交幂等、删除隔离与防止重建；`tests/test_report_previews.py` 验证旧试生成兼容入口、完整窗口、提交幂等、排期隔离、删除范围及新闻状态保护；`tests/test_report_generation.py` 验证一次成文、容量分批、取消旧压缩门槛、引用覆盖及局部修复；`tests/test_report_model.py` 验证容量解析、模型协议完成、超时清理、工具限制，并通过本地模拟模型服务检查真实 Pi／OAR Agent 调用与截断拒绝；`tests/ui/reports.spec.js` 使用合成报告验证真实API与页面交互、手动生成与删除、运行进度、研究导航、简讯与旧报告兼容。合成样稿只出现在测试服务器，不写入实际新闻库。
+`tests/test_report_pause.py` 验证五类暂停跨期、重启持久化、普通停机补期、重复请求、并发入队边界、暂停期间编辑排期与独立清理；`tests/test_report_maintenance.py` 验证清理持久排期、过期与活跃材料保护、事务失败重试、多实例去重和生成计时迁移；`tests/test_report_windows.py` 验证五类窗口独立配置、跨日／闰月、历史补报、保存与旧客户端兼容、手动所见范围绑定、快照共享与取材边界；`tests/test_report_schedule.py` 验证启动时间与新闻窗口独立、过早时间校验、旧配置等候完整窗口、延后取材不扩展、既有报告重试不改窗口、旧表单保护、生效历史、改时去重、立即唤醒和最近排期排序；`tests/test_periodic_reports.py` 使用隔离库验证启用边界、交易日、窗口、刷新与并发取材、调度独立于模型、唤醒补期、租约与重试；`tests/test_report_observation.py` 验证观察只读、排期与健康状态、错误、元数据隔离和历史上限；`tests/ui/schedule-settings.spec.js` 验证状态刷新、草稿保护、停止轮询及主题／手机布局；`tests/test_report_manual.py` 验证日期窗口、历史自定义报告兼容、进度、提交幂等、删除隔离与防止重建；`tests/test_report_previews.py` 验证历史试生成报告的完整窗口、排期隔离、删除范围及新闻状态保护；`tests/test_report_generation.py` 验证一次成文、容量分批、取消旧压缩门槛、引用覆盖及局部修复；`tests/test_report_model.py` 验证容量解析、模型协议完成、超时清理、工具限制，并通过本地模拟模型服务检查真实 Pi／OAR Agent 调用与截断拒绝；`tests/ui/reports.spec.js` 使用合成报告验证真实API与页面交互、手动生成与删除、运行进度、研究导航、简讯与旧报告兼容。合成样稿只出现在测试服务器，不写入实际新闻库。
 
 `tests/test_report_overrides.py` 与 `tests/ui/report-model-picker.spec.js` 验证临时设置不改全局、能力校验、重复提交与重试绑定、同窗快照、目录迟到／失败、恢复默认和键盘／各主题窄屏布局；Pi 传输测试使用本地模拟服务核实推理参数。
 

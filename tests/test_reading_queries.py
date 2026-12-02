@@ -118,16 +118,31 @@ def test_reader_view_skips_legacy_queries_and_keeps_reader_data(api, monkeypatch
                      "reminders", "reminder_summary", "chat_context"}
     url = "/api/news/n00/detail"
     full = client.get(url).json
-    full_count = len(statements)
-    statements.clear()
     reader = client.get(url, query_string={"view": "reader"}).json
-    assert reader == {k: v for k, v in full.items() if k not in legacy_fields}
-    assert len(statements) == full_count - 4
+    assert reader == full
+    assert legacy_fields.isdisjoint(full)
     for endpoint in ("/api/nav-summary", "/api/news", "/api/news/status?ids=n00"):
+        regular = client.get(endpoint)
         response = client.get(endpoint + ("&" if "?" in endpoint else "?") + "view=reader")
-        assert response.status_code == 200
+        assert regular.status_code == response.status_code == 200 and regular.json == response.json
     sql = " ".join(statements).lower()
     assert all(table not in sql for table in ("news_reminders", "market_tag_definitions", "tracked_topics", "review_chains"))
+
+
+def test_retired_collection_cannot_expand_a_bulk_write(api):
+    module, client = api
+    assert client.patch("/api/news/n00/state", json={"read_later": True}).status_code == 200
+
+    def saved():
+        with module.runtime.db.connect() as conn:
+            return {name: list(map(tuple, conn.execute(f"SELECT * FROM {name} ORDER BY rowid")))
+                    for name in ("item_state", "detail_jobs", "ai_jobs")}
+
+    before = saved()
+    for path in ("/api/news/clear-read-later", "/api/news/mark-all-read"):
+        response = client.post(path, json={"collection": "market_tags", "preview": True})
+        assert response.status_code == 400 and response.json["error"] == "invalid_collection"
+    assert saved() == before
 
 
 @pytest.mark.parametrize("collection,flag", [("favorites", "favorite"), ("important", "important")])

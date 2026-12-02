@@ -507,7 +507,6 @@ end try
             "api_providers": [{"id": provider, **config} for provider, config in model_apis.API_PROVIDERS.items()],
             "feed": settings["feed"],
             "feed_source_subkeys": feed_source_snapshot,
-            "tracked": settings["tracked"],
             "agent": settings["agent"],
             "feature_models": settings["feature_models"],
             "collection": settings["collection"],
@@ -600,7 +599,6 @@ end try
             "feed": {
                 "hidden_source_subkeys": hidden_source_subkeys,
             },
-            "tracked": current_settings["tracked"],
             "agent": {
                 "session_ttl_hours": int(ttl),
                 "runtime": runtime,
@@ -728,7 +726,6 @@ def register(app, db, jobs, preferences, store, worker):
                 staged.restore()
 
     @app.post("/api/settings/apis/<provider>/models")
-    @app.post("/api/settings/translation/models")
     def api_translation_models(provider: str = "deepseek"):
         provider = model_apis.canonical_provider(provider)
         if provider not in model_apis.API_PROVIDERS:
@@ -744,7 +741,6 @@ def register(app, db, jobs, preferences, store, worker):
         return jsonify(ok=True, **snapshot)
 
     @app.post("/api/settings/apis/<provider>/test")
-    @app.post("/api/settings/translation/test")
     def api_translation_test(provider: str = "deepseek"):
         provider = model_apis.canonical_provider(provider)
         if provider not in model_apis.API_PROVIDERS:
@@ -859,18 +855,6 @@ def register(app, db, jobs, preferences, store, worker):
             jobs.collection.wake.set()
         if isinstance(body.get("agent"), dict) and "session_ttl_hours" in body["agent"]:
             store.refresh_agent_session_expiries()
-        return jsonify({"ok": True, **preferences.serialize_runtime_settings()})
-
-    @app.put("/api/settings/tracked-default-rule-params")
-    def api_settings_tracked_default_rule_params_update():
-        body = request.get_json(silent=True) or {}
-        params = body.get("default_rule_params")
-        if not isinstance(params, dict):
-            return jsonify({"ok": False, "error": "invalid_default_rule_params"}), 400
-        with jobs.report_lock:
-            settings = configuration.current_runtime_settings()
-            settings["tracked"]["default_rule_params"] = configuration.tracked_default_rule_params(params)
-            save_app_settings(settings)
         return jsonify({"ok": True, **preferences.serialize_runtime_settings()})
 
     @app.put("/api/settings/secrets/<provider>")

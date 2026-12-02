@@ -14,7 +14,7 @@ import news_collection
 import news_versions
 import task_progress
 from feed_sources import visible_news_sql
-from nr import configuration, preferences, reader_items
+from nr import configuration, preferences
 
 
 def classification_config(provider=None) -> tuple[str, str, str]:
@@ -58,7 +58,6 @@ def register(app, db, jobs):
         if len(ids) > 50:
             return jsonify({"ok": False, "error": "too_many_ids"}), 400
 
-        reader_view = request.args.get("view") == "reader"
         placeholders = ",".join(["?"] * len(ids))
         conn = db.connect()
         try:
@@ -68,7 +67,6 @@ def register(app, db, jobs):
                        st.favorite_at,
                        st.read_later_at,
                        st.read_later_done_at,
-                       {"" if reader_view else reader_items.REMINDER_COUNTS}
                        dj.status AS detail_status,
                        dj.last_error AS detail_error,
                        CASE WHEN ad.url IS NULL THEN 0 ELSE 1 END AS detail_ready,
@@ -80,10 +78,8 @@ def register(app, db, jobs):
                 LEFT JOIN news_item_details ad ON ad.item_id=items.id
                 LEFT JOIN news_item_ai_jobs aj ON aj.item_id=items.id
                 LEFT JOIN news_item_ai aa ON aa.item_id=items.id
-                {"" if reader_view else reader_items.REMINDER_JOIN}
                 WHERE items.id IN ({placeholders})
                   AND {visible_news_sql(by_id=True)}
-                {"" if reader_view else "GROUP BY items.id"}
                 """,
                 ids,
             ).fetchall()

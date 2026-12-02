@@ -86,77 +86,6 @@ def register(app, db, enqueue_detail_job):
             conn.close()
         return jsonify({"ok": True})
 
-    @app.get("/api/reading-checkpoint/locate")
-    def api_locate_reading_checkpoint():
-        scope = (request.args.get("scope") or "feed").strip().lower()
-        if scope != "feed":
-            return jsonify({"ok": False, "error": "unsupported_scope"}), 400
-
-        q = (request.args.get("q") or "").strip()
-        read_filter = (request.args.get("read_filter") or "all").strip().lower()
-        source_filter = (request.args.get("source_filter") or "all").strip().lower()
-        per = min(100, max(10, int(request.args.get("per", "30"))))
-
-        conn = db.connect()
-        try:
-            cp = conn.execute(
-                "SELECT item_id, url, title, updated_at FROM reading_checkpoints WHERE scope=?",
-                (scope,),
-            ).fetchone()
-            if not cp or not cp["url"]:
-                return jsonify({"ok": True, "found": False, "reason": "no_checkpoint"})
-            if is_bloomberg_video_url(cp["url"]):
-                return jsonify({"ok": True, "found": False, "reason": "no_checkpoint"})
-
-            where_sql, args = reading._build_news_where_clause(q, read_filter, "feed", source_filter)
-            sql = f"""
-            WITH filtered AS (
-              SELECT items.id, items.url,
-                     ROW_NUMBER() OVER (ORDER BY {reading.FEED_NEWS_ORDER_BY_SQL}) AS rn,
-                     COUNT(*) OVER () AS total
-              FROM items
-              LEFT JOIN item_state st ON st.item_id = items.id
-              {where_sql}
-            )
-            SELECT id, url, rn, total
-            FROM filtered
-            WHERE url = ?
-            ORDER BY rn
-            LIMIT 1
-            """
-            hit = conn.execute(sql, [*args, cp["url"]]).fetchone()
-        finally:
-            conn.close()
-
-        if not hit:
-            return jsonify(
-                {
-                    "ok": True,
-                    "found": False,
-                    "reason": "not_in_current_scope",
-                    "checkpoint": dict(cp),
-                }
-            )
-
-        row_num = int(hit["rn"])
-        total = int(hit["total"])
-        page = ((row_num - 1) // per) + 1
-        offset = row_num - ((page - 1) * per) - 1
-        return jsonify(
-            {
-                "ok": True,
-                "found": True,
-                "item_id": hit["id"],
-                "url": hit["url"],
-                "row_num": row_num,
-                "total": total,
-                "page": page,
-                "offset": offset,
-                "per": per,
-                "checkpoint": dict(cp),
-            }
-        )
-
     @app.patch("/api/news/<item_id>/state")
     def api_update_item_state(item_id: str):
         body = request.get_json(silent=True) or {}
@@ -277,6 +206,8 @@ def register(app, db, enqueue_detail_job):
         q = (body.get("q") or "").strip()
         read_filter = (body.get("read_filter") or "all").strip().lower()
         collection = (body.get("collection") or "feed").strip().lower()
+        if collection == "market_tags":
+            return jsonify(ok=False, error="invalid_collection"), 400
         source_filter = (body.get("source_filter") or "all").strip().lower()
 
         where = [visible_news_sql()]
@@ -381,6 +312,8 @@ def register(app, db, enqueue_detail_job):
         body = request.get_json(silent=True) or {}
         q = (body.get("q") or "").strip()
         collection = (body.get("collection") or "read_later").strip().lower()
+        if collection == "market_tags":
+            return jsonify(ok=False, error="invalid_collection"), 400
         read_filter = (body.get("read_filter") or "all").strip().lower()
         source_filter = (body.get("source_filter") or "all").strip().lower()
 
@@ -397,8 +330,6 @@ def register(app, db, enqueue_detail_job):
             where.append("st.important_at IS NOT NULL")
         elif collection == "notes":
             where.append("EXISTS (SELECT 1 FROM article_notes an WHERE an.url = items.url)")
-        elif collection == "market_tags":
-            where.append("EXISTS (SELECT 1 FROM article_market_tags mt WHERE mt.url = items.url)")
         if read_filter == "read":
             where.append("0 = 1")
         else:

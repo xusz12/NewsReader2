@@ -2,12 +2,10 @@ DELETE /api/agent/sessions api_agent_sessions_clear_all
 DELETE /api/browser-push/device browser_push_device
 DELETE /api/news/<item_id>/agent/session api_agent_session_clear
 DELETE /api/news/<item_id>/highlights/<int:highlight_id> api_news_highlight_delete
-DELETE /api/news/<item_id>/highlights/<int:highlight_id>/annotation api_news_highlight_annotation_clear
 DELETE /api/news/<item_id>/notes/<note_id> api_article_note_entries
 DELETE /api/personal-assistant/memory/<path:name> personal_assistant.memory_file
 DELETE /api/personal-assistant/reminders/<reminder_id> personal_assistant.reminder_item
 DELETE /api/reports/<report_id> api_report_delete
-DELETE /api/reports/<report_id>/preview api_report_delete_preview
 DELETE /api/settings/secrets/<provider> api_settings_secret_delete
 DELETE /api/settings/sources/<path:source_key> api_settings_source
 DELETE /api/settings/x-accounts/<x_handle> api_settings_source
@@ -28,14 +26,12 @@ GET /api/news-summaries api_news_summaries
 GET /api/news-summaries/<summary_id> api_news_summary_detail
 GET /api/news-summaries/jobs/<job_id> api_news_summary_job
 GET /api/news-summaries/scope api_news_summary_scope
-GET /api/news/<item_id>/agent api_agent_session
 GET /api/news/<item_id>/agent/jobs/<job_id> api_agent_job_get
 GET /api/news/<item_id>/agent/jobs/<job_id>/stream api_agent_job_stream
 GET /api/news/<item_id>/agent/model-options api_agent_model_options
 GET /api/news/<item_id>/agent/session api_agent_session
 GET /api/news/<item_id>/detail api_news_detail
 GET /api/news/<item_id>/highlights api_news_highlights_list
-GET /api/news/<item_id>/highlights/<int:highlight_id>/annotation api_news_highlight_annotation_get
 GET /api/news/classification api_classification_status
 GET /api/news/status api_news_status
 GET /api/personal-assistant/memory personal_assistant.memories
@@ -45,12 +41,10 @@ GET /api/personal-assistant/reminders personal_assistant.reminders
 GET /api/personal-assistant/reply-notice personal_assistant.reply_notice
 GET /api/personal-assistant/threads/<thread_id> personal_assistant.thread
 GET /api/reading-checkpoint api_get_reading_checkpoint
-GET /api/reading-checkpoint/locate api_locate_reading_checkpoint
 GET /api/release-notes api_release_notes
 GET /api/reports api_reports
 GET /api/reports/<report_id> api_report_detail
 GET /api/reports/manual-options api_report_manual_options
-GET /api/reports/preview-options api_report_preview_options
 GET /api/reports/schedule-status api_report_schedule_status
 GET /api/search api_search
 GET /api/settings api_settings
@@ -68,7 +62,6 @@ GET /api/version api_version
 GET /push-sw.js browser_push_worker
 PATCH /api/news/<item_id>/agent/session/model api_agent_model_update
 PATCH /api/news/<item_id>/highlights/<int:highlight_id> api_news_highlight_update
-PATCH /api/news/<item_id>/highlights/<int:highlight_id>/annotation api_news_highlight_annotation_save
 PATCH /api/news/<item_id>/state api_update_item_state
 PATCH /api/personal-assistant/reminders/<reminder_id> personal_assistant.reminder_item
 PATCH /api/standalone-ideas/<int:idea_id> api_standalone_idea_update
@@ -106,7 +99,6 @@ POST /api/reports/<report_id>/read api_report_read
 POST /api/reports/<report_id>/retry api_report_retry
 POST /api/reports/manual api_report_create_manual
 POST /api/reports/model-options api_report_model_options
-POST /api/reports/previews api_report_create_preview
 POST /api/reports/schedule-pause api_report_schedule_pause
 POST /api/reports/snapshots/clear api_report_snapshots_clear
 POST /api/settings/apis/<provider>/models api_translation_models
@@ -114,8 +106,6 @@ POST /api/settings/apis/<provider>/test api_translation_test
 POST /api/settings/connection-test api_settings_connection_test
 POST /api/settings/database/pick api_settings_database_pick
 POST /api/settings/models api_settings_models
-POST /api/settings/translation/models api_translation_models
-POST /api/settings/translation/test api_translation_test
 POST /api/settings/x-accounts/test api_settings_x_account_test
 POST /api/standalone-ideas api_standalone_idea_create
 POST /api/tasks/progress/dismiss api_task_progress_dismiss
@@ -131,11 +121,8 @@ POST /api/topics/<topic_id>/seen api_event_topic_seen
 POST /api/update/apply api_update_apply
 POST /api/update/notice api_update_notice
 PUT /api/browser-push/device browser_push_device
-PUT /api/news/<item_id>/highlights/<int:highlight_id>/annotation api_news_highlight_annotation_save
-PUT /api/news/<item_id>/note api_news_note_upsert
 PUT /api/personal-assistant/memory/<path:name> personal_assistant.memory_file
 PUT /api/personal-assistant/profile personal_assistant.profile
 PUT /api/reading-checkpoint api_put_reading_checkpoint
 PUT /api/settings api_settings_update
 PUT /api/settings/secrets/<provider> api_settings_secret_save
-PUT /api/settings/tracked-default-rule-params api_settings_tracked_default_rule_params_update

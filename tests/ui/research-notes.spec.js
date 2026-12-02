@@ -1,3 +1,4 @@
+import { clearArticleNotes } from './helpers.js';
 import { test, expect } from '@playwright/test';
 
 const path = '/api/news/ui-064';
@@ -23,7 +24,7 @@ async function selectParagraph(page, index = 1) {
 }
 test.beforeEach(async ({ request }) => {
   await request.post('/__test/reset-reading');
-  await request.put(path + '/note', { data: { note: '' } });
+  await clearArticleNotes(request, path);
 });
 
 test('collapsed composer, multiple thoughts, keyboard publish, hover deletion and reload', async ({ page, request }) => {

@@ -25,7 +25,6 @@ ARTICLE_HIGHLIGHT_BODY_KINDS = {
 }
 ARTICLE_HIGHLIGHT_COLORS = {"yellow", "red", "green", "blue", "pink"}
 ARTICLE_HIGHLIGHT_CONTEXT_CHARS = 48
-ARTICLE_HIGHLIGHT_ANNOTATION_MAX_LENGTH = 2000
 ARTICLE_HIGHLIGHT_UNAVAILABLE_AI_STATUSES = {"pending", "running", "failed"}
 
 
@@ -313,17 +312,6 @@ def load_article_highlights_response(
     return response
 
 
-def normalize_article_highlight_annotation(value: object) -> tuple[str | None, str | None]:
-    if not isinstance(value, str):
-        return None, "invalid_annotation_type"
-    annotation_text = value.strip()
-    if not annotation_text:
-        return None, "empty_annotation"
-    if len(annotation_text) > ARTICLE_HIGHLIGHT_ANNOTATION_MAX_LENGTH:
-        return None, "annotation_too_long"
-    return annotation_text, None
-
-
 def register(app, db):
     @app.get("/api/news/<item_id>/highlights")
     def api_news_highlights_list(item_id: str):
@@ -471,130 +459,6 @@ def register(app, db):
                 conn.execute(
                     "UPDATE article_highlights SET color=?, updated_at=? WHERE id=? AND url=?",
                     (color, database.now_ts(), highlight_id, url),
-                )
-            payload = load_article_highlights_response(conn, url, existing["body_kind"], item_id)
-            updated = next(
-                (highlight for highlight in payload["highlights"] if highlight["id"] == highlight_id),
-                None,
-            )
-        finally:
-            conn.close()
-        return jsonify(
-            {
-                "ok": True,
-                "item_id": item_id,
-                "highlight": updated,
-                **payload,
-            }
-        )
-
-    @app.get("/api/news/<item_id>/highlights/<int:highlight_id>/annotation")
-    def api_news_highlight_annotation_get(item_id: str, highlight_id: int):
-        conn = db.connect()
-        try:
-            item = reader_items.reader_subject(conn, item_id)
-            if not item:
-                return jsonify({"ok": False, "error": "item_not_found"}), 404
-            url = (item["url"] or "").strip()
-            if not url:
-                return jsonify({"ok": False, "error": "missing_url"}), 400
-            highlight = conn.execute(
-                """
-            SELECT id, url, body_kind, annotation_text, updated_at
-            FROM article_highlights
-            WHERE id=? AND url=?
-            """,
-                (highlight_id, url),
-            ).fetchone()
-            if not highlight:
-                return jsonify({"ok": False, "error": "highlight_not_found"}), 404
-        finally:
-            conn.close()
-        return jsonify(
-            {
-                "ok": True,
-                "item_id": item_id,
-                "highlight_id": highlight_id,
-                "annotation_text": highlight["annotation_text"] or "",
-                "updated_at": highlight["updated_at"],
-            }
-        )
-
-    @app.put("/api/news/<item_id>/highlights/<int:highlight_id>/annotation")
-    @app.patch("/api/news/<item_id>/highlights/<int:highlight_id>/annotation")
-    def api_news_highlight_annotation_save(item_id: str, highlight_id: int):
-        body = request.get_json(silent=True)
-        if not isinstance(body, dict):
-            return jsonify({"ok": False, "error": "invalid_payload"}), 400
-        annotation_text, annotation_error = normalize_article_highlight_annotation(
-            body.get("annotation_text")
-        )
-        if annotation_error:
-            return jsonify({"ok": False, "error": annotation_error}), 400
-
-        conn = db.connect()
-        try:
-            item = reader_items.reader_subject(conn, item_id)
-            if not item:
-                return jsonify({"ok": False, "error": "item_not_found"}), 404
-            url = (item["url"] or "").strip()
-            if not url:
-                return jsonify({"ok": False, "error": "missing_url"}), 400
-            existing = conn.execute(
-                "SELECT id, body_kind FROM article_highlights WHERE id=? AND url=?",
-                (highlight_id, url),
-            ).fetchone()
-            if not existing:
-                return jsonify({"ok": False, "error": "highlight_not_found"}), 404
-            with conn:
-                conn.execute(
-                    """
-                UPDATE article_highlights
-                SET annotation_text=?, updated_at=?
-                WHERE id=? AND url=?
-                """,
-                    (annotation_text, database.now_ts(), highlight_id, url),
-                )
-            payload = load_article_highlights_response(conn, url, existing["body_kind"], item_id)
-            updated = next(
-                (highlight for highlight in payload["highlights"] if highlight["id"] == highlight_id),
-                None,
-            )
-        finally:
-            conn.close()
-        return jsonify(
-            {
-                "ok": True,
-                "item_id": item_id,
-                "highlight": updated,
-                **payload,
-            }
-        )
-
-    @app.delete("/api/news/<item_id>/highlights/<int:highlight_id>/annotation")
-    def api_news_highlight_annotation_clear(item_id: str, highlight_id: int):
-        conn = db.connect()
-        try:
-            item = reader_items.reader_subject(conn, item_id)
-            if not item:
-                return jsonify({"ok": False, "error": "item_not_found"}), 404
-            url = (item["url"] or "").strip()
-            if not url:
-                return jsonify({"ok": False, "error": "missing_url"}), 400
-            existing = conn.execute(
-                "SELECT id, body_kind FROM article_highlights WHERE id=? AND url=?",
-                (highlight_id, url),
-            ).fetchone()
-            if not existing:
-                return jsonify({"ok": False, "error": "highlight_not_found"}), 404
-            with conn:
-                conn.execute(
-                    """
-                UPDATE article_highlights
-                SET annotation_text='', updated_at=?
-                WHERE id=? AND url=?
-                """,
-                    (database.now_ts(), highlight_id, url),
                 )
             payload = load_article_highlights_response(conn, url, existing["body_kind"], item_id)
             updated = next(

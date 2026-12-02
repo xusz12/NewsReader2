@@ -237,6 +237,13 @@ with module.runtime.db.connect() as conn:
         conn.execute("UPDATE item_classifications SET status='done',category=?,model='fixture',updated_at=? WHERE item_id=?",
                      (category, time.time(), f'ui-{index:03}'))
 
+@module.app.post('/__test/legacy-highlight/<int:ident>')
+def seed_legacy_highlight(ident):
+    with module.runtime.db.connect() as conn:
+        conn.execute("UPDATE article_highlights SET annotation_text=? WHERE id=?", ("保留原来的批注", ident))
+    return flask.jsonify(ok=True)
+
+
 @module.app.post('/__test/reset-reading')
 def reset_reading():
     ids = (flask.request.get_json(silent=True) or {}).get('item_ids')

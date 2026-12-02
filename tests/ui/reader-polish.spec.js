@@ -1,4 +1,4 @@
-import { openSettingsItem, choosePicker, chooseTheme } from './helpers.js';
+import { clearArticleNotes, openSettingsItem, choosePicker, chooseTheme } from './helpers.js';
 import { test, expect } from '@playwright/test';
 
 const path = '/api/news/ui-064';
@@ -20,7 +20,7 @@ test.beforeEach(async ({ request }) => {
   const settings = await (await request.get('/api/settings')).json();
   await request.put('/api/settings', { data: { llm: { ...settings.llm, pi_chat: { provider: 'test', model: 'test-model' } }, agent: { ...settings.agent, runtime: 'pi' } } });
   await request.post('/__test/reset-reading');
-  await request.put(path + '/note', { data: { note: '' } });
+  await clearArticleNotes(request, path);
   await request.delete(path + '/agent/session');
   const data = await (await request.get(path + '/highlights')).json();
   for (const surface of Object.values(data.highlight_surfaces)) {

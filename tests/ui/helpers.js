@@ -1,3 +1,11 @@
+export async function clearArticleNotes(request, path) {
+  const detail = await (await request.get(path + '/detail')).json();
+  for (const note of detail.notes) {
+    const response = await request.delete(path + '/notes/' + note.id);
+    if (!response.ok()) throw new Error('清理测试评论失败');
+  }
+}
+
 export async function chooseTheme(page, value) {
   const label = await page.locator(`#themeSelect-native option[value="${value}"]`).textContent();
   await page.getByRole('combobox', { name: '外观主题', exact: true }).click();

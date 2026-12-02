@@ -14,13 +14,12 @@ from nr import news_chat, highlights, ideas
 
 def report_request_error(exc):
     code = str(exc)
-    if code not in {"report_preview_invalid", "report_preview_conflict", "report_database_changed",
-                    "report_preview_only", "report_preview_running", "report_not_found", "report_window_invalid",
+    if code not in {"report_database_changed", "report_not_found", "report_window_invalid",
                     "report_manual_conflict", "report_delete_running", "report_deleted", "report_model_unconfigured",
                     "report_model_selection_invalid", "report_reasoning_unsupported", "report_model_catalog_failed",
                     "report_model_dependencies_missing", "report_window_changed", "report_read_unavailable",
                     "report_sources_unread", "report_material_option_invalid"}:
-        code = "report_preview_invalid"
+        code = "invalid_report_request"
     return jsonify(ok=False, error=code), 404 if code == "report_not_found" else 409
 
 
@@ -43,10 +42,6 @@ def register(app, db, jobs, store, worker):
         except ValueError:
             return jsonify(ok=False, error="invalid_report_query"), 400
         return jsonify(ok=True, **result)
-
-    @app.get("/api/reports/preview-options")
-    def api_report_preview_options():
-        return jsonify(ok=True, **jobs.reports.preview_options())
 
     @app.get("/api/reports/manual-options")
     def api_report_manual_options():
@@ -131,30 +126,6 @@ def register(app, db, jobs, store, worker):
             return jsonify(ok=False, error="report_materials_busy"), 409
         except (sqlite3.Error, OSError):
             return jsonify(ok=False, error="report_snapshot_clear_failed"), 503
-
-    @app.post("/api/reports/previews")
-    def api_report_create_preview():
-        body = request.get_json(silent=True) or {}
-        if not isinstance(body, dict):
-            return jsonify(ok=False, error="invalid_payload"), 400
-        try:
-            report = jobs.reports.create_preview(body.get("kind"), body.get("scheduled_at"), body.get("request_id"), body.get("database_token"))
-        except (ValueError, LookupError, RuntimeError) as exc:
-            return report_request_error(exc)
-        jobs.reports.start()
-        return jsonify(ok=True, report=report), 202
-
-    @app.delete("/api/reports/<report_id>/preview")
-    def api_report_delete_preview(report_id):
-        body = request.get_json(silent=True) or {}
-        if not isinstance(body, dict):
-            return jsonify(ok=False, error="invalid_payload"), 400
-        try:
-            jobs.reports.delete_preview(report_id, body.get("database_token"))
-        except (ValueError, LookupError) as exc:
-            return report_request_error(exc)
-        clear_report_agent(report_id)
-        return jsonify(ok=True)
 
     @app.get("/api/reports/<report_id>")
     def api_report_detail(report_id):

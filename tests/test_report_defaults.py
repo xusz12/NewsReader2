@@ -73,7 +73,7 @@ def test_old_reports_migrate_once_and_partial_clients_preserve_each_group(tmp_pa
 
 
 @pytest.mark.parametrize("kind", pr.KINDS)
-def test_manual_and_preview_bind_correct_defaults_and_retry_keeps_them(configured, db, kind):
+def test_manual_reports_bind_correct_defaults_and_retry_keeps_them(configured, db, kind):
     service, value = configured
     data = service.manual_options()
     default = data["model_defaults"][kind]
@@ -83,9 +83,6 @@ def test_manual_and_preview_bind_correct_defaults_and_retry_keeps_them(configure
                                    ident, data["database_token"])
     assert report["model_label"] == default["model_label"]
     assert_choice(config_for(db, report["id"]), kind)
-    period = next(p for p in service.preview_options()["periods"] if p["kind"] == kind)
-    preview = service.create_preview(kind, period["scheduled_at"], uuid.uuid4().hex, data["database_token"])
-    assert_choice(config_for(db, preview["id"]), kind)
     value["feature_models"][settings.report_model_feature(kind)] = choices("changed")
     replay = service.create_manual(kind, report["period_start"], report["period_end"], ident, data["database_token"])
     assert replay["id"] == report["id"] and replay["model_label"] == report["model_label"]

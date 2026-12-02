@@ -20,7 +20,7 @@ def test_no_credentials_has_no_default_model_candidates(tmp_path, monkeypatch, s
     options = snapshot['catalog']['options']
     assert [option['value'] for option in options] == ([saved_model] if saved_model else [])
     assert all(option['source'] == 'saved' for option in options)
-    assert client.post('/api/settings/translation/models', json={}).json['error'] == 'missing_api_key'
+    assert client.post('/api/settings/apis/deepseek/models', json={}).json['error'] == 'missing_api_key'
 
 
 def test_settings_read_and_save_use_local_catalog_until_explicit_refresh(tmp_path, monkeypatch):

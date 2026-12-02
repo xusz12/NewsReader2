@@ -3,7 +3,6 @@ from __future__ import annotations
 import math
 import sqlite3
 from contextlib import closing
-from datetime import date
 
 from flask import jsonify, request
 
@@ -15,11 +14,6 @@ from feed_sources import derive_source_key, source_label_for_key, visible_news_s
 from nr import configuration, ideas, reader_items
 
 
-FEED_NEWS_ORDER_BY_SQL = """
-COALESCE(NULLIF(items.date, ''), substr(items.published_at, 1, 10)) ASC,
-items.published_at ASC,
-items.id ASC
-"""
 IDEA_TYPE_FILTERS = {"all", "article", "trend", "standalone", "unlinked"}
 
 
@@ -105,24 +99,12 @@ def read_filter_clause(collection, read_filter):
     return {"unread": "st.read_at IS NULL", "read": "st.read_at IS NOT NULL"}.get(read_filter, "")
 
 
-def count_pending_review_chains(conn: sqlite3.Connection) -> int:
-    row = conn.execute(
-        """
-        SELECT COUNT(*) AS c
-        FROM review_chains
-        WHERE status = 'active' AND plan_review_date <= ?
-        """,
-        (date.today().isoformat(),),
-    ).fetchone()
-    return int((row["c"] if row else 0) or 0)
-
-
-def load_nav_summary(conn: sqlite3.Connection, *, reader_view=False) -> dict:
+def load_nav_summary(conn: sqlite3.Connection) -> dict:
     hidden, hidden_args = build_feed_source_hidden_clause("feed", resolved_keys=True)
     feed_condition = "st.read_at IS NULL" + (f" AND {hidden}" if hidden else "")
     keys_table = "feed_source_keys" if hidden else "feed_video_flags"
     row = conn.execute(f"""SELECT
-        {"COUNT(*) AS library_items," if reader_view else ""}
+        COUNT(*) AS library_items,
         COALESCE(SUM(CASE WHEN {feed_condition} THEN 1 ELSE 0 END),0) AS feed_unread,
         COALESCE(SUM(CASE WHEN {READ_LATER_PENDING_SQL} THEN 1 ELSE 0 END),0) AS read_later_unread,
         COALESCE(SUM(st.favorite_at IS NOT NULL),0) AS favorites
@@ -134,10 +116,7 @@ def load_nav_summary(conn: sqlite3.Connection, *, reader_view=False) -> dict:
         "favorites": row["favorites"],
         "topics_unseen": topic_tracking.unseen_topic_count(conn),
     }
-    if reader_view:
-        summary["source_catalog_scope"] = [row["library_items"], sorted(hidden_args)]
-    else:
-        summary["pending_review"] = count_pending_review_chains(conn)
+    summary["source_catalog_scope"] = [row["library_items"], sorted(hidden_args)]
     return summary
 
 
@@ -167,8 +146,6 @@ def _build_news_where_clause(
         where.append("st.favorite_at IS NOT NULL")
     elif collection == "notes":
         where.append("EXISTS (SELECT 1 FROM article_notes an WHERE an.url = items.url)")
-    elif collection == "market_tags":
-        where.append("EXISTS (SELECT 1 FROM article_market_tags mt WHERE mt.url = items.url)")
     source_clause, source_args = build_source_filter_clause(source_filter)
     if source_clause:
         where.append(source_clause)
@@ -189,8 +166,6 @@ def _build_search_filter_clause(range_value: str, time_value: str) -> tuple[str,
         where.append("st.important_at IS NOT NULL")
     elif range_value == "notes":
         where.append("EXISTS (SELECT 1 FROM article_notes an2 WHERE an2.url = items.url)")
-    elif range_value == "market_tags":
-        where.append("EXISTS (SELECT 1 FROM article_market_tags mt2 WHERE mt2.url = items.url)")
     elif range_value == "detail_ready":
         where.append("ad.url IS NOT NULL")
 
@@ -243,7 +218,7 @@ def register(app, db):
     def api_nav_summary():
         conn = db.connect()
         try:
-            return jsonify({"ok": True, "summary": load_nav_summary(conn, reader_view=request.args.get("view") == "reader")})
+            return jsonify({"ok": True, "summary": load_nav_summary(conn)})
         finally:
             conn.close()
 
@@ -252,6 +227,8 @@ def register(app, db):
         q = (request.args.get("q") or "").strip()
         read_filter = (request.args.get("read_filter") or "all").strip().lower()
         collection = (request.args.get("collection") or "feed").strip().lower()
+        if collection.strip().lower() == "market_tags":
+            return jsonify(ok=False, error="invalid_collection"), 400
         source_filter = (request.args.get("source_filter") or "all").strip().lower()
         page = max(1, int(request.args.get("page", "1")))
         per = min(100, max(10, int(request.args.get("per", "30"))))
@@ -303,7 +280,7 @@ def register(app, db):
                 return jsonify({"ok": True, **result})
             has_more = len(ids) > per if cursor_mode else page * per < result["total"]
             ids = ids[:per]
-            item_map = reader_items.load_news_item_map(conn, ids, reader_view=request.args.get("view") == "reader")
+            item_map = reader_items.load_news_item_map(conn, ids)
             items = [item_map[ident] for ident in ids if ident in item_map]
             revision = news_classification.completed_revision(conn)
         next_cursor = None
@@ -373,7 +350,7 @@ def register(app, db):
         time_value = (request.args.get("time") or "all").strip().lower()
         page = max(1, int(request.args.get("page", "1")))
         per = min(100, max(10, int(request.args.get("per", "30"))))
-        valid_ranges = {"all", "important", "notes", "market_tags", "detail_ready"}
+        valid_ranges = {"all", "important", "notes", "detail_ready"}
         valid_times = {"all", "today", "7d", "30d"}
         try:
             category = news_classification.parse_category(request.args.get("category"))
@@ -388,9 +365,11 @@ def register(app, db):
             return jsonify({"items": [], "total": 0, "date_counts": {}, "page": 1, "pages": 1})
 
         like = f"%{q}%"
-        search_args = [like] * 9 + [like, like]
+        search_args = [like] * 9
         feed_filters = request.args.get("feed_filters") == "1"
         collection = request.args.get("collection", "feed") if feed_filters else "feed"
+        if collection.strip().lower() == "market_tags":
+            return jsonify(ok=False, error="invalid_collection"), 400
         read_filter = request.args.get("read_filter", "all") if feed_filters else "all"
         join_sql = news_query.filter_joins(collection, search=True)
         where_sql = """
@@ -403,14 +382,7 @@ def register(app, db):
       COALESCE(aa.body_zh, '') LIKE ? OR
       COALESCE(aa.key_points_zh, '') LIKE ? OR
       COALESCE(aa.conclusion_zh, '') LIKE ? OR
-      COALESCE(an.note, '') LIKE ? OR
-      EXISTS (
-        SELECT 1
-        FROM article_market_tags mt
-        LEFT JOIN market_tag_definitions mtd ON mtd.key = mt.tag
-        WHERE mt.url = items.url
-          AND (mt.tag LIKE ? OR COALESCE(mtd.display_name, '') LIKE ?)
-      )
+      COALESCE(an.note, '') LIKE ?
     )
     """
         filter_sql, filter_args = _build_search_filter_clause(range_value, time_value)
@@ -448,6 +420,8 @@ def register(app, db):
         q = (request.args.get("q") or "").strip()
         read_filter = (request.args.get("read_filter") or "all").strip().lower()
         collection = (request.args.get("collection") or "feed").strip().lower()
+        if collection.strip().lower() == "market_tags":
+            return jsonify(ok=False, error="invalid_collection"), 400
 
         include_catalog = request.args.get("include_catalog") == "1"
         include_groups = request.args.get("source_groups") == "1"

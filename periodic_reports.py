@@ -987,11 +987,6 @@ class Service:
                 "current_reports": [execution_record(row) for row in running], "schedules": schedules,
                 "recent": [execution_record(row) for row in recent], "calendar_warning": calendar_error or str(at.year) not in calendar}
 
-    def preview_options(self):
-        with closing(self.connect()) as conn:
-            token = conn.execute("SELECT database_token FROM periodic_report_meta WHERE singleton=1").fetchone()[0]
-        return {"database_token": token, "periods": preview_periods(schedule=report_schedule.Schedule(self.settings()))}
-
     def manual_options(self):
         at = now()
         settings = self.settings()
@@ -1110,48 +1105,7 @@ class Service:
         self.wake.set()
         return serialize(row)
 
-    def create_preview(self, kind, scheduled_at, request_id, token):
-        try:
-            if kind not in KINDS or not isinstance(scheduled_at, str) or not isinstance(request_id, str):
-                raise ValueError()
-            request_id = uuid.UUID(request_id).hex
-            scheduled = local(scheduled_at)
-            at = now()
-            slot = next((slot for slot in slots(scheduled.date(), calendar_data(), report_schedule.Schedule(self.settings()))
-                         if slot[0] == kind and slot[1] == scheduled and slot[3] <= at), None)
-            if not slot:
-                raise ValueError()
-        except (ValueError, TypeError, AttributeError, OverflowError):
-            raise ValueError("report_preview_invalid") from None
-        _, scheduled, start, end = slot
-        with closing(self.connect()) as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            if token != conn.execute("SELECT database_token FROM periodic_report_meta WHERE singleton=1").fetchone()[0]:
-                raise ValueError("report_database_changed")
-            key = PREVIEW_PREFIX + request_id
-            if conn.execute("SELECT 1 FROM periodic_report_deletions WHERE edition_key=?", (key,)).fetchone():
-                raise ValueError("report_deleted")
-            row = conn.execute("SELECT * FROM periodic_reports WHERE edition_key=?", (key,)).fetchone()
-            if row:
-                if row["kind"] != kind or row["scheduled_at"] != stamp(scheduled):
-                    raise ValueError("report_preview_conflict")
-            else:
-                ts = stamp(at)
-                config = report_model.configuration(self.settings(), resolve=False, feature=report_model_feature(kind))
-                conn.execute("""INSERT INTO periodic_reports
-                    (id,edition_key,kind,title,period_start,period_end,scheduled_at,created_at,updated_at,config_json,model_label)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?)""", (uuid.uuid4().hex, key, kind,
-                    edition_title(kind, scheduled, start, end), stamp(start), stamp(end), stamp(scheduled), ts, ts,
-                    encoded(config), model_label(config)))
-                row = conn.execute("SELECT * FROM periodic_reports WHERE edition_key=?", (key,)).fetchone()
-            conn.commit()
-        self.wake.set()
-        return serialize(row)
-
-    def delete_preview(self, report_id, token):
-        return self.delete(report_id, token, preview_only=True)
-
-    def delete(self, report_id, token, *, preview_only=False):
+    def delete(self, report_id, token):
         with closing(self.connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             if token != conn.execute("SELECT database_token FROM periodic_report_meta WHERE singleton=1").fetchone()[0]:
@@ -1159,10 +1113,8 @@ class Service:
             row = conn.execute("SELECT edition_key,status,period_start,period_end FROM periodic_reports WHERE id=?", (report_id,)).fetchone()
             if not row:
                 raise LookupError("report_not_found")
-            if preview_only and not row["edition_key"].startswith(PREVIEW_PREFIX):
-                raise ValueError("report_preview_only")
             if row["status"] == "running":
-                raise ValueError("report_preview_running" if preview_only else "report_delete_running")
+                raise ValueError("report_delete_running")
             conn.execute("INSERT OR IGNORE INTO periodic_report_deletions VALUES (?,?)", (row["edition_key"], stamp(now())))
             conn.execute("DELETE FROM periodic_report_steps WHERE report_id=?", (report_id,))
             conn.execute("DELETE FROM periodic_reports WHERE id=?", (report_id,))

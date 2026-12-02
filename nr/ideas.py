@@ -33,23 +33,6 @@ def load_idea_rows(conn: sqlite3.Connection, idea_type: str, sort_order: str, se
                    aj.status AS ai_status,
                    aj.last_error AS ai_error,
                    CASE WHEN aa.url IS NULL THEN 0 ELSE 1 END AS ai_ready,
-                   (
-                     SELECT COUNT(*)
-                     FROM news_reminders nr
-                     WHERE nr.item_id = items.id AND nr.status = 'active'
-                   ) AS active_reminder_count,
-                   (
-                     SELECT COUNT(*)
-                     FROM news_reminders nr
-                     WHERE nr.item_id = items.id
-                       AND nr.status = 'active'
-                       AND nr.remind_at <= datetime('now', 'localtime')
-                   ) AS due_reminder_count,
-                   (
-                     SELECT MIN(nr.remind_at)
-                     FROM news_reminders nr
-                     WHERE nr.item_id = items.id AND nr.status = 'active'
-                   ) AS next_remind_at,
                    an.created_at AS idea_created_at,
                    an.updated_at AS idea_updated_at
             FROM article_notes an
@@ -63,8 +46,7 @@ def load_idea_rows(conn: sqlite3.Connection, idea_type: str, sort_order: str, se
             """, selected("article"),
         ).fetchall()
         article_items = [dict(row) for row in article_rows]
-        article_tags_map = reader_items.load_market_tags_map(conn, [item["url"] for item in article_items if item.get("url")])
-        article_items = reader_items.serialize_news_rows(article_items, article_tags_map, conn)
+        article_items = reader_items.serialize_news_rows(article_items, conn)
         for item in article_items:
             item["idea_id"] = f"article:{item['id']}"
             item["idea_type"] = "article_note"
@@ -360,56 +342,3 @@ def register(app, db):
             return jsonify(article_notes_response(conn, item_id, url))
         finally:
             conn.close()
-
-    @app.put("/api/news/<item_id>/note")
-    def api_news_note_upsert(item_id: str):
-        body = request.get_json(silent=True) or {}
-        raw_note = body.get("note")
-        if raw_note is None:
-            return jsonify({"ok": False, "error": "missing_note"}), 400
-        if not isinstance(raw_note, str):
-            return jsonify({"ok": False, "error": "invalid_note"}), 400
-        note_text = raw_note.strip()
-
-        conn = db.connect()
-        try:
-            item = conn.execute("SELECT id, url FROM items WHERE id=?", (item_id,)).fetchone()
-            if not item:
-                return jsonify({"ok": False, "error": "item_not_found"}), 404
-            url = (item["url"] or "").strip()
-            if not url:
-                return jsonify({"ok": False, "error": "missing_url"}), 400
-
-            with conn:
-                conn.execute("DELETE FROM article_note_entries WHERE url=?", (url,))
-                if note_text:
-                    ts = database.now_ts()
-                    conn.execute(
-                        """
-                    INSERT INTO article_notes(url, note, created_at, updated_at)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT(url) DO UPDATE SET
-                      note=excluded.note,
-                      updated_at=excluded.updated_at
-                    """,
-                        (url, note_text, ts, ts),
-                    )
-                else:
-                    conn.execute("DELETE FROM article_notes WHERE url=?", (url,))
-
-            saved = conn.execute(
-                "SELECT note, created_at, updated_at FROM article_notes WHERE url=?",
-                (url,),
-            ).fetchone()
-        finally:
-            conn.close()
-
-        return jsonify(
-            {
-                "ok": True,
-                "item_id": item_id,
-                "has_note": 1 if saved else 0,
-                "note": (dict(saved) if saved else None),
-                "note_preview": reader_items.build_note_preview(saved["note"] if saved else None),
-            }
-        )
