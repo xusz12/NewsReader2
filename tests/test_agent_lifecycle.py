@@ -531,6 +531,33 @@ def test_oar_queued_stop_is_immediate_and_never_runs(tmp_path, monkeypatch):
     assert client.post(f"/api/news/{item['id']}/agent/jobs/{submitted['job_id']}/retry").status_code == 202
 
 
+@pytest.mark.parametrize("status", ["queued", "pending"])
+def test_idle_worker_claims_without_empty_write_transactions(tmp_path, monkeypatch, status):
+    module, client, item, *_ = _setup_agent_api_fixture(tmp_path, monkeypatch)
+    worker = module.runtime.agent
+    worker.store.ensure_agent_db()
+    connect = worker.store.connect
+    statements = []
+
+    def traced_connect():
+        conn = connect()
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    monkeypatch.setattr(worker.store, "connect", traced_connect)
+    assert not worker.process_pending_agent_once()
+    assert not any(sql.startswith("BEGIN") for sql in statements)
+
+    job = client.post(f"/api/news/{item['id']}/agent/jobs", json={"question": "同一项任务"}).get_json()
+    with closing(connect()) as conn, conn:
+        conn.execute("UPDATE agent_jobs SET status=? WHERE id=?", (status, job["job_id"]))
+    executed = []
+    monkeypatch.setattr(worker, "run_agent_job", lambda claimed, *_: executed.append(claimed["id"]))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(lambda _: worker.process_pending_agent_once(), range(2))) == [False, True]
+    assert executed == [job["job_id"]]
+
+
 def test_session_schema_skips_warm_migrations_and_repairs_a_replaced_library(tmp_path, monkeypatch):
     path = tmp_path / "sessions.sqlite3"
     monkeypatch.setenv("NEWS_READER_AGENT_DB_PATH", str(path))

@@ -379,6 +379,8 @@ class AgentWorker:
         conn = self.store.connect()
         try:
             self.store.cleanup_agent_sessions(conn)
+            if not conn.execute("SELECT 1 FROM agent_jobs WHERE status IN ('queued', 'pending') LIMIT 1").fetchone():
+                return False
             # 多 worker 时必须在写事务中领取任务，避免两个 worker 同时执行同一 job。
             conn.execute("BEGIN IMMEDIATE")
             job = conn.execute(
