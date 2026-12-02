@@ -487,7 +487,7 @@ def test_bloomberg_video_pages_are_hidden_server_side_without_deleting_history(t
     assert search["total"] == 12
     assert all("/news/videos/" not in item["url"] for item in search["items"])
 
-    for collection in ("favorites", "important", "notes", "market_tags"):
+    for collection in ("favorites", "important", "notes"):
         payload = client.get(f"/api/news?collection={collection}&read_filter=all&per=20").get_json()
         assert payload["total"] == 1
         assert payload["items"][0]["url"] == normal_url
@@ -528,10 +528,13 @@ def test_bloomberg_video_pages_are_hidden_server_side_without_deleting_history(t
         )
         conn.commit()
     assert client.get("/api/reading-checkpoint?scope=feed").get_json()["checkpoint"] is None
-    locate = client.get("/api/reading-checkpoint/locate?scope=feed&read_filter=all&per=20").get_json()
-    assert locate["found"] is False
-    assert locate["reason"] == "no_checkpoint"
-    assert "checkpoint" not in locate
+    assert client.get("/api/reading-checkpoint/locate?scope=feed").status_code == 404
+    assert client.get("/api/news?collection=market_tags").status_code == 400
+    preview = client.post("/api/news/mark-all-read", json={"q":"Bloomberg Filter Note", "preview":True}).json
+    assert preview["total"] == 1
+    assert client.post("/api/news/mark-all-read", json={"preview_id":preview["preview_id"]}).json["marked"] == 1
+    with app_module.runtime.db.connect() as conn:
+        assert {r[0] for r in conn.execute("SELECT item_id FROM item_state WHERE read_at IS NOT NULL")} == {ids_by_url[normal_url]}
 
 
 def test_news_status_batch_endpoint(tmp_path: Path, monkeypatch):

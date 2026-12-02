@@ -180,6 +180,41 @@ def _build_search_filter_clause(range_value: str, time_value: str) -> tuple[str,
     return where_sql, args
 
 
+def search_query_parts(params, *, collection, read_filter, category):
+    range_value = (params.get("range") or "all").strip().lower()
+    time_value = (params.get("time") or "all").strip().lower()
+    if range_value not in {"all", "important", "notes", "detail_ready"}:
+        raise ValueError("invalid_range")
+    if time_value not in {"all", "today", "7d", "30d"}:
+        raise ValueError("invalid_time")
+    if collection is not None and collection.strip().lower() == "market_tags":
+        raise ValueError("invalid_collection")
+    like = f"%{(params.get('q') or '').strip()}%"
+    where_sql = """WHERE (
+        items.title LIKE ? OR COALESCE(items.summary, '') LIKE ? OR COALESCE(items.source, '') LIKE ?
+        OR COALESCE(items.source_name, '') LIKE ? OR COALESCE(ad.content, '') LIKE ?
+        OR COALESCE(aa.body_zh, '') LIKE ? OR COALESCE(aa.key_points_zh, '') LIKE ?
+        OR COALESCE(aa.conclusion_zh, '') LIKE ? OR COALESCE(an.note, '') LIKE ?)"""
+    filter_sql, args = _build_search_filter_clause(range_value, time_value)
+    category_sql, category_args = news_classification.filter_sql(category)
+    if category_sql:
+        filter_sql += " AND " + category_sql
+        args.extend(category_args)
+    if collection is None:
+        filter_sql += " AND " + visible_news_sql()
+    else:
+        source = (params.get("source_filter") or "all").strip().lower()
+        predicates, feed_args = _build_news_where_clause("", read_filter, collection, "all")
+        filter_sql += " AND " + predicates.removeprefix("WHERE ")
+        args.extend(feed_args)
+        if source and source != "all":
+            filter_sql += " AND news_source_key(items.url, items.source_type, items.source)=?"
+            args.append(source)
+        if str(params.get("has_note")) == "1":
+            filter_sql += " AND EXISTS (SELECT 1 FROM article_notes n WHERE n.url=items.url)"
+    return news_query.filter_joins(collection, search=True), where_sql + filter_sql, [like] * 9 + args
+
+
 def news_batch_filter(conn, *, item_lookup=False):
     """A read transaction freezes the first page; subsequent pages reuse its horizon."""
     conn.execute("BEGIN")
@@ -346,61 +381,22 @@ def register(app, db):
     @app.get("/api/search")
     def api_search():
         q = (request.args.get("q") or "").strip()
-        range_value = (request.args.get("range") or "all").strip().lower()
-        time_value = (request.args.get("time") or "all").strip().lower()
         page = max(1, int(request.args.get("page", "1")))
         per = min(100, max(10, int(request.args.get("per", "30"))))
-        valid_ranges = {"all", "important", "notes", "detail_ready"}
-        valid_times = {"all", "today", "7d", "30d"}
+        feed_filters = request.args.get("feed_filters") == "1"
+        collection = request.args.get("collection", "feed") if feed_filters else "feed"
+        read_filter = request.args.get("read_filter", "all") if feed_filters else "all"
         try:
             category = news_classification.parse_category(request.args.get("category"))
             sort_order = reader_items.parse_news_sort_order(request.args)
+            join_sql, where_sql, all_args = search_query_parts(
+                request.args, collection=collection if feed_filters else None, read_filter=read_filter,
+                category="all" if request.args.get("include_facets") == "1" else category,
+            )
         except ValueError as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
-        if range_value not in valid_ranges:
-            return jsonify({"ok": False, "error": "invalid_range"}), 400
-        if time_value not in valid_times:
-            return jsonify({"ok": False, "error": "invalid_time"}), 400
         if not q:
             return jsonify({"items": [], "total": 0, "date_counts": {}, "page": 1, "pages": 1})
-
-        like = f"%{q}%"
-        search_args = [like] * 9
-        feed_filters = request.args.get("feed_filters") == "1"
-        collection = request.args.get("collection", "feed") if feed_filters else "feed"
-        if collection.strip().lower() == "market_tags":
-            return jsonify(ok=False, error="invalid_collection"), 400
-        read_filter = request.args.get("read_filter", "all") if feed_filters else "all"
-        join_sql = news_query.filter_joins(collection, search=True)
-        where_sql = """
-    WHERE (
-      items.title LIKE ? OR
-      COALESCE(items.summary, '') LIKE ? OR
-      COALESCE(items.source, '') LIKE ? OR
-      COALESCE(items.source_name, '') LIKE ? OR
-      COALESCE(ad.content, '') LIKE ? OR
-      COALESCE(aa.body_zh, '') LIKE ? OR
-      COALESCE(aa.key_points_zh, '') LIKE ? OR
-      COALESCE(aa.conclusion_zh, '') LIKE ? OR
-      COALESCE(an.note, '') LIKE ?
-    )
-    """
-        filter_sql, filter_args = _build_search_filter_clause(range_value, time_value)
-        category_clause, category_args = news_classification.filter_sql("all" if request.args.get("include_facets") == "1" else category)
-        if category_clause:
-            filter_sql += " AND " + category_clause
-            filter_args.extend(category_args)
-        if feed_filters:
-            collection_where, collection_args = _build_news_where_clause(
-                "", read_filter, collection, request.args.get("source_filter", "all"),
-            )
-            filter_sql += " AND " + collection_where.removeprefix("WHERE ")
-            filter_args.extend(collection_args)
-            if request.args.get("has_note") == "1":
-                filter_sql += " AND EXISTS (SELECT 1 FROM article_notes n WHERE n.url = items.url)"
-        else:
-            filter_sql += " AND " + visible_news_sql()
-        all_args = [*search_args, *filter_args]
 
         cursor_mode = feed_filters and use_feed_unread_cursor_paging(collection, read_filter)
         if page > 1 and not any(key in request.args for key in ("cursor_date", "cursor_published_at", "cursor_id")):
@@ -410,7 +406,7 @@ def register(app, db):
         except ValueError:
             return jsonify({"ok": False, "error": "invalid_cursor"}), 400
         return reading_page_response(
-            join_sql, where_sql + filter_sql, all_args,
+            join_sql, where_sql, all_args,
             collection=collection, read_filter=read_filter, category=category,
             sort_order=sort_order, page=page, per=per, cursor_mode=cursor_mode, cursor=cursor,
         )

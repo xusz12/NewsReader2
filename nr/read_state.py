@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from contextlib import closing
 from datetime import datetime
 
 from flask import jsonify, request
@@ -23,6 +24,105 @@ def mark_news_read(conn, encoded_ids):
           read_at=COALESCE(item_state.read_at, excluded.read_at),
           updated_at=excluded.updated_at
     """, (ts, ts, encoded_ids)).rowcount
+
+
+def bulk_read_scope(body, *, later, collection):
+    read_filter = (body.get("read_filter") or "all").strip().lower()
+    search = bool((body.get("q") or "").strip())
+    if search:
+        joins, where, args = reading.search_query_parts(
+            body, collection=collection, read_filter=read_filter, category=body.get("category") or "all",
+        )
+        if later:
+            where += " AND " + ("0=1" if read_filter == "read" else reading.READ_LATER_PENDING_SQL)
+    else:
+        joins = ("JOIN" if later else "LEFT JOIN") + " item_state st ON st.item_id=items.id"
+        terms, args = [visible_news_sql()], []
+        if later:
+            terms.append("0=1" if read_filter == "read" else reading.READ_LATER_PENDING_SQL)
+            if collection == "notes":
+                terms.append("EXISTS (SELECT 1 FROM article_notes n WHERE n.url=items.url)")
+        else:
+            if read_filter in {"read", "unread"}:
+                terms.append("st.read_at IS NOT NULL" if read_filter == "read" else "st.read_at IS NULL")
+            if collection == "read_later":
+                terms.append(reading.READ_LATER_PENDING_SQL)
+            if collection == "favorites":
+                terms.append("st.favorite_at IS NOT NULL")
+            if str(body.get("has_note")) == "1":
+                terms.append("EXISTS (SELECT 1 FROM article_notes n WHERE n.url=items.url)")
+            for clause, values in (news_classification.filter_sql(body.get("category", "all")),
+                                   reading.build_feed_source_hidden_clause(collection)):
+                if clause:
+                    terms.append(clause)
+                    args.extend(values)
+        if collection == "important":
+            terms.append("st.important_at IS NOT NULL")
+        source, values = reading.build_source_filter_clause(body.get("source_filter") or "all")
+        if source:
+            terms.append(source)
+            args.extend(values)
+        where = "WHERE " + " AND ".join(terms)
+    if "batch" in body and (search or not later):
+        batch, values = news_collection.batch_clause(body["batch"], item_lookup=collection in {"favorites", "important", "read_later"})
+        where += batch
+        args.extend(values)
+    return f"FROM items {joins} {where}", args
+
+
+def finish_read_later(conn, scope, args):
+    count, ids, urls = conn.execute(f"""SELECT COUNT(*),json_group_array(items.id),
+        json_group_array(items.url) FILTER (WHERE NOT EXISTS (
+            SELECT 1 FROM news_version_snapshots v WHERE v.item_id=items.id)) {scope}""", args).fetchone()
+    if count:
+        ts = database.now_ts()
+        conn.execute("""UPDATE item_state SET read_later_at=NULL,read_later_done_at=?,updated_at=?
+            WHERE item_id IN (SELECT value FROM json_each(?))""", (ts, ts, ids))
+        for table in ("detail_jobs", "ai_jobs"):
+            conn.execute(f"""UPDATE {table} SET status='canceled',updated_at=? WHERE status='pending'
+                AND url IN (SELECT value FROM json_each(?) WHERE value<>'')""", (ts, urls))
+    return jsonify(ok=True, cleared=count)
+
+
+def bulk_read_response(db, *, later):
+    body = request.get_json(silent=True)
+    if body is None:
+        body = {}
+    if (not isinstance(body, dict) or ("preview_id" in body and not isinstance(body["preview_id"], str))
+            or any(body.get(key) is not None and not isinstance(body[key], str)
+                   for key in ("q", "range", "time", "source_filter", "read_filter", "collection"))):
+        return jsonify(ok=False, error="invalid_payload"), 400
+    collection = (body.get("collection") or ("read_later" if later else "feed")).strip().lower()
+    if collection == "market_tags":
+        return jsonify(ok=False, error="invalid_collection"), 400
+    if (body.get("range") or "").strip().lower() == "market_tags":
+        return jsonify(ok=False, error="invalid_range"), 400
+    preview_id = body.get("preview_id")
+    if preview_id is None:
+        try:
+            scope, args = bulk_read_scope(body, later=later, collection=collection)
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        if not later and body.get("preview") is not True:
+            return jsonify(ok=False, error="read_preview_required"), 400
+    with closing(db.connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM news_read_previews WHERE created_at<?", (time.time()-1800,))
+        if preview_id is not None:
+            row = conn.execute("SELECT item_ids FROM news_read_previews WHERE id=?", (preview_id,)).fetchone()
+            if row is None or preview_id.startswith("later-") != later:
+                return jsonify(ok=False, error="read_preview_expired"), 409
+            if not later:
+                return jsonify(ok=True, marked=mark_news_read(conn, row["item_ids"]))
+            scope = """FROM items JOIN item_state st ON st.item_id=items.id
+                WHERE st.read_later_at IS NOT NULL AND items.id IN (SELECT value FROM json_each(?))"""
+            args = (row["item_ids"],)
+        elif body.get("preview") is True:
+            count, ids = conn.execute(f"SELECT COUNT(*), json_group_array(items.id) {scope}", args).fetchone()
+            preview_id = ("later-" if later else "") + uuid.uuid4().hex
+            conn.execute("INSERT INTO news_read_previews(id,item_ids,created_at) VALUES (?,?,?)", (preview_id, ids, time.time()))
+            return jsonify(ok=True, total=count, preview_id=preview_id)
+        return finish_read_later(conn, scope, args)
 
 
 def register(app, db, enqueue_detail_job):
@@ -200,80 +300,7 @@ def register(app, db, enqueue_detail_job):
 
     @app.post("/api/news/mark-all-read")
     def api_mark_all_read():
-        body = request.get_json(silent=True) or {}
-        if not isinstance(body, dict) or ("preview_id" in body and not isinstance(body["preview_id"], str)):
-            return jsonify({"ok": False, "error": "invalid_payload"}), 400
-        q = (body.get("q") or "").strip()
-        read_filter = (body.get("read_filter") or "all").strip().lower()
-        collection = (body.get("collection") or "feed").strip().lower()
-        if collection == "market_tags":
-            return jsonify(ok=False, error="invalid_collection"), 400
-        source_filter = (body.get("source_filter") or "all").strip().lower()
-
-        where = [visible_news_sql()]
-        args: list = []
-        try:
-            category_clause, category_args = news_classification.filter_sql(body.get("category", "all"))
-        except ValueError:
-            return jsonify({"ok": False, "error": "invalid_category"}), 400
-        if category_clause:
-            where.append(category_clause)
-            args.extend(category_args)
-        if q:
-            where.append("(items.title LIKE ? OR items.summary LIKE ? OR items.source LIKE ?)")
-            like = f"%{q}%"
-            args.extend([like, like, like])
-        join_sql = "LEFT JOIN item_state st ON st.item_id = items.id"
-        if read_filter == "unread":
-            where.append("st.read_at IS NULL")
-        elif read_filter == "read":
-            where.append("st.read_at IS NOT NULL")
-        if collection == "important":
-            where.append("st.important_at IS NOT NULL")
-        elif collection == "read_later":
-            where.append(reading.READ_LATER_PENDING_SQL)
-        elif collection == "favorites":
-            where.append("st.favorite_at IS NOT NULL")
-        source_clause, source_args = reading.build_source_filter_clause(source_filter)
-        if source_clause:
-            where.append(source_clause)
-            args.extend(source_args)
-        hidden_clause, hidden_args = reading.build_feed_source_hidden_clause(collection)
-        if hidden_clause:
-            where.append(hidden_clause)
-            args.extend(hidden_args)
-        if str(body.get("has_note")) == "1":
-            where.append("EXISTS (SELECT 1 FROM article_notes n WHERE n.url=items.url)")
-        if "batch" in body:
-            try:
-                clause, batch_args = news_collection.batch_clause(body["batch"])
-            except ValueError as exc:
-                return jsonify({"ok": False, "error": str(exc)}), 400
-            where.append(clause.removeprefix(" AND "))
-            args.extend(batch_args)
-        where_sql = f"WHERE {' AND '.join(where)}" if where else ""
-
-        conn = db.connect()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute("DELETE FROM news_read_previews WHERE created_at<?", (time.time()-1800,))
-            if body.get("preview_id"):
-                preview = conn.execute("SELECT item_ids FROM news_read_previews WHERE id=?", (body["preview_id"],)).fetchone()
-                if not preview:
-                    return jsonify({"ok": False, "error": "read_preview_expired"}), 409
-                with conn:
-                    marked = mark_news_read(conn, preview["item_ids"])
-                return jsonify({"ok": True, "marked": marked})
-            elif body.get("preview") is True:
-                item_ids = [r[0] for r in conn.execute(f"SELECT items.id FROM items {join_sql} {where_sql}", args)]
-                preview_id = uuid.uuid4().hex
-                conn.execute("INSERT INTO news_read_previews VALUES (?,?,?)", (preview_id,json.dumps(item_ids),time.time()))
-                conn.commit()
-                return jsonify({"ok": True, "total": len(item_ids), "preview_id": preview_id})
-            else:
-                return jsonify({"ok": False, "error": "read_preview_required"}), 400
-        finally:
-            conn.close()
+        return bulk_read_response(db, later=False)
 
     @app.post("/api/news/clear-favorites")
     def api_clear_favorites():
@@ -309,53 +336,4 @@ def register(app, db, enqueue_detail_job):
 
     @app.post("/api/news/clear-read-later")
     def api_clear_read_later():
-        body = request.get_json(silent=True) or {}
-        q = (body.get("q") or "").strip()
-        collection = (body.get("collection") or "read_later").strip().lower()
-        if collection == "market_tags":
-            return jsonify(ok=False, error="invalid_collection"), 400
-        read_filter = (body.get("read_filter") or "all").strip().lower()
-        source_filter = (body.get("source_filter") or "all").strip().lower()
-
-        where = [visible_news_sql()]
-        args: list = []
-        if q:
-            where.append("(items.title LIKE ? OR items.summary LIKE ? OR items.source LIKE ?)")
-            like = f"%{q}%"
-            args.extend([like, like, like])
-        join_sql = "JOIN item_state st ON st.item_id = items.id"
-
-        # 默认仅清理 read_later 集合；即使传入其它 collection，也不允许扩大到全量。
-        if collection == "important":
-            where.append("st.important_at IS NOT NULL")
-        elif collection == "notes":
-            where.append("EXISTS (SELECT 1 FROM article_notes an WHERE an.url = items.url)")
-        if read_filter == "read":
-            where.append("0 = 1")
-        else:
-            where.append(reading.READ_LATER_PENDING_SQL)
-        source_clause, source_args = reading.build_source_filter_clause(source_filter)
-        if source_clause:
-            where.append(source_clause)
-            args.extend(source_args)
-        where_sql = f"WHERE {' AND '.join(where)}" if where else ""
-
-        conn = db.connect()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            selected = conn.execute(f"""
-                SELECT COUNT(*) AS total,json_group_array(items.id) AS ids,json_group_array(items.url) AS urls
-                FROM items {join_sql} {where_sql}
-            """, args).fetchone()
-            if not selected["total"]:
-                return jsonify({"ok": True, "cleared": 0})
-            ts = database.now_ts()
-            with conn:
-                conn.execute("""UPDATE item_state SET read_later_at=NULL,read_later_done_at=?,updated_at=?
-                    WHERE item_id IN (SELECT value FROM json_each(?))""", (ts, ts, selected["ids"]))
-                for table in ("detail_jobs", "ai_jobs"):
-                    conn.execute(f"""UPDATE {table} SET status='canceled',updated_at=? WHERE status='pending'
-                        AND url IN (SELECT value FROM json_each(?) WHERE value<>'')""", (ts, selected["urls"]))
-        finally:
-            conn.close()
-        return jsonify({"ok": True, "cleared": selected["total"]})
+        return bulk_read_response(db, later=True)

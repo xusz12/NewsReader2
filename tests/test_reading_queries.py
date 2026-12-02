@@ -239,3 +239,77 @@ def test_lightweight_source_groups_keep_hidden_sources_without_settings_catalogs
     result = client.get("/api/sources?collection=feed&read_filter=unread&include_catalog=1&source_groups=1").json
     assert "reuters" in [group["source_key"] for group in result["groups"]]
     assert "reuters" not in [source["key"] for source in result["sources"]]
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_search_bulk_freezes_complete_filtered_results_and_isolates_actions(api, later):
+    module, client = api
+    query = "只在资料中出现的词"
+    params = {"q": query, "range": "notes", "time": "7d", "has_note": "1", "category": "economy",
+              "collection": "read_later" if later else "feed", "read_filter": "unread", "source_filter": "host:example.com"}
+    with closing(module.runtime.db.connect()) as conn, conn:
+        for n in range(32):
+            ident = f"n{n:02}"
+            url = f"https://example.com/{ident}"
+            conn.execute("UPDATE items SET date=date('now','localtime') WHERE id=?", (ident,))
+            if n != 28:
+                conn.execute("INSERT INTO article_notes VALUES (?,?,?,?)", (url, query if n % 3 == 2 and n != 23 else "无关想法", "old", "old"))
+            if n % 3 == 0:
+                conn.execute("INSERT INTO article_details(url,content,fetched_at,updated_at) VALUES (?,?,'old','old')", (url, query))
+            if n % 3 == 1:
+                conn.execute("INSERT INTO article_ai(url,body_zh,updated_at) VALUES (?,?,?)", (url, query, "old"))
+            if later:
+                conn.execute("INSERT INTO item_state(item_id,read_later_at,updated_at) VALUES (?,'pending','old')", (ident,))
+                for table in ("ai_jobs", "detail_jobs"):
+                    conn.execute(f"INSERT INTO {table}(url,status,updated_at) VALUES (?,'pending','old')", (url,))
+        conn.execute("UPDATE items SET date='1999-01-01' WHERE id='n25'")
+        conn.execute("UPDATE items SET url='https://elsewhere.example/n26' WHERE id='n26'")
+        conn.execute("UPDATE article_details SET content='新版正文' WHERE url='https://example.com/n18'")
+        conn.execute("""INSERT INTO news_version_snapshots(item_id,detail_json)
+            VALUES ('n18',json_object('content',?))""", (query,))
+        params["batch"] = conn.execute("SELECT seq FROM topic_ingestions WHERE item_id='n29'").fetchone()[0]
+    expected = {f"n{i:02}" for i in range(12,30)} - {"n23", "n25", "n26", "n28"}
+    search = client.get("/api/search", query_string={**params,"feed_filters":"1","per":"10"}).json
+    assert search["total"] == len(expected) and len(search["items"]) == 10
+    read, clear = "/api/news/mark-all-read", "/api/news/clear-read-later"
+    path, other = (clear, read) if later else (read, clear)
+    preview = client.post(path, json={**params, "preview": True}).json
+    assert preview == {"ok":True, "total":len(expected), "preview_id":preview["preview_id"]}
+    receipt = {"preview_id": preview["preview_id"]}
+    assert client.post(other, json=receipt).status_code == 409
+    with closing(module.runtime.db.connect()) as conn, conn:
+        conn.execute("UPDATE article_notes SET note=? WHERE url='https://example.com/n23'", (query,))
+        conn.execute("UPDATE article_ai SET body_zh='资料已修订' WHERE url='https://example.com/n19'")
+        if later:
+            conn.execute("UPDATE item_state SET read_later_at=NULL WHERE item_id='n20'")
+        else:
+            conn.execute("DELETE FROM items WHERE id='n20'")
+    result = client.post(path, json=receipt).json
+    assert result["cleared" if later else "marked"] == len(expected) - 1
+    if later:
+        assert client.post(path, json=receipt).json["cleared"] == 0
+    with closing(module.runtime.db.connect()) as conn, conn:
+        column = "read_later_done_at" if later else "read_at"
+        assert {r[0] for r in conn.execute(f"SELECT item_id FROM item_state WHERE {column} IS NOT NULL")} == expected - {"n20"}
+        if later:
+            for table in ("ai_jobs", "detail_jobs"):
+                canceled = {r[0].rsplit("/",1)[1] for r in conn.execute(f"SELECT url FROM {table} WHERE status='canceled'")}
+                assert canceled == expected - {"n20", "n18"}
+        conn.execute("UPDATE news_read_previews SET created_at=0")
+    assert client.post(path, json=receipt).status_code == 409
+
+
+def test_search_preview_respects_legacy_source_names_and_hidden_feed_sources(api, monkeypatch):
+    module, client = api
+    with closing(module.runtime.db.connect()) as conn, conn:
+        conn.execute("UPDATE items SET url='',source='历史通讯 · 国内' WHERE id='n00'")
+        conn.execute("UPDATE items SET url='https://x.com/reader/status/1',source='X',source_name='X' WHERE id='n01'")
+        feed_sources.resolve_pending_feed_keys(conn)
+    settings = configuration.current_runtime_settings()
+    monkeypatch.setattr(configuration, "current_runtime_settings", lambda: {
+        **settings, "feed": {**settings["feed"], "hidden_source_subkeys": ["x/reader"]},
+    })
+    for source, expected in (("name:历史通讯", 1), ("name:其他通讯", 0), ("x", 0), ("all", 35)):
+        params = {"q": "分类共同测试词", "source_filter": source, "read_filter": "unread"}
+        assert client.get("/api/search", query_string={**params, "feed_filters": "1"}).json["total"] == expected
+        assert client.post("/api/news/mark-all-read", json={**params, "preview": True}).json["total"] == expected

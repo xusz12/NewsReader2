@@ -56,10 +56,11 @@ test('confirmation includes the selected source and full-text query, and marks o
   expect(result.total).toBeGreaterThan(0);
   await expect(page.locator('#feedColFeed [data-filter="unread"]')).toHaveText(`未读 (${result.total})`);
   const expectedIds = result.items.map(item => item.id).sort();
-  let sent;
-  await page.route('**/api/news/mark-read-by-ids', async route => {
-    sent = route.request().postDataJSON().item_ids;
-    await route.continue();
+  const writes = [], bulkSearches = [];
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname === '/api/news/mark-all-read') writes.push(req.postDataJSON());
+    if (url.pathname === '/api/search' && url.searchParams.get('per') === '100') bulkSearches.push(url);
   });
   await page.locator('#markAllReadBtn').click();
   const confirmation = await answerConfirm(page);
@@ -67,7 +68,13 @@ test('confirmation includes the selected source and full-text query, and marks o
   expect(confirmation).toContain('Reuters');
   expect(confirmation).toContain(`${result.total} 条未读新闻`);
   expect(confirmation).toContain(`搜索条件：「${query}」`);
-  expect(sent.sort()).toEqual(expectedIds);
+  expect(writes).toEqual([
+    expect.objectContaining({q:query, source_filter:'reuters', preview:true, batch:expect.any(Number)}),
+    {preview_id:expect.any(String)},
+  ]);
+  expect(bulkSearches).toEqual([]);
+  const marked = await (await request.get('/api/news?read_filter=read&per=100')).json();
+  expect(marked.items.map(item => item.id).sort()).toEqual(expectedIds);
   expect(await unreadCount(request)).toBe(65 - result.total);
 });
 

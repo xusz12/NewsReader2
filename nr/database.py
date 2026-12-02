@@ -7,7 +7,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from feed_sources import register_feed_functions
+from feed_sources import derive_source_key, register_feed_functions
 from settings import resolve_db_path
 
 
@@ -45,6 +45,7 @@ class Database:
         conn = sqlite3.connect(self.path, timeout=15)
         conn.row_factory = sqlite3.Row
         register_feed_functions(conn)
+        conn.create_function("news_source_key", 3, derive_source_key, deterministic=True)
         return conn
 
     def agent_connect(self) -> sqlite3.Connection:

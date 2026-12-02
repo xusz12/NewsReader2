@@ -284,10 +284,11 @@ test('failed search bulk completion reports failure and keeps unfinished article
   await page.locator('#navReadLaterBtn').click();
   await page.locator('#feedSearchInput').fill('历史 64');
   await expect(page.locator('#feedColFeed [data-filter="unread"]')).toHaveText('待阅读 (1)');
-  await page.route('**/api/news/ui-064/state', route => route.fulfill({ status: 500, json: { error: '保存失败' } }));
+  await page.route('**/api/news/clear-read-later', route => route.request().postDataJSON().preview
+    ? route.continue() : route.fulfill({status:500, json:{error:'保存失败'}}));
   await page.locator('#markAllReadBtn').click();
   await expect(page.locator('#markAllReadBtn')).toBeEnabled();
-  await expect(page.locator('#toast')).toContainText('1 篇未能标为已看完');
+  await expect(page.locator('#toast')).toContainText('保存失败');
   await expect(later(page)).toHaveText('全文待看');
   expect((await detail(request, 'ui-064')).read_later_done_at).toBeNull();
 });

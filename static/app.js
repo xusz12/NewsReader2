@@ -809,59 +809,6 @@ async function loadFeed(append = false) {
     renderIndexStatus();
   } finally { stateRead.finish(); }
 }
-async function searchNews(sequence, signal, params = feedParams()) {
-  const matches = [];
-  let classificationRevision = 0, batch = params.batch;
-  let page = 1,
-    pages = 1;
-  do {
-    const data = await api(
-      `/api/search?${new URLSearchParams({ ...params, ...(batch == null ? {} : {batch:String(batch)}), feed_filters: "1", view: "reader", page: String(page), per: "100" })}`,
-      { signal },
-    );
-    batch = data.batch;
-    matches.push(...data.items);
-    if (page === 1) classificationRevision = data.classification_revision || 0;
-    pages = data.pages;
-    page++;
-  } while (page <= pages && sequence === state.sequence);
-  const items = matches.filter((item) => {
-    if (
-      params.source_filter !== "all" &&
-      sourceKey(item) !== params.source_filter
-    )
-      return false;
-    if (params.collection === "favorites" && !item.favorite_at) return false;
-    if (params.collection === "important" && !item.important_at) return false;
-    if (params.has_note === "1" && !item.has_note) return false;
-    if (params.collection === "read_later") {
-      if (params.read_filter === "unread") return readLaterPending(item);
-      if (params.read_filter === "read")
-        return !!item.read_later_done_at && !item.read_later_at;
-      return !!item.read_later_at || !!item.read_later_done_at;
-    }
-    return (
-      params.read_filter === "all" ||
-      (params.read_filter === "unread" ? !item.read_at : !!item.read_at)
-    );
-  });
-  const ascending = newsSortAscending(params);
-  items.sort((a, b) => (ascending ? 1 : -1) * `${a.date_key || a.date || ""} ${a.published_at || ""} ${a.id}`.localeCompare(`${b.date_key || b.date || ""} ${b.published_at || ""} ${b.id}`));
-  return {
-    items,
-    date_counts: items.reduce((counts, item) => {
-      const date = newsDate(item);
-      counts[date] = (counts[date] || 0) + 1;
-      return counts;
-    }, {}),
-    batch,
-    classification_revision: classificationRevision,
-    total: items.length,
-    page: 1,
-    has_more: false,
-    next_cursor: null,
-  };
-}
 const indexStatus = { connectionFailed: false };
 let collectionStatus = null, collectionPolling = false;
 function renderIndexStatus() {
@@ -1650,47 +1597,30 @@ async function markAllRead() {
   const params = feedParams(), sequence = state.sequence, scope = countScope();
   const sourceName = params.source_filter === "all" ? "全部来源"
     : $(`#sourceFilters [data-source="${CSS.escape(params.source_filter)}"] .source-row-info > span:last-child`)?.textContent || params.source_filter;
-  let items = [...state.items], failed = 0, marked = 0, previewId;
-  // Earlier button saves must finish before the bulk operation supersedes them.
+  const endpoint = later ? "/api/news/clear-read-later" : "/api/news/mark-all-read";
+  if (params.q && state.batch != null) params.batch = state.batch;
   await stateWrites.settle();
-  if (later && params.q) {
-    items = (await searchNews(sequence, undefined, params)).items;
-    if (sequence !== state.sequence || scope !== countScope()) return toast("新闻范围已变化，请重新点击全部看完");
-  }
-  if (!later) {
-    params.read_filter = "unread";
-    // Freeze the exact IDs shown by the confirmation, including unloaded pages.
-    const preview = params.q
-      ? await searchNews(sequence, undefined, params)
-      : await api("/api/news/mark-all-read", {method:"POST", body:{...params, preview:true}});
-    if (sequence !== state.sequence || scope !== countScope()) return toast("新闻范围已变化，请重新点击全部已读");
-    if (!preview.total) return toast(`${sourceName}：当前范围没有未读新闻`);
-    if (params.q) items = preview.items;
-    else previewId = preview.preview_id;
-    const sourceScope = params.source_filter === "all" ? sourceName : `「${sourceName}」`;
-    const search = params.q ? `\n搜索条件：「${params.q}」` : "";
-    const category = params.category !== "all" ? `\n新闻分类：「${categoryLabels[params.category]}」` : "";
-    if (!await confirmAction({ title: "全部标为已读", trigger: "#markAllReadBtn", message: `确认将${sourceScope}的 ${preview.total} 条未读新闻标为已读？${category}${search}\n包含当前范围内尚未加载的新闻。`, action: "全部标为已读" })) return;
-    if (sequence !== state.sequence || scope !== countScope()) return toast("新闻范围已变化，请重新点击全部已读");
-
-  }
-  if (params.q) {
-    if (later) {
-      if (params.read_filter !== "read")
-        for (const item of items.filter(readLaterPending))
-          if (!await toggleState(item, "read_later", false, true, true)) failed++;
-    } else {
-      const result = await api("/api/news/mark-read-by-ids", { method: "POST", body: { item_ids: items.map(item => item.id) } });
-      marked = result.marked;
+  let body = params;
+  if (!later || params.q) {
+    if (!later) params.read_filter = "unread";
+    const preview = await api(endpoint, {method:"POST", body:{...params, preview:true}});
+    const changed = later ? "新闻范围已变化，请重新点击全部看完" : "新闻范围已变化，请重新点击全部已读";
+    if (sequence !== state.sequence || scope !== countScope()) return toast(changed);
+    if (!later) {
+      if (!preview.total) return toast(`${sourceName}：当前范围没有未读新闻`);
+      const sourceScope = params.source_filter === "all" ? sourceName : `「${sourceName}」`;
+      const search = params.q ? `\n搜索条件：「${params.q}」` : "";
+      const category = params.category !== "all" ? `\n新闻分类：「${categoryLabels[params.category]}」` : "";
+      if (!await confirmAction({title:"全部标为已读", trigger:"#markAllReadBtn", message:`确认将${sourceScope}的 ${preview.total} 条未读新闻标为已读？${category}${search}\n包含当前范围内尚未加载的新闻。`, action:"全部标为已读"})) return;
+      if (sequence !== state.sequence || scope !== countScope()) return toast(changed);
     }
-  } else {
-    const result = await api(later ? "/api/news/clear-read-later" : "/api/news/mark-all-read", { method: "POST", body: later ? params : {preview_id:previewId} });
-    marked = result.marked;
+    body = {preview_id:preview.preview_id};
   }
+  const result = await api(endpoint, {method:"POST", body});
   await loadFeed();
   if (state.selected) await selectNews(state.selected, false);
   refreshBadges();
-  toast(failed ? `有 ${failed} 篇未能标为已看完，请重试` : later ? "当前范围已全部看完" : `${sourceName}：已将 ${marked} 条新闻标为已读`);
+  toast(later ? "当前范围已全部看完" : `${sourceName}：已将 ${result.marked} 条新闻标为已读`);
 }
 let ideasController, ideasSearchTimer;
 // Keep acknowledgements for this paging session so an older in-flight page
