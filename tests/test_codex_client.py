@@ -247,33 +247,11 @@ def test_codex_stop_during_launch_or_cleanup_blocks_retry_until_reaped(tmp_path,
     assert app.runtime.sessions.load_agent_payload(item['id'])['jobs'][-1]['status']=='succeeded'
 
 
-def test_sync_api_dispatch_resume_and_foreign_namespace(tmp_path, monkeypatch):
-    app, client, item, _, _ = _setup_agent_api_fixture(tmp_path, monkeypatch)
-    log = fake_codex(tmp_path, monkeypatch)
-    settings = select_codex(app, monkeypatch)
-    url = f"/api/news/{item['id']}/chat"
-    first = client.post(url, json={'question': 'first'}).get_json()
-    assert first['ok'] and first['provider'] == 'codex'
-    assert first['session_id'].startswith('newsreader-codex-chat-')
-    settings['agent']['runtime'] = 'pi'
-    settings['agent']['codex']['model'] = 'changed'
-    second = client.post(url, json={'question': 'next', 'session_id': first['session_id']}).get_json()
-    assert second['ok'] and second['session_id'] == first['session_id']
-    rows = [json.loads(line) for line in log.read_text().splitlines()]
-    assert rows[1]['transport'] == 'oar' and rows[1]['resume'] == THREAD
-    assert rows[1]['codex']['model'] == 'test-model'
-    for invalid in ('newsreader-codex-agent-' + str(uuid.uuid4()), 'newsreader-codex-chat-../../escape'):
-        bad = client.post(url, json={'question': 'next', 'session_id': invalid})
-        assert not bad.get_json()['ok']
-    assert len(log.read_text().splitlines()) == 2
-
-
 @pytest.mark.parametrize('field', ['profile', 'provider'])
 def test_retired_overrides_cannot_run_or_resume_via_any_adapter(tmp_path, monkeypatch, field):
     log = fake_codex(tmp_path, monkeypatch)
     retired = {**CONFIG, field: 'saved'}
     for call in (lambda: codex.normalize_config(retired),
-                 lambda: codex.run_chat(retired, 'question', state_dir=tmp_path),
                  lambda: codex.oar_request(retired, 'question', state_dir=tmp_path)):
         with pytest.raises(ValueError, match='codex_advanced_config_removed'):
             call()
@@ -402,12 +380,13 @@ def test_sync_archive_keeps_saved_codex_config_after_default_changes(tmp_path, m
     app, client, item, _, _ = _setup_agent_api_fixture(tmp_path, monkeypatch)
     log = fake_codex(tmp_path, monkeypatch)
     settings = select_codex(app, monkeypatch)
-    first = client.post(f"/api/news/{item['id']}/chat", json={'question': 'first'}).get_json()
+    session_id = 'newsreader-codex-chat-' + THREAD
+    codex.write_thread(app.runtime.sessions.agent_session_runtime_dir(session_id), CONFIG, THREAD)
     settings['agent']['runtime'] = 'pi'
     settings['agent']['codex']['model'] = 'changed'
     result = client.post(f"/api/news/{item['id']}/chat/archive", json={
-        'session_id': first['session_id'],
-        'messages': [{'role': 'assistant', 'content': first['answer']}]})
+        'session_id': session_id,
+        'messages': [{'role': 'assistant', 'content': '已保存的历史回答'}]})
     assert result.status_code == 200 and result.get_json()['provider'] == 'codex'
     rows = [json.loads(line) for line in log.read_text().splitlines()]
     assert rows[-1]['transport'] == 'oar' and rows[-1]['task'] == 'chat_archive'

@@ -12,7 +12,7 @@ import trading_calendar
 from database_schema import apply_schema
 from nr import (
     agent_jobs, agent_sessions, article_fetch, browser_push, configuration, details, highlights,
-    market, news_chat, preferences, reminders, summaries, tasks, updates,
+    news_chat, preferences, summaries, tasks, updates,
 )
 from settings import resolve_db_path
 
@@ -76,9 +76,6 @@ class Workbench:
             if "title" not in {row[1] for row in conn.execute("PRAGMA table_info(standalone_ideas)")}:
                 conn.execute("ALTER TABLE standalone_ideas ADD COLUMN title TEXT NOT NULL DEFAULT ''")
             highlights.migrate_article_highlights_schema(conn)
-            market.migrate_market_trend_notes(conn)
-            reminders.migrate_news_reminders_review_chain_id(conn)
-            market.seed_market_tag_definitions(conn)
             news_classification.enqueue(conn)
             topic_tracking.enqueue_checks(conn)
             self.fetcher._cleanup_media_cache(conn)

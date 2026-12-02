@@ -16,6 +16,7 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
         "detail_jobs": (("next_attempt_at", "TEXT"), ("worker_pid", "INTEGER"), ("worker_start", "TEXT"),
                         ("claim_id", "TEXT"), ("auto_translate", "INTEGER NOT NULL DEFAULT 0")),
         "ai_jobs": (("worker_pid", "INTEGER"), ("worker_start", "TEXT"), ("claim_id", "TEXT")),
+        "news_reminders": (("review_chain_id", "INTEGER DEFAULT NULL"),),
         "item_classifications": (("provider", "TEXT NOT NULL DEFAULT 'jev'"),),
         "event_topics": (("horizontal_rule", "TEXT NOT NULL DEFAULT ''"), ("rules_revision", "INTEGER NOT NULL DEFAULT 1")),
         "topic_checks": (("rules_json", "TEXT NOT NULL DEFAULT '{}'"),),
@@ -25,6 +26,7 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
         for name, kind in additions:
             if name not in columns:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_news_reminders_review_chain_id ON news_reminders(review_chain_id)")
     conn.execute("UPDATE event_topics SET horizontal_rule=? WHERE horizontal_rule=''", (topic_tracking.DEFAULT_HORIZONTAL_RULE,))
     conn.execute("UPDATE event_topics SET timeline_mode='events' WHERE timeline_mode='monthly'")
     conn.execute("DROP INDEX IF EXISTS topic_month_key")

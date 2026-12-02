@@ -1,6 +1,5 @@
 """News chat supplies material once and leaves native conversations in control."""
 
-from nr import news_chat
 import json
 import threading
 import uuid
@@ -66,20 +65,6 @@ def test_native_followups_keep_session_and_only_add_new_user_input(tmp_path, mon
     assert len(saved['messages']) == 6
     assert [row['content'] for row in saved['messages'] if row['role'] == 'user'] == [turn['question'] for turn in turns]
     assert saved['messages'][-2]['quote_text'] == turns[-1]['quote_text']
-
-
-@pytest.mark.parametrize('level,label', [
-    ('full_detail', '新闻正文：'),
-    ('summary_context', '新闻资料（摘要与元数据，尚未提供全文）：'),
-])
-def test_legacy_chat_prompt_uses_material_without_answering_rules(tmp_path, monkeypatch, level, label):
-    app, *_ = _setup_agent_api_fixture(tmp_path, monkeypatch)
-    prompt = news_chat.build_chat_prompt(title='标题', source='来源', published_at='2026-10-27',
-                                  content='测试新闻资料', question='我的问题', context_level=level)
-    assert prompt == (
-        '新闻标题：标题\n新闻来源：来源\n发布时间：2026-10-27\n原文链接：\n'
-        f'{label}\n测试新闻资料\n\n本轮用户问题：我的问题'
-    )
 
 
 def test_two_article_workers_and_web_assistant_can_archive_third_article(tmp_path, monkeypatch, pi_runtime):

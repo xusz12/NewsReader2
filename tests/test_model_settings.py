@@ -267,22 +267,23 @@ def test_new_codex_effort_reaches_summary_and_saved_session(monkeypatch,tmp_path
     assert json.loads(record[0])['reasoning_effort']=='high'
 
 
-def test_pi_sync_resume_and_archive_keep_saved_selection(monkeypatch,tmp_path):
-    from api_fixtures import _setup_agent_api_fixture,_install_fake_oar
-    app,client,item,*_=_setup_agent_api_fixture(tmp_path,monkeypatch)
-    log=_install_fake_oar(tmp_path,monkeypatch)
-    value=settings.default_app_settings();value['llm']['pi_chat']={'provider':'old-provider','model':'old-model'}
-    monkeypatch.setattr(configuration,'load_app_settings',lambda:value)
-    first=client.post(f"/api/news/{item['id']}/chat",json={'question':'first'}).get_json()
-    assert first['ok'] and first['model']=='old-model'
-    value['llm']['pi_chat']={'provider':'','model':''};value['agent']['runtime']='codex'
-    second=client.post(f"/api/news/{item['id']}/chat",json={'question':'next','session_id':first['session_id']}).get_json()
-    assert second['ok'] and second['provider']=='pi' and second['model']=='old-model'
-    archive=client.post(f"/api/news/{item['id']}/chat/archive",json={'session_id':first['session_id'],
-      'messages':[{'role':'user','content':'q'},{'role':'assistant','content':'a'}]})
-    assert archive.status_code==200 and archive.get_json()['provider']=='pi'
-    requests=[json.loads(line) for line in log.read_text().splitlines()]
-    assert len(requests)==3 and all(x['provider']=='old-provider' and x['model']=='old-model' for x in requests)
+def test_archive_uses_saved_pi_selection_after_default_changes(monkeypatch, tmp_path):
+    from api_fixtures import _setup_agent_api_fixture, _install_fake_oar
+    app, client, item, *_ = _setup_agent_api_fixture(tmp_path, monkeypatch)
+    log = _install_fake_oar(tmp_path, monkeypatch)
+    session_id = "newsreader-oar-chat-historical"
+    folder = app.runtime.sessions.agent_session_runtime_dir(session_id)
+    folder.mkdir(parents=True)
+    selection = {"provider": "old-provider", "model": "old-model"}
+    (folder / "pi-config.json").write_text(json.dumps(selection))
+    value = settings.default_app_settings()
+    value["agent"]["runtime"] = "codex"
+    monkeypatch.setattr(configuration, "load_app_settings", lambda: value)
+    archive = client.post(f"/api/news/{item['id']}/chat/archive", json={
+        "session_id": session_id, "messages": [{"role": "assistant", "content": "已保存的历史回答"}]})
+    assert archive.status_code == 200 and archive.json["provider"] == "pi"
+    request, = [json.loads(line) for line in log.read_text().splitlines()]
+    assert request["provider"] == selection["provider"] and request["model"] == selection["model"]
 
 
 @pytest.mark.parametrize('code,category', [

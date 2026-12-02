@@ -86,27 +86,6 @@ export async function prepareConfig(source, stateDir, configId, managed = false)
   }
 }
 
-export async function importLegacySession(request, source, listSessions) {
-  if (!request.legacy_native_id) return;
-  const mappingFile = path.join(request.state_dir, 'session.json');
-  try { await fs.access(mappingFile); return; }
-  catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const slug = path.resolve(request.cwd).replace(/^[/\\]/u, '').replaceAll(/[/\\:]/gu, '-');
-  const sourceDir = path.join(source, 'sessions', `--${slug}--`);
-  const lister = listSessions ?? (await import('@earendil-works/pi-coding-agent')).SessionManager.list;
-  const sessions = await lister(request.cwd, sourceDir);
-  const found = sessions.find(session => session.id === request.legacy_native_id);
-  if (!found || path.dirname(path.resolve(found.path)) !== path.resolve(sourceDir)) {
-    throw new Error('oar_legacy_session_missing');
-  }
-  const destinationDir = path.join(request.state_dir, 'sessions', `--${slug}--`);
-  await fs.mkdir(destinationDir, { recursive: true, mode: 0o700 });
-  const destination = path.join(destinationDir, path.basename(found.path));
-  await fs.copyFile(found.path, destination);
-  await fs.chmod(destination, 0o600);
-  await fs.writeFile(mappingFile, JSON.stringify({ id: found.id, history_replayed: false }), { mode: 0o600 });
-}
-
 export function validateRequest(request) {
   if (!request || typeof request !== 'object' || Array.isArray(request) ||
       typeof request.prompt !== 'string' || !request.prompt.trim() ||
@@ -119,8 +98,7 @@ export function validateRequest(request) {
         : !['', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(request.reasoning_effort))) ||
       (request.config_id !== undefined &&
        (typeof request.config_id !== 'string' || !/^[a-f0-9]{32}$/.test(request.config_id))) ||
-      (request.legacy_native_id !== undefined &&
-       (typeof request.legacy_native_id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(request.legacy_native_id)))) throw new Error('oar_invalid_request');
+      request.legacy_native_id !== undefined) throw new Error('oar_invalid_request');
   if (request.research_budget_ms !== undefined && (!Number.isInteger(request.research_budget_ms) || request.research_budget_ms < 1 || request.research_budget_ms > 180000)) throw new Error('oar_invalid_request');
   if (request.max_tool_calls !== undefined && (!Number.isInteger(request.max_tool_calls) || request.max_tool_calls < 1 || request.max_tool_calls > 20)) throw new Error('oar_invalid_request');
   if (request.web_tools && (!['news_chat', 'personal_assistant', 'web_research'].includes(request.task) ||
@@ -133,7 +111,6 @@ export function validateRequest(request) {
   if (request.task === 'personal_assistant' ? !request.nr_tools : request.task !== 'report' && request.nr_tools !== undefined) throw new Error('oar_invalid_request');
   validateReport(request);
   if (['translation', 'connection_test'].includes(request.task) && (request.resume || request.web_search === 'live')) throw new Error('oar_invalid_request');
-  if (['chat_archive', 'material_summary', 'web_research', 'translation', 'connection_test'].includes(request.task) && request.legacy_native_id) throw new Error('oar_invalid_request');
   return request;
 }
 
@@ -213,7 +190,6 @@ export async function execute(request, runtime, installation, emit, signal, wait
       catch (error) {
         if (request.task === 'personal_assistant' && ['SessionUnavailableError', 'SessionNotFoundError'].includes(error.name)) throw new Error('oar_invalid_session');
         if (error.name !== 'SessionNotFoundError') throw error;
-        if (request.legacy_native_id) throw new Error('oar_legacy_session_missing');
         // Rebuilding is a new native session: pin the application's saved model,
         // never inherit a possibly changed local default. Legacy configurations
         // that cannot be determined must fail instead of reporting a new success.
@@ -386,7 +362,6 @@ async function main() {
       delete process.env.NR_REPORT_SESSION_ID;
       if (request.report_session_id) process.env.NR_REPORT_SESSION_ID = request.report_session_id;
     }
-    await importLegacySession(request, source);
     const { createPiRuntime } = await import('@botiverse/oar/runtimes/pi');
     const runtime = createPiRuntime({ execution: 'subprocess', projectTrusted,
       command: process.execPath,

@@ -85,11 +85,11 @@ def select_idea_page(conn, idea_type, *, reading_only=False, query="", ascending
         parts.append(f"""SELECT 'article:' || items.id AS idea_id, an.updated_at,
             items.title, an.note FROM article_notes an JOIN items ON items.url=an.url
             WHERE {visible_news_sql(by_id=True)}""")
-    if idea_type in {"all", "standalone"}:
+    if idea_type in {"all", "standalone", "unlinked"}:
         parts.append("SELECT 'standalone:' || id AS idea_id, updated_at, title, note FROM standalone_ideas")
-    if idea_type in {"all", "trend"} and not reading_only:
+    if idea_type in {"all", "trend", "unlinked"} and not reading_only:
         parts.append("""SELECT 'trend:' || mtn.id AS idea_id, mtn.updated_at,
-            COALESCE(mtd.display_name,mtn.tag) || ' · ' || CASE WHEN mtn.direction='bullish' THEN '看多' ELSE '看空' END AS title,
+            COALESCE(NULLIF(mtd.display_name,''),mtn.tag) || ' · ' || CASE WHEN mtn.direction='bullish' THEN '看多' ELSE '看空' END AS title,
             mtn.note FROM market_trend_notes mtn LEFT JOIN market_tag_definitions mtd ON mtd.key=mtn.tag""")
     if not parts:
         return {"total": 0, "ids": [], "date_counts": {}}

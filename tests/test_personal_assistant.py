@@ -73,7 +73,8 @@ def test_unnamed_first_send_creates_main_and_preserves_identity(service, tmp_pat
     assistant.runner = lambda **args: prompts.append(args["prompt"]) or "你好"
     assert client.get("/api/personal-assistant/threads/main").json["thread"] is None
     assert client.post("/api/personal-assistant/threads/main/messages", json={"text":" ", "request_id":str(uuid.uuid4())}).status_code == 400
-    assert not assistant.list_threads()["threads"]
+    with assistant.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM threads").fetchone()[0] == 0
     response = client.post("/api/personal-assistant/threads/main/messages", json={"text":"你好", "request_id":str(uuid.uuid4())})
     assert response.status_code == 200
     thread = response.json["thread"]["id"]
@@ -187,7 +188,7 @@ def test_persistent_identity_threads_memory_and_runtime_switch(service):
     assert "我更关注政策的长期影响" in invocations[-1]["prompt"]
     assert invocations[-1]["profile"]["runtime"] == "pi"
     assert invocations[-1]["state_dir"] != invocations[0]["state_dir"]
-    assert first == second and len(restarted.list_threads()["threads"]) == 1
+    assert first == second == restarted.snapshot("main")["thread"]["id"]
 
 
 def test_resumed_discussions_refresh_only_changed_memory(service):
@@ -540,7 +541,9 @@ def test_simultaneous_first_sends_and_searchable_quote_survive_source_deletion(s
     try:
         with ThreadPoolExecutor(2) as workers:
             ids = list(workers.map(submit, (service, other)))
-        assert len(set(ids)) == 1 and len(service.list_threads()["threads"]) == 1
+        assert len(set(ids)) == 1
+        with service.connect() as conn:
+            assert [row["id"] for row in conn.execute("SELECT id FROM threads")] == [ids[0]]
         with pytest.raises(RuntimeError, match="assistant_busy"):
             send(other, "另一个标签页的问题", quote=quote)
         with pytest.raises(ValueError, match="不同内容"):

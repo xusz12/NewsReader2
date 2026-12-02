@@ -1,5 +1,5 @@
 import { confirmAction } from "./confirm-dialog.js";
-import { $, api, escapeHTML as e, errorText, toast, copyText } from "./ui.js";
+import { $, api, escapeHTML as e, errorText, toast, copyText, markdown } from "./ui.js";
 let editorModule;
 const loadEditor = () => editorModule ||= import("./vendor/idea-markdown-editor.js?v=0.0.15-md1").catch(error => {
   editorModule = null;
@@ -81,7 +81,8 @@ export class StandaloneIdeas {
   }
   select(idea) {
     this.releaseEditor();
-    if (!idea) {
+    this.trendNote = idea?.idea_type === "trend_note" ? idea : null;
+    if (!idea || this.trendNote) {
       this.current = null;
       this.render();
       return;
@@ -101,12 +102,18 @@ export class StandaloneIdeas {
   updateControls() {
     const draft = this.current;
     const available = !!draft;
+    $("#saveIdeaBtn").hidden = !!this.trendNote;
+    $("#deleteIdeaBtn").hidden = !draft?.item.standalone_id;
+    if (this.trendNote) {
+      $("#ideaToolbarTag").textContent = this.trendNote.idea_context_label;
+      $("#ideaToolbarTime").textContent = "只读";
+      return;
+    }
     $("#ideaToolbarTag").textContent = available ? "独立想法" : "想法与灵感";
     $("#ideaToolbarTime").textContent = !draft ? "" : draft.deleting ? "删除中…" : draft.saving ? "保存中…" : this.changed(draft) ? "尚未保存" : draft.item.standalone_id ? "已保存" : "新想法";
     $("#saveIdeaBtn").disabled = !available || draft.saving || draft.deleting || !draft.note.trim() || [...draft.note].length > 5000 || !this.changed(draft);
     $("#saveIdeaBtn").textContent = draft?.saving ? "保存中…" : draft?.item.standalone_id ? "保存修改" : "保存想法";
     $("#saveIdeaBtn").setAttribute("aria-busy", String(!!draft?.saving));
-    $("#deleteIdeaBtn").hidden = !draft?.item.standalone_id;
     $("#deleteIdeaBtn").disabled = !available || draft.saving || draft.deleting;
     const count = $("#ideaWordCount");
     if (count && draft) count.textContent = `${[...(this.editor?.text ?? draft.note).replace(/\s/g, "")].length} 字`;
@@ -117,6 +124,18 @@ export class StandaloneIdeas {
     const generation = this.renderGeneration = (this.renderGeneration || 0) + 1;
     this.releaseEditor();
     const draft = this.current;
+    if (this.trendNote) {
+      const idea = this.trendNote;
+      this.element.innerHTML = `<article class="standalone-editor">
+        <div class="standalone-meta"><time>${e(idea.trend_date_key)}</time></div>
+        <h2 class="standalone-title">${e(idea.title)}</h2>
+        <div class="standalone-rule" aria-hidden="true"></div>
+        <div class="standalone-body">${markdown(idea.note)}</div>
+        <div class="standalone-updated">更新于 ${e(idea.updated_at)}</div>
+      </article>`;
+      this.updateControls();
+      return;
+    }
     if (!draft) {
       this.element.innerHTML = '<div class="reader-empty"><h2>把阅读变成自己的想法</h2><p>选择一条想法，或点击“新想法”开始记录。</p></div>';
       this.updateControls();

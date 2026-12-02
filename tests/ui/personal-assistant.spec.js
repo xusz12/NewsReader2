@@ -269,8 +269,7 @@ test("独立讨论跨新闻、重载保留，自动记忆可查看修改删除",
   const errors=[];page.on("pageerror",error=>errors.push(error.message));
   await ready(page);await open(page);
   await send(page,"记住：我关注政策的长期影响，而不是只看当天价格");
-  const listing=await (await request.get("/api/personal-assistant/threads")).json();
-  const first=listing.threads[0];
+  const {thread: first} = await (await request.get("/api/personal-assistant/threads/main")).json();
   await expect(page.locator("#personalAssistantNew, #personalThreadPicker")).toHaveCount(0);
   await send(page,"查看最近的新闻");
   await page.locator("#personalAssistantBtn").click();
@@ -579,7 +578,7 @@ test("大字号、手机键盘缩小视口与输入法不触发误发送", async
   await page.setViewportSize({width:390,height:844});await ready(page);await open(page);
   await page.locator("#personalAssistantInput").fill("一段很长的想法\n".repeat(10));
   await page.locator("#personalAssistantInput").dispatchEvent("keydown",{key:"Enter",code:"Enter",isComposing:true});
-  expect((await (await request.get("/api/personal-assistant/threads")).json()).threads).toHaveLength(0);
+  expect((await (await request.get("/api/personal-assistant/threads/main")).json()).thread).toBeNull();
   for(const height of [460,390,844]) {
     await page.setViewportSize({width:390,height});
     await expect.poll(async()=>{const box=await page.locator("#personalAssistantSend").boundingBox();return box.y+box.height;}).toBeLessThanOrEqual(height);

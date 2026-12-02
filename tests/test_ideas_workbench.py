@@ -50,6 +50,39 @@ def test_legacy_standalone_schema_migrates_idempotently(fixture):
     assert new["standalone_id"] > 42
 
 
+def test_retired_research_data_survives_restart_and_trend_notes_remain_readable(fixture):
+    app, client, item, *_ = fixture
+    with app.runtime.db.connect() as conn:
+        conn.executescript("""
+            CREATE UNIQUE INDEX legacy_trend_key ON market_trend_notes(date_key, tag, direction);
+            INSERT INTO market_tag_definitions VALUES ('ai', '人工智能', 0, 1, 'old', 'old');
+            INSERT INTO market_trend_notes VALUES (42, '2026-06-01', 'ai', 'bearish', '库存仍高', '2026-06-01', '2026-06-02');
+            INSERT INTO tracked_topics(id, title, keywords_json, created_at, updated_at)
+                VALUES (17, '库存', '["库存"]', 'old', 'old');
+            INSERT INTO review_chains(id, source_type, source_key, source_note, source_created_at,
+                plan_review_date, created_at, updated_at)
+                VALUES (8, 'market_trend_note', '42', '库存仍高', '2026-06-01', '2026-07-01', 'old', 'old');
+        """)
+        conn.execute("""INSERT INTO news_reminders(item_id, item_url_snapshot, item_title_snapshot, event_title,
+            event_date, remind_at, created_at, updated_at, review_chain_id) VALUES (?, ?, ?, '看库存',
+            '2026-07-01', '2026-07-01 09:00:00', 'old', 'old', 8)""", (item["id"], item["url"], item["title"]))
+        tables = ("market_tag_definitions", "market_trend_notes", "review_chains", "news_reminders", "tracked_topics")
+        before = {name: [tuple(row) for row in conn.execute(f"SELECT * FROM {name} ORDER BY rowid")] for name in tables}
+
+    app.ensure_db()
+    app.ensure_db()
+    with app.runtime.db.connect() as conn:
+        for name, rows in before.items():
+            assert [tuple(row) for row in conn.execute(f"SELECT * FROM {name} ORDER BY rowid")] == rows
+
+    for scope in ("all", "unlinked", "trend"):
+        note, = client.get("/api/ideas", query_string={"type": scope, "q": "人工智能"}).json["items"]
+        assert (note["idea_id"], note["title"], note["note"], note["updated_at"]) == (
+            "trend:42", "人工智能 · 看空", "库存仍高", "2026-06-02")
+    assert client.get("/api/ideas?type=standalone").json["items"] == []
+    assert client.get("/api/ideas?type=article").json["items"] == []
+
+
 def test_linked_preview_uses_last_entry_without_splitting_legacy_text(fixture):
     _, client, item, *_ = fixture
     path = f"/api/news/{item['id']}"

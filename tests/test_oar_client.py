@@ -126,7 +126,7 @@ def test_real_node_missing_dependencies_has_safe_error_and_cleans_config(tmp_pat
 
 
 @pytest.mark.parametrize('route,tool_source', [('assistant', 'nr_tools'),
-    ('news', 'managed_web'), ('migrate_cli', 'builtin'), ('import_cli', 'builtin')])
+    ('news', 'managed_web'), ('migrate_cli', 'builtin')])
 def test_installed_pi_runs_tools_and_resumes_across_bridge_processes(tmp_path, route, tool_source):
     import shutil
     import threading
@@ -190,7 +190,7 @@ def test_installed_pi_runs_tools_and_resumes_across_bridge_processes(tmp_path, r
         'apiKey': 'fixture-key', 'models': [{'id': 'fixture', 'name': 'Fixture',
             'reasoning': False, 'input': ['text'], 'contextWindow': 32768, 'maxTokens': 4096,
             'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0}}]}}}))
-    if route in ('cli', 'news', 'migrate_cli', 'import_cli') and tool_source == 'builtin':
+    if tool_source == 'builtin':
         (source / 'mcp.json').write_text('{"mcpServers":{}}')
     original_config = {file.name: file.read_bytes() for file in source.iterdir()}
     env = {'PATH': os.environ['PATH'], 'HOME': str(tmp_path), 'PI_OFFLINE': '1',
@@ -205,7 +205,7 @@ def test_installed_pi_runs_tools_and_resumes_across_bridge_processes(tmp_path, r
         request['task'] = 'news_chat'
     command = [node, str(oar_client.ROOT / 'scripts/oar_bridge.mjs')]
     try:
-        if route in ('migrate_cli', 'import_cli'):
+        if route == 'migrate_cli':
             native = str(__import__('uuid').uuid4())
             physical_cwd = str(cwd.resolve())
             session_dir = state / 'sessions' / ('--' + physical_cwd.lstrip('/').replace('/', '-') + '--')
@@ -223,14 +223,9 @@ def test_installed_pi_runs_tools_and_resumes_across_bridge_processes(tmp_path, r
             assert oar_client.run_once(command, request, env, 20) == 'first-answer'
             saved = json.loads((state / 'session.json').read_text())
             assert saved['runtime'] == 'oar'
-        if route == 'import_cli':
-            shutil.copytree(state / 'sessions', source / 'sessions')
-            original_history = {str(f.relative_to(source)): f.read_bytes() for f in (source / 'sessions').rglob('*.jsonl')}
-            state = tmp_path / 'imported-state'
-            request.update(task='news_chat', legacy_native_id=saved['id'], state_dir=str(state))
         assert oar_client.run_once(command, request, env, 20) == 'resumed-answer'
         assert json.loads((state / 'session.json').read_text())['id'] == saved['id']
-        if route in ('news', 'migrate_cli', 'import_cli'):
+        if route in ('news', 'migrate_cli'):
             assert json.loads((state / 'session.json').read_text())['runtime'] == 'oar'
             assert not (state / 'route.json').exists()
         assert len(requests) == 3
@@ -248,8 +243,6 @@ def test_installed_pi_runs_tools_and_resumes_across_bridge_processes(tmp_path, r
         assert request['resume_prompt'] in str(resumed[-1]['content'])
         assert not list(state.glob('config-*'))
         assert original_config == {file.name: file.read_bytes() for file in source.iterdir() if file.is_file()}
-        if route == 'import_cli':
-            assert original_history == {str(f.relative_to(source)): f.read_bytes() for f in (source / 'sessions').rglob('*.jsonl')}
     finally:
         server.shutdown()
         server.server_close()

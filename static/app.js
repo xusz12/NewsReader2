@@ -1731,7 +1731,8 @@ async function loadIdeas({ append = false } = {}) {
     $("#ideasCardList").scrollTop = 0;
   }
   try {
-    const params = new URLSearchParams({type: state.ideaType, reading_only: "1", cursor_mode: "1", page: String(page), per: "30", q: $("#ideasSearchInput").value.trim()});
+    const type = state.ideaType === "standalone" ? "unlinked" : state.ideaType;
+    const params = new URLSearchParams({type, cursor_mode: "1", page: String(page), per: "30", q: $("#ideasSearchInput").value.trim()});
     if (append && state.ideasCursor) {
       params.set("cursor_id", state.ideasCursor.idea_id);
       params.set("cursor_updated_at", state.ideasCursor.updated_at);
@@ -1776,7 +1777,8 @@ async function loadIdeas({ append = false } = {}) {
 function visibleIdeas() {
   const q = $("#ideasSearchInput").value.trim().toLowerCase();
   return state.ideas.filter(idea =>
-    (state.ideaType === "all" || idea.idea_type === `${state.ideaType}_note`) &&
+    (state.ideaType === "all" || idea.idea_type === `${state.ideaType}_note` ||
+     (state.ideaType === "standalone" && idea.idea_type === "trend_note")) &&
     `${idea.title} ${idea.note}`.toLowerCase().includes(q),
   );
 }

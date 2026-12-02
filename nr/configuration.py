@@ -5,8 +5,8 @@ import model_apis
 import news_summaries
 import pi_models
 from feed_sources import normalize_hidden_source_subkeys
-from nr import tracked_rules
 from settings import (
+    DEFAULT_APP_SETTINGS,
     default_app_settings,
     load_app_settings,
     normalize_classification,
@@ -23,6 +23,26 @@ _DEPRECATED_DEEPSEEK_MODELS = {
 
 def normalize_deepseek_model(model: str) -> str:
     return _DEPRECATED_DEEPSEEK_MODELS.get((model or "").strip().lower(), (model or "").strip())
+
+
+def tracked_default_rule_params(raw_params: object) -> dict:
+    params = raw_params if isinstance(raw_params, dict) else {}
+    result = {}
+    for name, default in DEFAULT_APP_SETTINGS["tracked"]["default_rule_params"].items():
+        raw = params.get(name)
+        value = default if raw is None or raw == "" else raw
+        if name == "threshold":
+            parse, minimum, maximum, error = int, 1, 50, "invalid_tracked_threshold"
+        else:
+            parse, minimum, maximum, error = float, 0, 20, "invalid_tracked_weight"
+        try:
+            number = parse(str(value).strip())
+        except ValueError:
+            raise ValueError(error) from None
+        if number < minimum or number > maximum:
+            raise ValueError(error)
+        result[name] = number
+    return result
 
 
 def current_runtime_settings() -> dict:
@@ -44,7 +64,7 @@ def current_runtime_settings() -> dict:
         )
     tracked = raw.get("tracked") if isinstance(raw, dict) else {}
     if isinstance(tracked, dict):
-        merged["tracked"]["default_rule_params"] = tracked_rules.tracked_default_rule_params(
+        merged["tracked"]["default_rule_params"] = tracked_default_rule_params(
             tracked.get("default_rule_params")
         )
     agent = raw.get("agent") if isinstance(raw, dict) else {}

@@ -2974,8 +2974,9 @@ button:disabled {
   color: var(--fg);
   font-size: calc(var(--fs-h3) * var(--reading-scale));
   line-height: 1.9;
+  overflow-wrap: anywhere;
 }
-.standalone-body.ProseMirror { outline: none; overflow-wrap: anywhere; }
+.standalone-body.ProseMirror { outline: none; }
 .standalone-body.ProseMirror:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .standalone-body.is-empty::before { content: attr(data-placeholder); color: var(--muted); float: left; height: 0; pointer-events: none; }
 .standalone-body > * { margin: 0 0 16px; }

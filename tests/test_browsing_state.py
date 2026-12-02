@@ -70,15 +70,3 @@ def test_marking_acknowledges_browsing_and_removing_never_reverses_it(env, flag,
     removed = client.patch(path, json={flag: False}).json
     assert removed['read_at'] == added['read_at']
     assert client.patch(path, json={flag: True}).json['read_at'] == added['read_at']
-
-
-def test_legacy_market_tag_important_mark_also_acknowledges_browsing(env):
-    app, client, item, path = env
-    created = client.post('/api/market-tags', json={'display_name': '浏览状态测试'})
-    assert created.status_code == 200
-    tag = created.json['tag']['key']
-    result = client.put(f'/api/news/{item["id"]}/market-tag', json={'tag': tag, 'direction': 'bullish'})
-    assert result.status_code == 200
-    assert result.json['read_at'] and result.json['important_at']
-    canceled = client.patch(path, json={'important': False}).json
-    assert canceled['read_at'] == result.json['read_at']

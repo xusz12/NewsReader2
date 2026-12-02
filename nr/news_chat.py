@@ -10,10 +10,8 @@ import uuid
 from flask import jsonify, request
 
 import codex_client
-import pi_models
-import dsh_models
 from llm_client import _pi_subprocess_env
-from nr import configuration, database, ideas, preferences, reader_items, tracked_rules
+from nr import configuration, database, ideas, preferences, reader_items
 from oar_client import (
     ERROR_MESSAGES as OAR_ERROR_MESSAGES,
     bridge_command,
@@ -89,7 +87,17 @@ def build_news_chat_context(
     if summary:
         lines.append(f"新闻摘要：\n{summary}")
 
-    key_points = truncate_chat_context_text(tracked_rules.parse_key_points_text(ai_payload.get("key_points_zh")), 1200)
+    key_points = ai_payload.get("key_points_zh") or ""
+    if isinstance(key_points, str):
+        try:
+            parsed = json.loads(key_points)
+            if isinstance(parsed, list):
+                key_points = parsed
+        except ValueError:
+            pass
+    if isinstance(key_points, list):
+        key_points = " ".join(str(part) for part in key_points if part)
+    key_points = truncate_chat_context_text(key_points, 1200)
     if key_points:
         lines.append(f"AI 中文要点：\n{key_points}")
 
@@ -132,20 +140,6 @@ def build_news_chat_context(
         "context_level": "summary_context",
         "context_label": "摘要与元数据",
     }
-
-
-def build_chat_prompt(
-    *,
-    title: str,
-    source: str,
-    published_at: str,
-    content: str,
-    question: str,
-    context_level: str,
-) -> str:
-    # The legacy synchronous endpoint uses the same material-only first turn.
-    return build_agent_prompt({"title": title, "source": source, "published_at": published_at,
-                               "content": content, "context_level": context_level}, question)
 
 
 def agent_runtime_metadata(runtime_key: str) -> dict:
@@ -354,66 +348,6 @@ class NewsChat:
         with self.guard:
             return self.locks.setdefault(item_id, threading.Lock())
 
-    def run_pi_chat(self,
-        *,
-        item_id: str,
-        question: str,
-        title: str,
-        source: str,
-        published_at: str,
-        content: str,
-        context_level: str,
-        pi_provider: str,
-        pi_model: str,
-        reasoning_effort: str = "",
-        runtime: str = "pi",
-        session_id: str = "",
-        reset: bool = False,
-        timeout: int = 180,
-    ) -> dict:
-        if (not pi_provider or not pi_model) and (not session_id or reset):
-            raise ValueError(f"{runtime}_model_not_selected")
-        prompt = question.strip()
-        if not prompt:
-            raise ValueError("empty_question")
-
-        prefix = "newsreader-oar-dsh-chat-" if runtime == "dsh" else "newsreader-oar-chat-"
-        session = "" if reset else (session_id or "").strip()
-        legacy_native_id = ""
-        if session and not reset and not session.startswith(prefix):
-            if runtime == "dsh":
-                raise RuntimeError("pi_session_invalid")
-            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,200}", session):
-                raise RuntimeError("pi_session_invalid")
-            legacy_native_id = session
-            session = "newsreader-oar-chat-" + hashlib.sha256(session.encode()).hexdigest()
-        if session and not re.fullmatch(prefix + r"[a-zA-Z0-9_-]+", session):
-            raise RuntimeError("pi_session_invalid")
-        if not session or reset:
-            session = f"{prefix}{uuid.uuid4()}"
-        runtime_dir = self.store.agent_session_runtime_dir(session)
-        runtime_dir.mkdir(parents=True, exist_ok=True)
-        chat_prompt = build_chat_prompt(title=title, source=source, published_at=published_at,
-                                       content=content, question=prompt, context_level=context_level)
-        config_path = runtime_dir / f"{runtime}-config.json"
-        if config_path.exists():
-            saved_pi = json.loads(config_path.read_text())
-            pi_provider, pi_model = saved_pi["provider"], saved_pi["model"]
-            reasoning_effort = saved_pi.get("reasoning_effort", "")
-        elif (runtime_dir / "session.json").exists():
-            # Legacy native session owns its model; do not label it with today's default.
-            pi_provider, pi_model = "", ""
-            reasoning_effort = ""
-        request_payload = bridge_request(prompt=chat_prompt, resume_prompt=prompt, state_dir=runtime_dir,
-                                         provider=pi_provider, model=pi_model, reasoning_effort=reasoning_effort, task="news_chat", runtime=runtime)
-        if legacy_native_id:
-            request_payload["legacy_native_id"] = legacy_native_id
-        answer = run_oar_once(bridge_command(session), request_payload, _pi_subprocess_env(), timeout)
-        if not config_path.exists() and pi_provider and pi_model:
-            config_path.write_text(json.dumps((dsh_models if runtime == "dsh" else pi_models).normalize_config({"provider": pi_provider, "model": pi_model, "reasoning_effort": reasoning_effort})), encoding="utf-8")
-            config_path.chmod(0o600)
-        return {"provider": runtime, "session_id": session, "model": pi_model, "answer": answer, **agent_runtime_metadata(session)}
-
     def run_pi_chat_archive(self, *, title: str, source: str, published_at: str, messages: list[dict[str, str]], pi_provider: str, pi_model: str, reasoning_effort: str = "", runtime: str = "pi", timeout: int = 300) -> dict:
         prompt = build_chat_archive_prompt(
             title=title,
@@ -441,147 +375,7 @@ class NewsChat:
             raise RuntimeError("pi_empty_archive")
         return {"provider": runtime, "model": pi_model, "summary": summary, **runtime_metadata}
 
-    def run_codex_chat(self, *, question: str, session_id: str = "", reset: bool = False,
-                       title: str, source: str, published_at: str, content: str, context_level: str, **unused) -> dict:
-        config = configuration.current_runtime_settings()["agent"]["codex"]
-        if reset:
-            session_id = ""
-        if session_id and (not session_id.startswith("newsreader-codex-chat-") or not codex_client.valid_thread_id(session_id.removeprefix("newsreader-codex-chat-"))):
-            raise RuntimeError("codex_session_invalid")
-        key = session_id or f"newsreader-codex-chat-{uuid.uuid4()}"
-        state_dir = self.store.agent_session_runtime_dir(key)
-        if session_id:
-            config = codex_client.saved_config(state_dir)
-        thread_id = codex_client.read_thread(state_dir, config)
-        if session_id and not thread_id:
-            raise RuntimeError("codex_session_invalid")
-        prompt = question if thread_id else build_chat_prompt(title=title, source=source,
-            published_at=published_at, content=content, question=question, context_level=context_level)
-        answer, native_id = codex_client.run_chat(config, prompt, state_dir=state_dir, thread_id=thread_id)
-        codex_client.write_thread(state_dir, config, native_id)
-        return {"provider": "codex", "session_id": key, "model": config["model"], "answer": answer,
-                "runtime": "codex", "runtime_label": "Codex"}
-
-
 def register(app, chat, db, store):
-    @app.post("/api/news/<item_id>/chat")
-    def api_news_chat(item_id: str):
-        body = request.get_json(silent=True) or {}
-        question = (body.get("question") or "").strip()
-        if not question:
-            return jsonify({"ok": False, "error": "empty_question"}), 400
-
-        session_id = (body.get("session_id") or "").strip()
-        requested_model = (body.get("model") or "").strip()
-        reset = bool(body.get("reset"))
-        pi_config = preferences.current_pi_chat_config()
-
-        conn = db.connect()
-        try:
-            item = conn.execute(
-                "SELECT id, title, url, source, source_name, source_type, summary, published_at FROM items WHERE id=?",
-                (item_id,),
-            ).fetchone()
-            if not item:
-                return jsonify({"ok": False, "error": "item_not_found"}), 404
-            url = (item["url"] or "").strip()
-            if not url:
-                return jsonify({"ok": False, "error": "missing_url"}), 400
-            detail = conn.execute(
-                """
-            SELECT title, source, published_at, content
-            FROM news_item_details
-            WHERE item_id=?
-            """,
-                (item_id,),
-            ).fetchone()
-            ai = conn.execute(
-                """
-            SELECT key_points_zh, conclusion_zh, body_zh
-            FROM news_item_ai
-            WHERE item_id=?
-            """,
-                (item_id,),
-            ).fetchone()
-            note_row = conn.execute(
-                """
-            SELECT note
-            FROM article_notes
-            WHERE url=?
-            """,
-                (url,),
-            ).fetchone()
-            market_tags = reader_items.load_market_tags_map(conn, [url]).get(url, [])
-        finally:
-            conn.close()
-
-        chat_context = build_news_chat_context(
-            item=item,
-            detail=detail,
-            ai=ai,
-            note_row=note_row,
-            market_tags=market_tags,
-        )
-        if not chat_context:
-            return jsonify({"ok": False, "error": "context_unavailable"}), 409
-
-        lock = chat.chat_lock(item_id)
-        if not lock.acquire(blocking=False):
-            return jsonify({"ok": False, "error": "provider_busy"}), 409
-
-        try:
-            # A saved runtime always wins; settings select new/reset sessions only.
-            use_codex = (session_id.startswith("newsreader-codex-chat-") if session_id and not reset
-                         else configuration.current_runtime_settings()["agent"]["runtime"] == "codex")
-            if session_id.startswith("newsreader-codex-") and not session_id.startswith("newsreader-codex-chat-") and not reset:
-                raise RuntimeError("codex_session_invalid")
-            use_dsh = (session_id.startswith("newsreader-oar-dsh-chat-") if session_id and not reset
-                       else configuration.current_runtime_settings()["agent"]["runtime"] == "dsh")
-            if use_dsh:
-                pi_config = configuration.current_runtime_settings()["agent"]["dsh"]
-            runner = chat.run_codex_chat if use_codex else chat.run_pi_chat
-            payload = runner(
-                item_id=item_id,
-                question=question,
-                session_id=session_id,
-                pi_provider=pi_config["provider"],
-                **({"runtime": "dsh"} if use_dsh else {}),
-                pi_model=requested_model or pi_config["model"],
-                **({"reasoning_effort": pi_config["reasoning_effort"]} if not use_codex and pi_config.get("reasoning_effort") else {}),
-                reset=reset,
-                title=chat_context["title"],
-                source=chat_context["source"],
-                published_at=chat_context["published_at"],
-                content=chat_context["content"],
-                context_level=chat_context["context_level"],
-            )
-        except ValueError as exc:
-            return jsonify({"ok": False, "error": str(exc)}), 400
-        except RuntimeError as exc:
-            error = str(exc)
-            if error == "pi_timeout":
-                return jsonify({"ok": False, "error": "provider_timeout"}), 504
-            if error == "pi_session_invalid":
-                return jsonify({"ok": False, "error": "session_invalid"}), 409
-            if error == "pi_missing_session_id":
-                return jsonify({"ok": False, "error": "missing_session_id"}), 502
-            if error == "pi_empty_answer":
-                return jsonify({"ok": False, "error": "empty_answer"}), 502
-            if error in OAR_ERROR_MESSAGES or error in codex_client.ERROR_MESSAGES:
-                return jsonify({"ok": False, "error": error}), 502
-            return jsonify({"ok": False, "error": "provider_failed", "detail": error}), 502
-        finally:
-            lock.release()
-
-        return jsonify(
-            {
-                "ok": True,
-                **payload,
-                "context_level": chat_context["context_level"],
-                "context_label": chat_context["context_label"],
-            }
-        )
-
     @app.post("/api/news/<item_id>/chat/archive")
     def api_news_chat_archive(item_id: str):
         body = request.get_json(silent=True) or {}

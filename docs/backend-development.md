@@ -12,10 +12,10 @@ NR 使用一个 Flask 服务进程。启动入口是 `python3 app.py` 或现有�
 | --- | --- | --- |
 | 新闻列表、搜索、收藏、稍后读、阅读进度 | `reading.py` 负责查询，`read_state.py` 负责状态写入，`reader_items.py` 组装新闻和报告共用的阅读数据 | `test_feed_api.py`、`test_read_later_states.py` |
 | 高亮、重定位、批注 | `highlights.py` 负责各类正文的偏移、哈希与写入，新闻详情 `details.py` 和报告详情 `reports.py` 共用 | `test_highlights.py`、`test_report_reading.py` |
-| 想法、提醒、复盘、市场标签 | `ideas.py`、`reminders.py`、`reviews.py`、`market.py` 分别负责各自页面与数据，详情页读取对应结果 | `test_ideas_workbench.py`、`test_reminders_api.py`、`test_review_api.py`、`test_market_api.py` |
-| 手动追踪与自动主题研究 | `tracked_topics.py` 和 `tracked_rules.py` 负责手动追踪及匹配规则，`topics.py` 接入根目录的 `topic_tracking.py` 后台服务 | `test_tracked_topics_api.py`、`test_topic_tracking.py` |
+| 新闻想法、独立想法、历史趋势笔记 | `reading.py` 提供想法列表，`news_query.py` 选择当前页，`ideas.py` 读取历史 `market_trend_notes` 并处理现行想法的编辑 | `test_ideas_workbench.py`、`test_feed_api.py` |
+| 自动主题研究 | `topics.py` 接入根目录的 `topic_tracking.py`，负责定义讨论、时间线和新报道匹配 | `test_topic_tracking.py` |
 | 正文、图片、翻译、重试 | `article_fetch.py` 对接抓取命令、错误分类与媒体缓存，`details.py` 负责任务领取、持久化和详情响应 | `test_opencli_details.py`、`test_detail_api.py`、`test_article_fetch.py`、`test_translation_routing.py` |
-| 新闻对话、归档、停止任务 | `news_chat.py` 处理对话和归档，`agent_sessions.py` 管理会话及任务状态，`agent_jobs.py` 执行与终止任务 | `test_news_chat_api.py`、`test_agent_lifecycle.py`、`test_agent_conversation.py` |
+| 新闻对话、归档、停止任务 | `news_chat.py` 提供问答提示词和共享的 `/chat/archive`，`agent_sessions.py` 管理异步问答会话及任务状态，`agent_jobs.py` 执行与终止任务 | `test_news_chat_api.py`、`test_agent_lifecycle.py`、`test_agent_conversation.py` |
 | 浏览器通知、设备偏好、事件与投递 | `browser_push.py` 管理设备和投递，`push_transport.py` 检测 Python 推送库并在旧环境调用项目内的 Node 推送库。根目录 `push_events.py` 为完成回复保存事件，主库事务记录日报和采集批次 | `test_browser_push.py`、`test_agent_notifications.py`、`test_personal_assistant.py` |
 | 个人助手提醒、到期执行、待发提问与送达 | 根目录 `personal_assistant_reminders.py` 负责北京时间排期与事务内变更，`personal_assistant_scheduler.py` 负责串行消费与重启恢复。定时轮可记录自身进展或结单，改期由用户聊天轮提交。`personal_assistant.py` 接入聊天、设置及原有回复通知。历史清理只删除提醒和执行记录，保留主对话消息及其 `job_reminders` 关联，后者记录提醒实际使用的 runtime。`bootstrap.Workbench.start()` 启动调度，首次使用才建立助手库。交易日历由 `trading_calendar_data.py` 离线读取 | `test_personal_assistant_reminders.py`、`test_personal_assistant.py`、`test_backend_architecture.py` |
 | 分类、采集、任务进度、积压总结、定期报告 | `tasks.py`、`summaries.py`、`reports.py` 提供接口。调度与生成在根目录同领域服务，实例由 `bootstrap.py` 装配 | `test_news_classification.py`、`test_news_collection.py`、`test_task_progress.py`、`test_news_summaries.py`、`test_periodic_reports.py` |

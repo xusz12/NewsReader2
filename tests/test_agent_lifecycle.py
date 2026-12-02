@@ -485,26 +485,6 @@ def test_active_turn_remains_in_a_full_session_window(tmp_path, monkeypatch):
     assert client.get(path + "/jobs/" + second["job_id"] + "?updates=1").json["job"]["answer_text"] == "完成"
 
 
-def test_oar_sync_legacy_id_is_imported_not_discarded(tmp_path, monkeypatch):
-    import app as app_module
-    monkeypatch.setattr(app_module.runtime.db, 'agent_dir', tmp_path / 'runtime')
-    requests = []
-    def fake_run(command, request, env, timeout):
-        requests.append(request)
-        return 'continued'
-    monkeypatch.setattr(news_chat, 'run_oar_once', fake_run)
-    args = dict(item_id='item', title='fixture', source='fixture', published_at='2026-10-10', content='sample',
-                context_level='full_detail', pi_provider='fixture', pi_model='fixture')
-    result = app_module.runtime.chat.run_pi_chat(question='next', session_id='old-native-id', **args)
-    assert requests[0]['legacy_native_id'] == 'old-native-id'
-    assert result['session_id'].startswith('newsreader-oar-chat-')
-    app_module.runtime.chat.run_pi_chat(question='again', session_id=result['session_id'], **args)
-    assert 'legacy_native_id' not in requests[1]
-    assert requests[0]['state_dir'] == requests[1]['state_dir']
-    with pytest.raises(RuntimeError, match='pi_session_invalid'):
-        app_module.runtime.chat.run_pi_chat(question='unsafe', session_id='../../unsafe', **args)
-
-
 def test_legacy_background_session_always_reports_oar(tmp_path, monkeypatch):
     import app as app_module
     monkeypatch.setattr(app_module.runtime.db, 'agent_dir', tmp_path / 'runtime')

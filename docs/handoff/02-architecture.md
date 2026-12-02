@@ -9,7 +9,7 @@
 ### Runtime 依赖与调用边界（2026-11-16）
 
 - 项目锁定 `@botiverse/oar@0.141.2`、`@earendil-works/pi-coding-agent@1.7.0` 和 `@earendil-works/pi-ai@1.7.0`。OAR 与直接 SDK 调用共用同一套 Pi 依赖。模型选项只列出 NR 已接入的运行时。各入口的升级步骤和验证记录见[统一调用迁移清单](../runtime-migration.md)。
-- 第一批新闻 Chat／文章 Agent／对话归档摘要的 Pi、Codex 均固定经过 `oar_client.py` → `scripts/oar_bridge.mjs` → OAR，不保留这批功能的 CLI 回退。旧同步接口仍在，同样使用 OAR；当前新闻面板使用后台 Agent jobs。
+- 第一批新闻 Chat／文章 Agent／对话归档摘要的 Pi、Codex 均固定经过 `oar_client.py` → `scripts/oar_bridge.mjs` → OAR，不保留这批功能的 CLI 回退。当前新闻面板通过后台 Agent 任务提问，对话归档仍使用共享的 `/chat/archive`。
 - Pi、Codex、外置 DSH 经 OAR 执行文章问答、个人助手、总结、主题和报告任务。Pi 使用私有配置，DSH 在私有目录恢复原生会话，两者按任务注册 NR 工具。Codex 使用本机 app-server 和原生搜索。
 - 文章问答及联网研究的 `nr_web` 只调用 DeepSeek Search 和 Fetch。必联网任务检查本次工具进程写入的成功记录。个人助手同时挂载 `nr_assistant` 查询新闻、讨论和记忆。模型推理与检索凭据分别读取。
 - 归档、材料任务、后备翻译及连接测试使用临时会话。长报告使用报告 MCP 工作区。直接翻译、分类和判断仍走专用 API。外置安装、模型目录及状态边界见[运行时说明](../runtime-migration.md)。
@@ -21,7 +21,7 @@
 - `/api/news` 和 `/api/search?feed_filters=1` 支持 `include_facets=1`：`total`、`date_counts` 对应所选分类，`filter_total`、`category_counts` 对应当前主筛选／来源／搜索下的全部分类。旧版 `count_only` 契约保留。搜索按服务端排序、分页、批次边界和游标加载；只有明确执行搜索范围的批量操作时才收集全部匹配 ID。
 - 导航三个新闻计数合并为一次条件聚合。`/api/sources?include_catalog=1` 一次返回当前阅读状态的 `sources` 和全状态 `catalog`；`source_groups=1` 提供全库来源名称，使全部隐藏／已浏览或不在当前集合的来源仍有筛选入口，无需读取模型设置。纯 URL 判断／来源解析使用有上限的内存缓存；可变阅读状态、搜索结果和统计不做服务端持久缓存。
 - 首页先请求可见列表，复用响应中的统计；导航和来源随后刷新，设置／模型目录及研究列表在打开对应页面时加载。浏览器最多保留 12 个筛选范围、30 秒的首屏预览，返回时仍立即请求最新数据；本地状态版本变化后不复用旧预览，预览期间不自动标读。
-- `/api/ideas` 先在数据库筛选、统计和分页，再补齐当页内容；`q` 搜索全部匹配条目，`reading_only=1` 将「全部」限制为新闻想法和独立想法，历史趋势想法接口继续兼容。独立想法的 Markdown 编辑器按需导入。
+- `/api/ideas` 先在数据库筛选、统计和分页，再补齐当页内容；`q` 搜索全部匹配条目，「全部」包含历史趋势笔记，「独立想法」使用 `type=unlinked` 合并显示独立想法和历史趋势笔记。接口的 `type=standalone` 仍只返回独立想法，`type=trend` 可单独读取历史趋势笔记，旧参数 `reading_only=1` 仍会过滤趋势笔记。独立想法的 Markdown 编辑器按需导入。
 - 想法列表使用 `cursor_mode=1`，后续页传 `cursor_updated_at`、`cursor_id`，以 `(updated_at, idea_id)` 为稳定边界，返回 `next_cursor`；删除或保存已加载条目不改变续页起点。`total / date_counts` 仍覆盖完整筛选范围，旧页码接口保持兼容。前端保存后复用响应更新卡片，保留当前顺序、已加载页与视口锚点；当前分页会话的写入记录防止较早发出的列表响应覆盖已保存内容或恢复已删除卡片，切换筛选时清空记录并重新读取。
 - `static_delivery.py` 为文本静态资源提供 gzip、`Vary: Accept-Encoding` 和有上限的压缩结果缓存；继续保留条件验证、304、Range 及未版本化模块的 `no-cache` 行为，不缓存 API 状态。
 - 日报调度将时钟与秒精度的持久游标按相同精度比较，避免微秒差导致空转；真正超过 90 天的补排仍立即继续，下一排期仍按精确时刻唤醒。
@@ -31,7 +31,7 @@
 - 设置页在「模型与 Agent」中以始终展开的共享分区分别编辑 Chat、主题追踪、新闻总结、日报（早／午／晚）及周报／月报。Chat 保持 `agent.runtime / agent.codex / llm.pi_chat` 的原有存储与 API 契约；主题、总结保存在 `feature_models.topics / summaries`；早午晚报共用 `feature_models.reports`，周报与月报共用 `feature_models.reports_periodic`，没有自定义报告模型配置，每项含 `runtime`、`codex`、`pi`。各功能分别保留两种 Runtime 的选择，切换不清空另一种配置。
 - `settings.feature_model_config()` 返回独立副本。旧文件缺少主题、总结或报告总配置时从原 Chat 配置填充；缺少周月报组配置时从原 `reports` 独立复制，明确设置优先；首次保存固化这些初值，以后改变 Chat 或旧客户端省略 `feature_models` 均不覆盖其他功能。`normalize_feature_models()` 校验 Runtime、模型字段和 Codex 配置，设置接口对变化的 Codex 配置核验目录模型及推理强度，拒绝非空 Profile／服务商覆盖；Codex 目录按本机配置目录和可执行文件缓存，Pi 按其服务商注册表读取。
 - 新闻总结通过 `news_summaries.capture_config()` 读取 summaries；主题创建、研究和精简保存各自的 topics 模型快照，重试沿用任务已保存的快照；报告通过 `report_model.configuration()` 和 `settings.report_model_feature(kind)` 将五种报告类型映射到日报与周月报两组配置；历史自定义任务的未绑定配置兼容读取 reports。任务和已有 Chat 会话的配置快照不被设置更新改写，后续新任务使用各功能当前配置；显式重试沿用对应服务既有的重新取配置规则。
-- Pi 的可选 `reasoning_effort` 随各功能的 `pi`／`llm.pi_chat` 保存；`pi_models.py` 统一规范化并按 SDK 元数据验证。目录复用 `scripts/report_model.mjs` 的无推理请求分支，每次创建 ModelRuntime 读取当前 auth、环境及 models 配置，使用 `getAvailable()` 和 `getSupportedThinkingLevels()`；不再解析外部 CLI 表格来生成设置候选。有效空目录与读取错误区分，前端均撤下旧 Pi 候选，已有配置单独保留。所有 Pi 生成调用通过 OAR `SessionOptions.effort` 执行；Chat 在 executor_config／旧同步会话配置中固定档位，主题和总结写入任务快照，报告默认与临时配置均携带档位。
+- Pi 的可选 `reasoning_effort` 随各功能的 `pi`／`llm.pi_chat` 保存；`pi_models.py` 统一规范化并按 SDK 元数据验证。目录复用 `scripts/report_model.mjs` 的无推理请求分支，每次创建 ModelRuntime 读取当前 auth、环境及 models 配置，使用 `getAvailable()` 和 `getSupportedThinkingLevels()`；不再解析外部 CLI 表格来生成设置候选。有效空目录与读取错误区分，前端均撤下旧 Pi 候选，已有配置单独保留。所有 Pi 生成调用通过 OAR `SessionOptions.effort` 执行；文章问答在 executor_config 中固定档位，主题和总结写入任务快照，报告默认与临时配置均携带档位。
 - `connection_tests.py` 使用当前功能草稿，经 `runtime_tasks.run()` 创建隔离 OAR 请求。Pi/Codex 均要求精确返回 `NEWSREADER_CONNECTION_OK`，不恢复或保存原生会话，禁用外部 MCP、搜索与扩展等能力，拒绝实际工具调用。保留 45 秒生成超时和全局单次执行锁；只有完整结果与进程正常退出均满足才成功。测试说明一次模型请求成功，不证明搜索或其他工具可用。
 - 主题新闻归属与重要进展筛选使用「新闻分类」设置中的 Jev。正文精读与翻译在「API 管理」独立选择 DeepSeek 或 OpenCode Go 订阅，并配置跨 API 后备和 Pi 后备。功能配置分离只改变模型选择来源，不改变权限、工具或认证边界。
 
@@ -168,7 +168,7 @@ flowchart LR
 
 **正文与翻译**：加入稍后再看 → `detail_jobs` → 后台调用特定 opencli 命令 → 保存正文 → 后续精读任务写入 `article_ai`。正文临时错误每轮最多尝试 3 次，间隔 5 秒和 15 秒；登录受限、空正文和格式错误不反复自动请求。后台恢复依赖任务状态及进程信息。
 
-**研究 Agent**：有新闻标题和链接（正文可选）→ 建立会话和快照 → 提交任务返回 202 → 工作线程运行 Pi/OAR 或 Codex → SSE 事件或轮询更新 → 成功、失败、停止或中断。默认 2 个 Agent 工作线程、单任务 300 秒硬超时；会话 TTL 为 72 小时，可选 24 小时，运行任务不被 TTL 清理。新会话和未手动选模型的空会话采用设置中的当前默认配置，有对话后保留会话配置。面板内通过 `PATCH /api/news/<item_id>/agent/session/model` 临时修改 Runtime、模型和推理程度，仅更新目标会话并设置 `model_override=1`，保留对话历史；新建会话从设置重新取默认配置且覆盖标记清零，其他新闻／报告的会话互不继承选择。旧会话的迟到修改请求经 `session_id` 校验拒绝，不覆盖新会话。首轮的 `build_agent_prompt` 仅组织新闻元数据、正文／无全文状态、问题和引用；旧同步入口复用此格式。正常原生续接的 `build_agent_resume_prompt` 只返回新问题及可选引用，不再注入应用行为规则或重复新闻。Pi 桥接仍保留完整资料和可见历史作为迁移／重建备用输入，只有无法正常续接而确需重建时使用；正常续聊由原生运行时保留上下文。新闻对话不设置 `research_budget_ms`／`max_tool_calls`，避免软预算通过 steer 插入回答要求；硬超时、取消、模型绑定和原生权限继续生效。旧会话历史中的既有规则不改写。
+**研究 Agent**：有新闻标题和链接（正文可选）→ 建立会话和快照 → 提交任务返回 202 → 工作线程运行 Pi/OAR 或 Codex → SSE 事件或轮询更新 → 成功、失败、停止或中断。默认 2 个 Agent 工作线程、单任务 300 秒硬超时；会话 TTL 为 72 小时，可选 24 小时，运行任务不被 TTL 清理。新会话和未手动选模型的空会话采用设置中的当前默认配置，有对话后保留会话配置。面板内通过 `PATCH /api/news/<item_id>/agent/session/model` 临时修改 Runtime、模型和推理程度，仅更新目标会话并设置 `model_override=1`，保留对话历史；新建会话从设置重新取默认配置且覆盖标记清零，其他新闻／报告的会话互不继承选择。旧会话的迟到修改请求经 `session_id` 校验拒绝，不覆盖新会话。首轮的 `build_agent_prompt` 仅组织新闻元数据、正文／无全文状态、问题和引用。正常原生续接的 `build_agent_resume_prompt` 只返回新问题及可选引用，不再注入应用行为规则或重复新闻。Pi 桥接仍保留完整资料和可见历史作为迁移／重建备用输入，只有无法正常续接而确需重建时使用；正常续聊由原生运行时保留上下文。新闻对话不设置 `research_budget_ms`／`max_tool_calls`，避免软预算通过 steer 插入回答要求；硬超时、取消、模型绑定和原生权限继续生效。旧会话历史中的既有规则不改写。
 
 **Agent 归档**：`POST /api/news/<item_id>/chat/archive` 提供 `agent_session_id` 时，在读事务中核验新闻与会话归属、检查未结束任务并读取已存消息，忽略客户端消息副本。读取 201 条以检测 200 条上限，超限拒绝而非沿用页面截断结果；空助手占位不作为回答，单条 20000 字符、引用 4000 字符超限均不调用模型。没有持久会话 ID 的旧客户端仍校验并使用提交的消息。归档在独立临时模型会话中综合全部主要主题，使用原会话模型配置，不设最低字数或固定压缩比例，一句话足够就只写一句。正文上限为 `min(300, 原对话正文字符数)`：逐条正文去除首尾空白后按 Unicode 字符计数，含内部空白、标点和链接；引用、新闻元数据及提示模板不计入原对话长度。Pi／Codex 共用长度预算与提示词，超长时根据完整对话重新压缩一次；再次超长返回 `invalid_archive_summary`，不截断保存。完全没有实质内容时模型输出内部标记 `[[NO_ARCHIVE_CONTENT]]`，转为空结果并返回 `empty_archive_summary`，界面提示没有可归档的实质内容。仅合规结果追加想法及来源会话 ID，不改原对话或历史归档；重试失败、空结果及超长均不改既有想法。
 
@@ -242,7 +242,7 @@ flowchart LR
 
 ### 新闻浏览状态单向写入（2026-11-02）
 
-`PATCH /api/news/<item_id>/state` 在任何写入前拒绝 `read: false`，返回400 `read_state_irreversible`；混合请求整次失败。单条、批量与兼容写入保留原有非空 `read_at`，首次确认才填入时间。开启重要、收藏、稍后再看与浏览确认在同一事务中完成；兼容市场标签首次附加重要标记时遵循同一规则。没有历史数据回填或数据库结构变更。
+`PATCH /api/news/<item_id>/state` 在任何写入前拒绝 `read: false`，返回400 `read_state_irreversible`；混合请求整次失败。单条、批量与兼容写入保留原有非空 `read_at`，首次确认才填入时间。开启重要、收藏、稍后再看与浏览确认在同一事务中完成。没有历史数据回填或数据库结构变更。
 
 `ItemStateQueue` 拒绝反向意图、合并重复浏览确认，并保留已成功保存的浏览状态；未确认时的新标记各自携带浏览确认，保证先前请求失败不影响后续标记成功。失败可回滚未提交的乐观状态，其他标记仍可切换。`KeyboardShortcuts` 不再注册 read 操作，旧偏好中的 read 绑定在加载时删除，存储不可写时也不参与解析；全文完成按钮与自动完成规则不变。
 

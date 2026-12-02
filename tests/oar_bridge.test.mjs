@@ -177,25 +177,6 @@ test('invalid requests are rejected before creating a runtime', () => {
   }
 });
 
-test('old synchronous Pi session is copied read-only, not reset; missing session fails visibly', async t => {
-  const { importLegacySession } = await import('../scripts/oar_bridge.mjs');
-  const request = await fixture(t);
-  request.legacy_native_id = 'legacy-native-id';
-  const source = path.join(request.cwd, 'source');
-  const slug = path.resolve(request.cwd).replace(/^[/\\]/u, '').replaceAll(/[/\\:]/gu, '-');
-  const sourceDir = path.join(source, 'sessions', `--${slug}--`);
-  await fs.mkdir(sourceDir, { recursive: true });
-  const oldFile = path.join(sourceDir, 'old.jsonl');
-  await fs.writeFile(oldFile, 'previous messages and tool records');
-  await importLegacySession(request, source, async () => [{ id: 'legacy-native-id', path: oldFile }]);
-  const mapping = JSON.parse(await fs.readFile(path.join(request.state_dir, 'session.json')));
-  assert.equal(mapping.id, 'legacy-native-id');
-  assert.equal(await fs.readFile(oldFile, 'utf8'), 'previous messages and tool records');
-  assert.equal(await fs.readFile(path.join(request.state_dir, 'sessions', `--${slug}--`, 'old.jsonl'), 'utf8'), 'previous messages and tool records');
-  await fs.rm(path.join(request.state_dir, 'session.json'));
-  await assert.rejects(importLegacySession(request, source, async () => []), /oar_legacy_session_missing/);
-});
-
 async function checkResources(cwd, agentDir, { allowUntrusted = false } = {}) {
   const sdk = await import('@earendil-works/pi-coding-agent');
   const sdkRoot = new URL('./', import.meta.resolve('@earendil-works/pi-coding-agent'));
@@ -299,12 +280,6 @@ test('partial private config is removed when preparation itself fails', async t 
   await fs.mkdir(path.join(source, 'auth.json'), {recursive: true});
   await assert.rejects(prepareConfig(source, request.state_dir));
   assert.equal((await fs.readdir(request.state_dir)).some(name => name.startsWith('config-')), false);
-});
-
-test('legacy native mapping never silently resets if the native runtime cannot resume it', async t => {
-  const request = await fixture(t);request.legacy_native_id = 'old-native';
-  await fs.writeFile(path.join(request.state_dir,'session.json'), JSON.stringify({id:'old-native'}));
-  await assert.rejects(execute(request, fakeRuntime({missing:true}), {}, ()=>{}, undefined, completed), /oar_legacy_session_missing/);
 });
 
 test('personal assistant registers its MCP through OAR and migrates an old mapping', async t => {

@@ -72,11 +72,6 @@ class OarEventParser:
         return event
 
 
-def run_chat(config: dict, prompt: str, *, state_dir: Path, thread_id="", timeout=90) -> tuple[str, str]:
-    request = oar_request(config, prompt, state_dir=state_dir, thread_id=thread_id, live_search=True)
-    return _run_oar(request, state_dir, timeout, thread_id)
-
-
 def run_archive(config: dict, prompt: str, *, timeout=300, max_length=300) -> tuple[str, str]:
     """Independent OAR turn; never resumes or persists a native chat thread."""
     with tempfile.TemporaryDirectory(prefix="newsreader-codex-archive-") as directory:

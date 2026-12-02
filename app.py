@@ -13,8 +13,7 @@ from network_access import discover_private_serve, private_serve_session, tailne
 import personal_assistant
 from nr import (
     agent_jobs, agent_sessions, article_fetch, bootstrap, browser_push, database, details, highlights, ideas,
-    market, news_chat, preferences, read_state, reading, reminders, reports, reviews,
-    summaries, tasks, topics, tracked_topics, updates,
+    news_chat, preferences, read_state, reading, reports, summaries, tasks, topics, updates,
 )
 from settings import load_app_settings
 from static_delivery import compress_static_response
@@ -38,10 +37,6 @@ def create_app(db=None):
     read_state.register(app, db, details.enqueue_detail_job)
     highlights.register(app, db)
     ideas.register(app, db)
-    market.register(app, db)
-    tracked_topics.register(app, db)
-    reminders.register(app, db)
-    reviews.register(app, db)
     details.register(app, db, runtime.sessions)
     article_fetch.register(app, db, runtime.fetcher)
     news_chat.register(app, runtime.chat, db, runtime.sessions)

@@ -29,12 +29,9 @@ from nr import (
     database,
     highlights,
     ideas,
-    market,
     news_chat,
     reader_items,
-    tracked_topics,
 )
-from nr.reminders import load_item_reminders
 from oar_client import process_start
 
 
@@ -547,6 +544,43 @@ class DetailWorker:
             self.thread.start()
 
 
+def legacy_detail_fields(conn, item, detail, ai, note):
+    url = item["url"]
+    tags = reader_items.load_market_tags_map(conn, [url]).get(url, []) if url else []
+    tag_choices = conn.execute("""
+        SELECT d.key, d.display_name, d.active, d.sort_order, d.created_at, d.updated_at,
+               COALESCE(a.total, 0) AS item_tag_count, COALESCE(n.total, 0) AS trend_note_count
+        FROM market_tag_definitions d
+        LEFT JOIN (SELECT tag, COUNT(*) AS total FROM article_market_tags GROUP BY tag) a ON a.tag=d.key
+        LEFT JOIN (SELECT tag, COUNT(*) AS total FROM market_trend_notes GROUP BY tag) n ON n.tag=d.key
+        WHERE d.active=1 ORDER BY d.sort_order, d.created_at, d.key
+    """)
+    topic_choices = conn.execute("SELECT id, title FROM tracked_topics WHERE active=1 ORDER BY updated_at DESC, id DESC")
+    rows = conn.execute("""
+        SELECT r.*, items.id IS NOT NULL AS item_exists,
+               (r.status='active' AND r.remind_at <= datetime('now','localtime')) AS is_due
+        FROM news_reminders r LEFT JOIN items ON items.id=r.item_id WHERE r.item_id=?
+        ORDER BY CASE WHEN is_due THEN 0 WHEN r.status='active' THEN 1 WHEN r.status='done' THEN 2 ELSE 3 END,
+                 CASE WHEN r.status='active' THEN r.remind_at ELSE r.updated_at END, r.id DESC
+    """, (item["id"],))
+    reminders = [dict(row, note=row["note"] or "", is_due=bool(row["remind_at"] and row["is_due"])) for row in rows]
+    return {
+        "market_tags": tags,
+        "has_market_tags": int(bool(tags)),
+        "market_tag_choices": [dict(row) for row in tag_choices],
+        "tracked_topic_choices": [dict(row) for row in topic_choices],
+        "reminders": reminders,
+        "reminder_summary": {
+            "total": len(reminders),
+            "active_total": sum(r["status"] == "active" for r in reminders),
+            "due_total": sum(r["is_due"] for r in reminders),
+            "done_total": sum(r["status"] == "done" for r in reminders),
+            "dismissed_total": sum(r["status"] == "dismissed" for r in reminders),
+        },
+        "chat_context": news_chat.build_news_chat_context(item=item, detail=detail, ai=ai, note_row=note, market_tags=tags),
+    }
+
+
 def register(app, db, store):
     @app.get("/api/news/<item_id>/detail")
     def api_news_detail(item_id: str):
@@ -647,26 +681,7 @@ def register(app, db, store):
                         detail_out["media_images"] = []
                 if detail_out and "raw_json" in detail_out:
                     del detail_out["raw_json"]
-            legacy = {}
-            if not reader_view:
-                market_tags = reader_items.load_market_tags_map(conn, [url]).get(url, []) if url else []
-                reminders = load_item_reminders(conn, item_id)
-                legacy = {
-                    "market_tags": market_tags,
-                    "has_market_tags": int(bool(market_tags)),
-                    "market_tag_choices": market.load_market_tag_definitions(conn, active_only=True),
-                    "tracked_topic_choices": tracked_topics.load_tracked_topic_choices(conn),
-                    "reminders": reminders,
-                    "reminder_summary": {
-                        "total": len(reminders),
-                        "active_total": sum(r["status"] == "active" for r in reminders),
-                        "due_total": sum(r["is_due"] for r in reminders),
-                        "done_total": sum(r["status"] == "done" for r in reminders),
-                        "dismissed_total": sum(r["status"] == "dismissed" for r in reminders),
-                    },
-                    "chat_context": news_chat.build_news_chat_context(
-                        item=item, detail=detail, ai=ai, note_row=note_row, market_tags=market_tags),
-                }
+            legacy = {} if reader_view else legacy_detail_fields(conn, item, detail, ai, note_row)
         finally:
             conn.close()
 

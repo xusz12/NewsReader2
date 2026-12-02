@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { openNavigation } from './helpers.js';
+import { chooseTheme, openNavigation } from './helpers.js';
 
 const path = '/api/news/ui-064';
 const linked = page => page.locator('[data-idea-id="article:ui-064"]');
@@ -15,6 +15,41 @@ async function start(page, width = 1440) {
   await expect(linked(page)).toBeVisible();
 }
 const standaloneCard = page => page.locator(`[data-idea-id="${standalone.idea_id}"]`);
+
+for (const width of [390, 1440]) {
+  test(`历史趋势笔记支持搜索并以只读方式打开 ${width}`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('newsreader_workbench_font_size', 'extra-large'));
+    await start(page, width);
+    const card = page.locator('[data-idea-id="trend:73"]');
+    await expect(card).toBeVisible();
+    await page.locator('[data-idea-type="article"]').click();
+    await expect(card).toHaveCount(0);
+    await page.locator('[data-idea-type="standalone"]').click();
+    await page.locator('#ideasSearchInput').fill('库存');
+    await expect(page.locator('#ideasCardList .news-card')).toHaveCount(1);
+    await card.click();
+    const body = page.locator('#ideaDetailBody');
+    await expect(body.getByRole('heading')).toHaveText('历史板块 · 看空');
+    await expect(body.locator('time')).toHaveText('2026-06-01');
+    await expect(body.locator('.standalone-body')).toContainText('观察库存变化。');
+    await expect(body.locator('.standalone-body')).toHaveCSS('font-size', '20.8px');
+    await expect(page.locator('#ideaToolbarTime')).toHaveText('只读');
+    await expect(body.locator('input, textarea, [contenteditable=true]')).toHaveCount(0);
+    await expect(page.locator('#saveIdeaBtn')).toBeHidden();
+    await expect(page.locator('#deleteIdeaBtn')).toBeHidden();
+    for (const theme of ['light', 'dark', 'eink', 'system']) {
+      await chooseTheme(page, theme);
+      await expect(body).toBeVisible();
+      expect(await body.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    }
+    if (width === 390) await page.locator('#mobileReaderBackBtn').click();
+    await page.locator('#ideasSearchInput').fill('');
+    await standaloneCard(page).click();
+    await expect(page.locator('#ideaNote')).toBeEditable();
+    await expect(page.locator('#saveIdeaBtn')).toBeVisible();
+    await expect(page.locator('#deleteIdeaBtn')).toBeVisible();
+  });
+}
 
 test.beforeEach(async ({ request }) => {
   await request.post('/__test/reset-reading');

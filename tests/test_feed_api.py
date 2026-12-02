@@ -12,7 +12,7 @@ import json
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
-from api_fixtures import _create_standalone_idea, _isolate_app_settings
+from api_fixtures import _isolate_app_settings
 
 
 def test_global_search_mvp(tmp_path: Path, monkeypatch):
@@ -91,17 +91,11 @@ def test_global_search_mvp(tmp_path: Path, monkeypatch):
     note_res = client.put(f"/api/news/{alpha['id']}/note", json={"note": "我的独特想法 AlphaX"})
     assert note_res.status_code == 200
 
-    create_tag = client.post("/api/market-tags", json={"display_name": "宏观Beta"})
-    assert create_tag.status_code == 200
-    tag_key = create_tag.get_json()["tag"]["key"]
-    assert client.put(
-        f"/api/news/{alpha['id']}/market-tag",
-        json={"tag": tag_key, "direction": "bullish"},
-    ).status_code == 200
-    assert client.patch(
-        f"/api/market-tags/{tag_key}",
-        json={"display_name": "大宏观"},
-    ).status_code == 200
+    tag_key = "宏观Beta"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("INSERT INTO market_tag_definitions(key, display_name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                     (tag_key, "大宏观", ts, ts))
+        conn.execute("INSERT INTO article_market_tags VALUES (?, ?, 'bullish', ?, ?)", (alpha["url"], tag_key, ts, ts))
 
     title_hit = client.get("/api/search?q=AlphaTitle&per=20")
     assert title_hit.status_code == 200
@@ -432,17 +426,10 @@ def test_news_sort_order_switches_default_and_reverse_by_collection(tmp_path: Pa
     assert client.put(f"/api/news/{title_to_id['Alpha Late']}/note", json={"note": "排序测试想法 A"}).status_code == 200
     assert client.put(f"/api/news/{title_to_id['Beta Early']}/note", json={"note": "排序测试想法 B"}).status_code == 200
 
-    create_tag = client.post("/api/market-tags", json={"display_name": "排序板块"})
-    assert create_tag.status_code == 200
-    tag_key = create_tag.get_json()["tag"]["key"]
-    assert client.put(
-        f"/api/news/{title_to_id['Beta Early']}/market-tag",
-        json={"tag": tag_key, "direction": "bullish"},
-    ).status_code == 200
-    assert client.put(
-        f"/api/news/{title_to_id['Alpha Early']}/market-tag",
-        json={"tag": tag_key, "direction": "bearish"},
-    ).status_code == 200
+    with sqlite3.connect(db_path) as conn:
+        conn.executemany("""INSERT INTO article_market_tags(url, tag, direction, created_at, updated_at)
+            SELECT url, '排序板块', ?, 'old', 'old' FROM items WHERE id=?""",
+            [("bullish", title_to_id["Beta Early"]), ("bearish", title_to_id["Alpha Early"])])
 
     important_default = client.get("/api/news?collection=important&per=20").get_json()["items"]
     assert [item["title"] for item in important_default] == ["Beta Late", "Beta Early", "Alpha Early"]
@@ -523,17 +510,6 @@ def test_unified_ideas_feed_combines_article_and_trend_notes(tmp_path: Path, mon
 
     assert client.put(f"/api/news/{alpha['id']}/note", json={"note": "新闻想法 Alpha"}).status_code == 200
     assert client.put(f"/api/news/{beta['id']}/note", json={"note": "新闻想法 Beta"}).status_code == 200
-    assert client.put(
-        f"/api/news/{alpha['id']}/market-tag",
-        json={"tag": "AI", "direction": "bullish"},
-    ).status_code == 200
-
-    trend_create = client.put(
-        "/api/market-trends/note",
-        json={"date_key": "2026-06-06", "tag_key": "AI", "direction": "bullish", "note": "趋势想法 Bull"},
-    )
-    assert trend_create.status_code == 200
-    trend_note_id = trend_create.get_json()["trend_note"]["id"]
 
     with sqlite3.connect(db_path) as conn:
         conn.execute(
@@ -544,11 +520,8 @@ def test_unified_ideas_feed_combines_article_and_trend_notes(tmp_path: Path, mon
             "UPDATE article_notes SET created_at=?, updated_at=? WHERE url=?",
             ("2026-06-06 11:00:00", "2026-06-06 11:00:00", beta["url"]),
         )
-        conn.execute(
-            "UPDATE market_trend_notes SET created_at=?, updated_at=? WHERE id=?",
-            ("2026-06-06 12:30:00", "2026-06-06 12:30:00", trend_note_id),
-        )
-        conn.commit()
+        trend_note_id = conn.execute("""INSERT INTO market_trend_notes(date_key, tag, direction, note, created_at, updated_at)
+            VALUES ('2026-06-06', 'AI', 'bullish', '趋势想法 Bull', '2026-06-06 12:30:00', '2026-06-06 12:30:00')""").lastrowid
 
     ideas = client.get("/api/ideas?per=20")
     assert ideas.status_code == 200
@@ -585,12 +558,6 @@ def test_unified_ideas_feed_combines_article_and_trend_notes(tmp_path: Path, mon
     legacy_notes = client.get("/api/news?collection=notes&per=20")
     assert legacy_notes.status_code == 200
     assert [item["title"] for item in legacy_notes.get_json()["items"]] == ["Idea Beta", "Idea Alpha"]
-
-    delete_res = client.delete(f"/api/market-trends/note/{trend_note_id}")
-    assert delete_res.status_code == 200
-    trend_after_delete = client.get("/api/ideas?type=trend&per=20")
-    assert trend_after_delete.status_code == 200
-    assert trend_after_delete.get_json()["total"] == 0
 
     invalid_type = client.get("/api/ideas?type=weird")
     assert invalid_type.status_code == 400
@@ -1225,23 +1192,10 @@ def test_nav_summary_counts_use_independent_collection_semantics(tmp_path: Path,
     preferences.save_app_settings(settings)
     client = app_module.app.test_client()
 
-    idea_id = _create_standalone_idea(client, "待复盘角标想法")
-    pending = client.post("/api/reviews", json={
-        "source_type": "standalone_idea",
-        "source_key": str(idea_id),
-        "judgment": "到期判断",
-        "plan_review_date": "2020-01-01",
-    })
-    assert pending.status_code == 200
-    pending_id = pending.get_json()["review"]["id"]
-    future_idea_id = _create_standalone_idea(client, "未来复盘想法")
-    future = client.post("/api/reviews", json={
-        "source_type": "standalone_idea",
-        "source_key": str(future_idea_id),
-        "judgment": "未来判断",
-        "plan_review_date": "2099-01-01",
-    })
-    assert future.status_code == 200
+    with sqlite3.connect(db_path) as conn:
+        conn.executemany("""INSERT INTO review_chains(source_type, source_key, source_note, source_created_at,
+            plan_review_date, created_at, updated_at) VALUES ('standalone_idea', ?, '历史判断', ?, ?, ?, ?)""",
+            [("1", ts, "2020-01-01", ts, ts), ("2", ts, "2099-01-01", ts, ts)])
 
     summary = client.get("/api/nav-summary")
     assert summary.status_code == 200
@@ -1263,14 +1217,6 @@ def test_nav_summary_counts_use_independent_collection_semantics(tmp_path: Path,
     assert removed.status_code == 200
     after_later_done = client.get("/api/nav-summary").get_json()["summary"]
     assert after_later_done["read_later_unread"] == 0
-
-    completed = client.post(f"/api/reviews/{pending_id}/complete", json={
-        "result": "confirmed",
-        "actual_text": "事实",
-        "experience": "经验",
-    })
-    assert completed.status_code == 200
-    assert client.get("/api/nav-summary").get_json()["summary"]["pending_review"] == 0
 
 
 def test_standalone_idea_crud_and_merge(tmp_path: Path, monkeypatch):

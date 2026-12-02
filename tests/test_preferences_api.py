@@ -269,7 +269,7 @@ def test_feed_source_subkey_settings_roundtrip_normalizes_values(tmp_path: Path,
     assert saved["feed"]["hidden_source_subkeys"] == ["reuters/middle-east", "x/macromargin", "bloomberg/tech"]
 
 
-def test_settings_tracked_default_rule_params_roundtrip_and_new_topic_defaults(tmp_path: Path, monkeypatch):
+def test_settings_tracked_default_rule_params_roundtrip(tmp_path: Path, monkeypatch):
     daily_dir = tmp_path / "DailyNews" / "2026年6月"
     daily_dir.mkdir(parents=True)
     db_path = tmp_path / "news_index.sqlite3"
@@ -307,27 +307,7 @@ def test_settings_tracked_default_rule_params_roundtrip_and_new_topic_defaults(t
     saved_file = json.loads(settings_path.read_text(encoding="utf-8"))
     assert saved_file["tracked"]["default_rule_params"]["exclude_penalty"] == 1.6
 
-    created = client.post(
-        "/api/tracked-topics",
-        json={
-            "title": "默认参数测试",
-            "core_terms": ["苹果"],
-            "context_terms": ["财报"],
-            "scope": "important",
-            "active": True,
-        },
-    )
-    assert created.status_code == 200
-    rules = created.get_json()["topic"]["rules"]
-    assert rules["threshold"] == 9
-    assert rules["title_weight"] == 1.8
-    assert rules["note_weight"] == 1.2
-    assert rules["summary_weight"] == 0.9
-    assert rules["content_weight"] == 0.5
-    assert rules["strong_score"] == 1.4
-    assert rules["core_score"] == 1.1
-    assert rules["context_score"] == 0.8
-    assert rules["exclude_penalty"] == 1.6
+    assert client.get("/api/settings").json["tracked"] == saved["tracked"]
 
     reset_res = client.put(
         "/api/settings/tracked-default-rule-params",

@@ -16,4 +16,3 @@ def test_retired_model_routes_are_absent_and_historical_rows_survive_initializat
     with app.runtime.db.connect() as conn:
         assert before == {name: [tuple(row) for row in conn.execute('SELECT * FROM ' + name)] for name in before}
     assert client.get('/api/topics').status_code == 200
-    assert client.get('/api/market-workbench').status_code == 200

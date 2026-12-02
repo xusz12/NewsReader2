@@ -225,14 +225,6 @@ class Service:
                 raise ValueError("配置已更新，请重新打开设置后修改")
         return self.profile()
 
-    def list_threads(self, offset=0):
-        self.ensure()
-        with self.connect() as connection:
-            rows = connection.execute("SELECT * FROM threads ORDER BY updated_at DESC,id LIMIT 51 OFFSET ?", (offset,)).fetchall()
-            active = connection.execute("SELECT * FROM jobs WHERE status IN ('queued','running')").fetchone()
-        return {"threads": [dict(row) for row in rows[:50]], "has_more": len(rows) > 50,
-                "active_job": dict(active) if active else None}
-
     def main_id(self, connection):
         row = connection.execute("SELECT thread_id FROM assistant_main_thread WHERE id=1").fetchone()
         return row[0] if row else None
@@ -716,11 +708,6 @@ def register(app, db_path, settings):
             return jsonify(ok=True, catalog=dsh_models.catalog(refresh=body.get("refresh") is True))
         catalog = pi_models.catalog() if value["runtime"] == "pi" else model_catalogs.safe_catalog(value["codex"])
         return jsonify(ok=True, catalog=catalog)
-
-    @bp.get("/threads")
-    def threads():
-        offset = max(0, int(request.args.get("offset", 0)))
-        return jsonify(ok=True, **service.list_threads(offset))
 
     @bp.get("/threads/<thread_id>")
     def thread(thread_id):

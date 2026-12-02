@@ -11,9 +11,9 @@
 | 本地历史副本 | 删除 38 个名称带 ` 2` 的未跟踪源码、测试和文档。逐个核对原路径 Git 对象，全部与可恢复的提交内容逐字节相同，3 个也与审计基线文件相同。同时清除了由这些文件产生的 28 个孤立 Python 字节码缓存。 |
 | 旧界面 | 从 71 条 CSS 规则中去掉 38 个现行界面不会生成的 CSS 类，包括新闻多选批操作、旧设置卡片、旧笔记输入框、旧思考面板和 Toast。多个选择器共用声明时保留仍在使用的选择器。删除 5 个已无引用的新闻源图标，现行来源徽标由文字生成。移除未调用的 Codex 模型选择渲染方法及多处无用导入。[样式](../static/style.css) · [徽标](../static/ui.js) · [设置](../static/settings-panel.js) |
 | 前端控件复核 | 移除了已无实例的 `DateTimePicker`，以及旧已读按钮、旧停靠模式、手机角标变体和输入框选中态共 7 条样式规则。报告创建使用 `Calendar`，采集记录使用 `DatePicker`，排期时分仍由共享表单控件生成。[日期控件](../static/date-picker.js) · [排期控件](../static/form-controls.js) |
-| 阅读、追踪、市场 | 删除旧排序与计数函数、未调用的市场总览和标签映射、追踪默认规则构造器。仅为旧导入样本重建匹配的入口移到测试夹具。当前规则匹配、历史条目和对外处理器各有具体调用方。[阅读](../nr/reading.py) · [市场](../nr/market.py) · [追踪规则](../nr/tracked_rules.py) · [旧库夹具](../tests/legacy_news_seed.py) |
+| 阅读、追踪、市场 | 首轮清理了未使用的排序与计数函数。本轮移除市场与手动追踪处理器，以及测试夹具里的增量规则匹配。阅读接口继续读取历史标签和想法。[阅读](../nr/reading.py) · [想法](../nr/ideas.py) |
 | 模型、报告和运维 | 删除旧式 Pi 模型文本解析、旧流协议片段解析和 Pi 旧路由的资源探测。仅供测试的原生资源信任检查移入其夹具。也移除了未用的 Codex 登录状态探针、单值访问地址包装、报告索引刷新参数及其失去错误来源的分支。模型过滤测试改走现行目录，历史报告错误仍可显示。SQLite 自定义函数直接使用项目支持的 Python 版本所提供的接口。[模型设置](../nr/preferences.py) · [进程任务](../nr/agent_jobs.py) · [定期报告](../periodic_reports.py) · [数据库连接](../nr/database.py) |
-| 已退出主界面、仍对外可达的功能 | 市场工作台／标签、旧复盘、新闻提醒和手动追踪仍有 HTTP 契约与回归。其中市场笔记、来源快照和条目详情还互相引用。同步新闻对话与新对话也共用归档能力。整组下线涉及 API 和历史数据，若要继续瘦身，先确定支持期限、读取旧资料的替代路径和调用量。[市场](../nr/market.py) · [复盘](../nr/reviews.py) · [新闻提醒](../nr/reminders.py) · [手动追踪](../nr/tracked_topics.py) · [对话归档](../nr/news_chat.py) |
+| 已下线接口 | 2026-12-02 移除五组旧功能的 44 项 HTTP 契约，保留历史 SQLite 记录。当前路由数为 141。[现行清单](../tests/fixtures/backend-routes.txt) · [数据兼容](data-compatibility.md) |
 | 动态入口与保留资产 | 保留浏览器编辑器生成的 `.ProseMirror-selectednode`、运行时拼接的高亮颜色类、HTML 解析器回调、运行时加载的扩展和设计规范明确交付的原始品牌资源。历史正文视图、旧版收藏迁移及会话续接仍支撑现有数据。设置模块将 `DEFAULT_DB_PATH` 明确列为外部 Python 调用方可导入的兼容常量。[编辑器](../frontend/idea-markdown-editor.js) · [品牌规范](brand-assets.md) · [数据兼容](data-compatibility.md) · [版本视图](../news_versions.py) |
 | 采集验收指纹 | 已删除正文模块的两个未用常量、采集和验收脚本各一个未用导入，以及 Reuters 的测试导出。它们涉及的文件参与实站验收指纹。每次推送前用 `npm run check:release` 核对当前代码和仓内验收记录。[指纹算法](../scripts/verify_collection_runtime.py) · [发布检查](../scripts/check_opencli_release.py) |
 
@@ -32,20 +32,19 @@
 
 </details>
 
-### 退出主界面的接口还承担哪些职责
+### 2026-12-02 下线的旧接口
 
-下表按方法和路径组合计数。代码库能确认现行浏览器调用和后端数据依赖。外部客户端的实际流量仍需从用户允许使用的部署记录确认。[接口契约](../tests/fixtures/backend-routes.txt)
+按 HTTP 方法与路径计数，下列 44 项均已注销，原地址返回 404。现行清单由应用工厂的路由表校验。[路由清单](../tests/fixtures/backend-routes.txt) · [契约测试](../tests/test_backend_architecture.py)
 
-| 候选功能 | 接口数 | 退休前要处理的调用或数据 |
+| 旧功能 | 移除数 | 当前入口和历史数据 |
 | --- | ---: | --- |
-| 市场工作台、标签与笔记 | 18 | 兼容详情加载标签及其选项，旧问答上下文读取条目标签，想法可以包含历史市场笔记。入口、读取和历史保存有不同的迁移成本。[详情](../nr/details.py) · [聊天](../nr/news_chat.py) · [想法](../nr/ideas.py) |
-| 旧复盘 | 11 | 默认导航摘要仍返回待复盘数量。链、证据、关联提醒、重新追踪形成的前后继关系都可被既有接口读取。[导航](../nr/reading.py) · [复盘](../nr/reviews.py) |
-| 新闻旧提醒 | 5 | 兼容详情读取与条目有关的提醒，复盘可以建立关联提醒。个人助手的定时提醒有自己的存储、调度及接口。[新闻提醒](../nr/reminders.py) · [助手提醒](../personal_assistant_reminders.py) |
-| 手动追踪 | 8 | 兼容详情会取可选的手动追踪主题。现行自动主题研究使用另一组表、作业和路由。[手动追踪](../nr/tracked_topics.py) · [自动主题](../nr/topics.py) |
-| 旧同步问答与共享归档 | 2 | 现行浏览器问答走异步 Agent 作业。“存为想法”仍直接调用 `POST /api/news/<item_id>/chat/archive`。若退休同步问答，应单独处理 `/chat`。[浏览器归档调用](../static/agent-panel.js) · [处理器](../nr/news_chat.py) |
-| 个人助手会话列表 | 1 | 当前页面打开主会话。旧会话仍可通过 `GET /api/personal-assistant/threads` 分页查看，后端测试覆盖已有数据的读取。[会话查询](../personal_assistant.py) · [兼容测试](../tests/test_personal_assistant.py) |
+| 市场工作台、标签与趋势笔记 | 18 | 想法页的「全部」与「独立想法」可搜索并只读打开历史趋势笔记，保留标签、方向、正文和日期。[想法](../nr/ideas.py) |
+| 判断复盘链 | 11 | SQLite 保留判断版本、进展、证据和前后继关系，默认导航摘要仍能统计历史待复盘数。[表结构](../schema.sql) · [导航摘要](../nr/reading.py) |
+| 新闻单篇提醒 | 5 | 新闻详情的兼容响应仍可读取历史提醒。定时提醒由个人助手独立管理与执行。[个人助手](personal-assistant.md) |
+| 关键词手动追踪 | 8 | 自动主题研究使用 `/api/topics`。旧追踪表保留原记录，独立的 `PUT /api/settings/tracked-default-rule-params` 继续保存兼容设置。[主题研究](../nr/topics.py) |
+| 同步文章问答、助手多会话列表 | 2 | 文章问答使用异步 Agent 任务，`POST /api/news/<item_id>/chat/archive` 继续归档。个人助手通过 `GET /api/personal-assistant/threads/main` 读取主线，旧通知仍可按会话 ID 打开历史消息。[归档](../nr/news_chat.py) · [助手](../personal_assistant.py) |
 
-在合成库打开一篇普通新闻，`GET /api/news/<item_id>/detail` 在新闻库执行 27 条 SQL，其中 4 条读取市场标签、手动追踪选项或旧提醒。若继续优化阅读详情，可先为现行阅读器按所需字段取数，维持旧客户端的默认响应，再实测每次打开与后台刷新的成本。[详情查询](../nr/details.py)
+升级复核使用旧版本创建的测试库，包含相互关联的趋势笔记、复盘证据、提醒、手动追踪和助手消息。新版本连续初始化两次后，19 张表的记录逐行一致。想法、新闻详情的两种视图、导航、新闻搜索、助手主线和指定历史会话共 7 个读取请求，返回内容也与升级前一致。
 
 ## 已实施的性能改动
 
@@ -151,8 +150,6 @@ stateDiagram-v2
 | 新闻匹配与里程碑消费 · 主库 | 每条新闻、每个主题分别待检 → 领取 → 匹配或未匹配 → 匹配结果待消费／已消费。里程碑另领任务、可退避重试，归档或修订阻止旧任务提交。 | [匹配与里程碑队列](../topic_tracking.py) · [进度投影](../task_progress.py) |
 | 主题时间线精简 · 主库 | 生出 `preview` → `discarded` 或 `applied`。符合条件的最近已应用版本可转 `restored`。预览和旧版本带修订号，成功精简后生效的冷却时间保存在库中。 | [预览与版本操作](../topic_tracking.py) |
 | 主题新闻的“新”、未读与跨主题归属 · 主库／浏览器 | 新匹配 → 用户可见停留 → 将这次快照捕获的未读 ID 写入全局已浏览，再按观察时刻确认主题进展。后来匹配的新闻保留，新进展与全局已浏览使用独立凭据。同一条新闻可属于多个主题。 | [主题状态与详情](../topic_tracking.py) · [主题面板](../static/topic-panel.js) |
-| 旧手动追踪 · 主库 | 符合规则或手动加入 → 可见、隐藏或恢复。更改追踪规则可重新回填。保留手工加入／隐藏意图与匹配来源，防止回填覆盖用户操作。 | [追踪接口](../nr/tracked_topics.py) · [规则](../nr/tracked_rules.py) |
-| 旧复盘、提醒、市场标签 · 主库 | 复盘日期使活动链从进行中转为待复盘，可继续观察、完成或新开后继链。关联新闻提醒在 `active / done / dismissed` 之间按操作变动。市场标签有合并、删除与置顶，影响已有新闻和市场笔记。 | [复盘与后继](../nr/reviews.py) · [提醒](../nr/reminders.py) · [市场标签](../nr/market.py) |
 
 ### 积压总结与定期报告
 
@@ -225,7 +222,9 @@ stateDiagram-v2
 
 ## 验证记录
 
-本轮在按锁文件离线安装依赖的干净副本中跑完全部 2,279 项 Python 测试。108 项 Node 单元测试、369 项采集适配器测试和 OpenCLI 发布记录校验均通过。浏览器回归两轮分别通过 246 项和 33 项，合计覆盖 259 个不同用例，包括各阅读主题、手机布局、搜索批量标读和来源删除。[阅读卡片](../tests/ui/card-actions.spec.js) · [批量标读](../tests/ui/mark-all-read.spec.js) · [旧库迁移](../tests/test_data_compatibility.py)
+2026-12-02 下线旧接口后，按锁文件离线安装依赖的副本通过全部 2,196 项 Python 测试。106 项 Node 单元测试、369 项采集适配器测试和 74 个不同的浏览器用例均通过。浏览器覆盖手机与桌面上的历史趋势笔记、想法编辑、问答归档和助手提醒。[历史趋势笔记](../tests/ui/ideas-workbench.spec.js) · [问答归档](../tests/ui/agent-archive.spec.js)
+
+下线前一轮回归在按锁文件离线安装依赖的干净副本中跑完当时全部 2,279 项 Python 测试。108 项 Node 单元测试、369 项采集适配器测试和 OpenCLI 发布记录校验均通过。浏览器回归两轮分别通过 246 项和 33 项，合计覆盖 259 个不同用例，包括各阅读主题、手机布局、搜索批量标读和来源删除。[阅读卡片](../tests/ui/card-actions.spec.js) · [批量标读](../tests/ui/mark-all-read.spec.js) · [旧库迁移](../tests/test_data_compatibility.py)
 
 本轮四个任务包之前，`57cec78` 通过了当时全部 2,267 项 Python 测试。缺少 `cryptography` 的 Python 同样能收集全部测试，单独运行 HTTPS 握手组时跳过 3 项，安装该库后 3 项均通过。前端删减后运行 68 项浏览器回归，随后针对轮询、阅读、分类、任务进度和上游错误的 94 项浏览器回归也全部通过。[HTTPS 回归](../tests/test_https_client.py) · [阅读查询回归](../tests/test_reading_queries.py) · [采集实站记录](../collection/opencli-release.json)
 

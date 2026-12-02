@@ -114,8 +114,9 @@ def configure_personal_fixture():
         with service.connect() as conn:
             conn.execute("UPDATE jobs SET stop_requested=1 WHERE status IN ('queued','running')")
         until = time.monotonic() + 3
-        while service.list_threads()["active_job"] and time.monotonic() < until:
-            time.sleep(.02)
+        with service.connect() as conn:
+            while conn.execute("SELECT 1 FROM jobs WHERE status IN ('queued','running')").fetchone() and time.monotonic() < until:
+                time.sleep(.02)
         import shutil
         shutil.rmtree(service.root)
         service.initialized = False
@@ -201,6 +202,9 @@ module.runtime.chat.run_pi_chat_archive = fixture_archive
 news_chat.run_codex_chat_archive = fixture_archive
 fixtures = json.loads((ROOT / 'tests/ui/articles.json').read_text())
 with module.runtime.db.connect() as conn:
+    conn.execute("""INSERT INTO market_trend_notes(id, date_key, tag, direction, note, created_at, updated_at)
+        VALUES (73, '2026-06-01', '历史板块', 'bearish', ?, '2026-06-01', '2026-06-02')""",
+        ("观察库存变化。\n\nhttps://example.test/" + "evidence" * 30,))
     for index in range(65):
         item = fixtures[index % len(fixtures)]
         ident = f'ui-{index:03}'

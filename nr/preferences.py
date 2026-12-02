@@ -34,7 +34,7 @@ from feed_sources import (
     visible_news_sql,
 )
 from llm_client import resolve_translation_default_model
-from nr import configuration, tracked_rules
+from nr import configuration
 from https_client import urlopen
 from secret_store import SecretStoreError, delete_secret, has_secret, read_secret, write_secret
 from settings import (
@@ -866,7 +866,7 @@ def register(app, db, jobs, preferences, store, worker):
             return jsonify({"ok": False, "error": "invalid_default_rule_params"}), 400
         with jobs.report_lock:
             settings = configuration.current_runtime_settings()
-            settings["tracked"]["default_rule_params"] = tracked_rules.tracked_default_rule_params(params)
+            settings["tracked"]["default_rule_params"] = configuration.tracked_default_rule_params(params)
             save_app_settings(settings)
         return jsonify({"ok": True, **preferences.serialize_runtime_settings()})
 

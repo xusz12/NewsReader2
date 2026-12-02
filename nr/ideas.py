@@ -76,7 +76,7 @@ def load_idea_rows(conn: sqlite3.Connection, idea_type: str, sort_order: str, se
             item["date_label"] = date_label
             ideas.append(item)
 
-    if idea_type in ("all", "trend"):
+    if idea_type in ("all", "trend", "unlinked"):
         trend_rows = conn.execute(
             f"""
             SELECT mtn.id,
@@ -123,7 +123,7 @@ def load_idea_rows(conn: sqlite3.Connection, idea_type: str, sort_order: str, se
                 }
             )
 
-    if idea_type in ("all", "standalone"):
+    if idea_type in ("all", "standalone", "unlinked"):
         standalone_rows = conn.execute(
             f"""
             SELECT id, title, note, created_at, updated_at
@@ -141,70 +141,6 @@ def load_idea_rows(conn: sqlite3.Connection, idea_type: str, sort_order: str, se
         reverse=reverse,
     )
     return ideas
-
-
-def load_notes_map(conn: sqlite3.Connection, urls: list[str]) -> dict[str, dict]:
-    if not urls:
-        return {}
-    uniq_urls = [u for u in dict.fromkeys(urls) if u]
-    if not uniq_urls:
-        return {}
-    placeholders = ",".join(["?"] * len(uniq_urls))
-    rows = conn.execute(
-        f"""
-        SELECT url, note, created_at, updated_at
-        FROM article_notes
-        WHERE url IN ({placeholders})
-        """,
-        uniq_urls,
-    ).fetchall()
-    return {r["url"]: dict(r) for r in rows}
-
-
-def load_trend_notes_map(
-    conn: sqlite3.Connection,
-    keys: list[tuple[str, str, str]],
-) -> dict[tuple[str, str, str], list[dict]]:
-    if not keys:
-        return {}
-    uniq_keys = list(dict.fromkeys(keys))
-    placeholders = ",".join(["(?, ?, ?)"] * len(uniq_keys))
-    args: list[str] = []
-    for date_key, tag_key, direction in uniq_keys:
-        args.extend([date_key, tag_key, direction])
-    rows = conn.execute(
-        f"""
-        SELECT mtn.id,
-               mtn.date_key,
-               mtn.tag,
-               mtn.direction,
-               mtn.note,
-               mtn.created_at,
-               mtn.updated_at,
-               mtd.display_name
-        FROM market_trend_notes mtn
-        LEFT JOIN market_tag_definitions mtd ON mtd.key = mtn.tag
-        WHERE (mtn.date_key, mtn.tag, mtn.direction) IN ({placeholders})
-        ORDER BY mtn.updated_at DESC, mtn.id DESC
-        """,
-        args,
-    ).fetchall()
-    mapped: dict[tuple[str, str, str], list[dict]] = {}
-    for r in rows:
-        key = (r["date_key"], r["tag"], r["direction"])
-        mapped.setdefault(key, []).append(
-            {
-                "id": r["id"],
-                "date_key": r["date_key"],
-                "tag_key": r["tag"],
-                "tag": r["display_name"] or r["tag"],
-                "direction": r["direction"],
-                "note": r["note"],
-                "created_at": r["created_at"],
-                "updated_at": r["updated_at"],
-            }
-        )
-    return mapped
 
 
 STANDALONE_IDEA_MAX_LEN = 5000

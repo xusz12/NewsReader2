@@ -497,15 +497,6 @@ def test_bloomberg_video_pages_are_hidden_server_side_without_deleting_history(t
     assert bloomberg["count"] == 12
     assert client.get("/api/nav-summary").get_json()["summary"]["feed_unread"] == 12
 
-    trend = client.get(
-        "/api/market-trends/detail?date=2026-08-20&tag=video-filter-test&direction=bullish"
-    ).get_json()
-    assert trend["total"] == 1
-    assert trend["items"][0]["url"] == normal_url
-    workbench = client.get("/api/market-workbench?tag=video-filter-test&per=20").get_json()
-    assert workbench["total"] == 1
-    assert workbench["items"][0]["url"] == normal_url
-
     for url in video_urls:
         assert client.get(f"/api/news/{ids_by_url[url]}/detail").status_code == 404
     assert client.get(f"/api/news/{ids_by_url[normal_url]}/detail").status_code == 200

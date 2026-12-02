@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import sqlite3
 from contextlib import closing
+from datetime import date
 
 from flask import jsonify, request
 
@@ -11,7 +12,7 @@ import news_collection
 import news_query
 import topic_tracking
 from feed_sources import derive_source_key, source_label_for_key, visible_news_sql
-from nr import configuration, ideas, reader_items, reviews
+from nr import configuration, ideas, reader_items
 
 
 FEED_NEWS_ORDER_BY_SQL = """
@@ -19,7 +20,7 @@ COALESCE(NULLIF(items.date, ''), substr(items.published_at, 1, 10)) ASC,
 items.published_at ASC,
 items.id ASC
 """
-IDEA_TYPE_FILTERS = {"all", "article", "trend", "standalone"}
+IDEA_TYPE_FILTERS = {"all", "article", "trend", "standalone", "unlinked"}
 
 
 def news_sort_ascending(collection: str, read_filter: str, sort_order: str = "default") -> bool:
@@ -111,7 +112,7 @@ def count_pending_review_chains(conn: sqlite3.Connection) -> int:
         FROM review_chains
         WHERE status = 'active' AND plan_review_date <= ?
         """,
-        (reviews._today_str(),),
+        (date.today().isoformat(),),
     ).fetchone()
     return int((row["c"] if row else 0) or 0)
 
