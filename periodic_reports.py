@@ -908,7 +908,7 @@ class Service:
         period = "CASE WHEN kind IN ('weekly','monthly','custom') THEN period_start ELSE period_end END"
         group_key = f"substr({period},1,{group_length})"
         with closing(self.connect()) as conn:
-            meta = conn.execute("SELECT * FROM periodic_report_meta WHERE singleton=1").fetchone()
+            meta = conn.execute("SELECT database_token,activated_at FROM periodic_report_meta WHERE singleton=1").fetchone()
             control = schedule_control(conn)
             groups = [dict(row) for row in conn.execute(f"""SELECT {group_key} AS key, COUNT(*) AS count,
                 SUM(status IN ('pending','running')) AS active_count FROM periodic_reports
@@ -918,7 +918,11 @@ class Service:
                 clause += f" AND {group_key}=?"
                 params.append(group)
             total = conn.execute(f"SELECT COUNT(*) FROM periodic_reports WHERE {clause}", params).fetchone()[0]
-            rows = conn.execute(f"SELECT * FROM periodic_reports WHERE {clause} ORDER BY {period} DESC,created_at DESC,id DESC LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
+            rows = conn.execute(f"""SELECT id,edition_key,kind,title,period_start,period_end,scheduled_at,
+                status,error,created_at,updated_at,progress_json,started_at,source_count,result_json,model_label,
+                snapshot_id,snapshot_captured_at,generation_seconds,read_completed_at,attempts,next_attempt
+                FROM periodic_reports WHERE {clause}
+                ORDER BY {period} DESC,created_at DESC,id DESC LIMIT ? OFFSET ?""", (*params, limit, offset)).fetchall()
         calendar = calendar_data()
         schedule = report_schedule.Schedule(self.settings())
         upcoming = []

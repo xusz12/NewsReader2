@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from contextlib import closing
 
 import periodic_reports as pr
@@ -50,3 +51,22 @@ def test_migration_uses_saved_counts_or_retained_material_without_guessing(servi
         pr.initialize(conn)
         counts = dict(conn.execute('SELECT id,source_count FROM periodic_reports'))
     assert counts == {known: 1, measured: 9, unknown: None, empty: 0}
+
+
+def test_listing_returns_existing_fields_without_reading_material_or_configuration(service, db, monkeypatch):
+    create(service)
+    assert service.run_one()
+    create(service)
+    expected = {row["id"]: pr.serialize(row) for row in rows(db)}
+    def connect():
+        conn = db()
+        def authorize(action, table, column, database, trigger):
+            if action == sqlite3.SQLITE_READ and table == "periodic_reports" and column in {
+                    "snapshot_json", "monthly_snapshot_json", "config_json", "lease"}:
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+        conn.set_authorizer(authorize)
+        return conn
+    monkeypatch.setattr(service, "connect", connect)
+    result = service.listing("daily")
+    assert {row["id"]: row for row in result["items"]} == expected
