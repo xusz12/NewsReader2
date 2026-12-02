@@ -107,24 +107,22 @@ def test_sync_strict_failure_and_redaction(tmp_path, monkeypatch, mode, error):
     fake_codex(tmp_path, monkeypatch)
     monkeypatch.setenv('CODEX_TEST_MODE',mode)
     with pytest.raises(RuntimeError) as raised:
-        codex.run_once(CONFIG, 'private prompt', timeout=4)
+        codex.run_archive(CONFIG, 'private prompt', timeout=4)
     assert str(raised.value)==error
     assert 'DO_NOT_EXPOSE' not in str(raised.value)
 
 
 @pytest.mark.parametrize('mode', ['success', 'diagnostics_success'])
-def test_sync_success_and_independent_ephemeral_archive(tmp_path, monkeypatch, mode):
-    log=fake_codex(tmp_path, monkeypatch)
+def test_sync_archives_start_independent_turns(tmp_path, monkeypatch, mode):
+    log = fake_codex(tmp_path, monkeypatch)
     monkeypatch.setenv('CODEX_TEST_MODE', mode)
-    answer,thread=codex.run_once(CONFIG,'private prompt')
-    assert answer=='有效最终结论' and thread==THREAD
-    answer2,thread2=codex.run_once(CONFIG,'follow up',thread_id=thread)
-    codex.run_once(CONFIG,'archive',ephemeral=True)
-    rows=[json.loads(line) for line in log.read_text().splitlines()]
-    assert not rows[0]['resume'] and rows[1]['resume'] == THREAD
-    assert rows[2]['task'] == 'material_summary' and not rows[2]['resume']
-    assert rows[0]['prompt']=='private prompt' and 'private prompt' not in rows[0]['args']
-    assert (answer2,thread2)==(answer,thread)
+    for prompt in ('private prompt', 'second archive'):
+        assert codex.run_archive(CONFIG, prompt) == ('有效最终结论', THREAD)
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [row['prompt'] for row in rows] == ['private prompt', 'second archive']
+    for row in rows:
+        assert row['task'] == 'chat_archive' and not row['resume']
+        assert row['prompt'] not in row['args']
 
 
 def test_state_mapping_is_private_atomic_and_runtime_isolated(tmp_path):
@@ -337,7 +335,7 @@ def test_sync_timeout_reaps_process_group(tmp_path, monkeypatch):
     monkeypatch.setenv('CODEX_TEST_MODE', 'hang')
     start = time.monotonic()
     with pytest.raises(RuntimeError, match='codex_timeout'):
-        codex.run_once(CONFIG, 'request', timeout=0.3)
+        codex.run_archive(CONFIG, 'request', timeout=0.3)
     assert time.monotonic() - start < 5
 
 
@@ -434,14 +432,14 @@ def test_sync_diagnostics_do_not_bypass_terminal_and_exit_checks(tmp_path, monke
     fake_codex(tmp_path, monkeypatch)
     monkeypatch.setenv('CODEX_TEST_MODE', 'diagnostics_' + mode)
     with pytest.raises(RuntimeError, match='^' + error + '$'):
-        codex.run_once(CONFIG, 'request', timeout=4)
+        codex.run_archive(CONFIG, 'request', timeout=4)
 
 
 @pytest.mark.parametrize('mode', ['custom_provider', 'probe_unknown'])
 def test_custom_provider_runs_without_login_probe(tmp_path, monkeypatch, mode):
     log = fake_codex(tmp_path, monkeypatch)
     monkeypatch.setenv('CODEX_TEST_MODE', mode)
-    answer, native_id = codex.run_once(CONFIG, 'hello')
+    answer, native_id = codex.run_archive(CONFIG, 'hello')
     assert answer == '有效最终结论' and native_id == THREAD
     invocation = json.loads(log.read_text().splitlines()[0])
     assert not any(arg.startswith('model_provider=') for arg in invocation['args'])
@@ -483,7 +481,7 @@ def test_run_does_not_call_login_status(tmp_path, monkeypatch):
             pytest.fail('News execution probed login status')
         return original(args, **kwargs)
     monkeypatch.setattr(codex.subprocess, 'run', run)
-    assert codex.run_once(CONFIG, 'hello')[0] == '有效最终结论'
+    assert codex.run_archive(CONFIG, 'hello')[0] == '有效最终结论'
 
 
 @pytest.mark.parametrize('mode', ['custom_provider', 'probe_unknown'])

@@ -1,4 +1,4 @@
-export const jobErrors = {
+const jobErrors = {
   topic_search_required: "未完成联网检索，请检查 Agent 的搜索能力后重试。",
   topic_interrupted: "上次整理中断，可以重试。",
   topic_invalid_result: "整理结果不完整，请重试。",

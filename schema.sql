@@ -213,11 +213,6 @@ CREATE TABLE IF NOT EXISTS market_tag_definitions (
   updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS market_tag_deleted_keys (
-  key TEXT PRIMARY KEY,
-  deleted_at TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS market_trend_notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   date_key TEXT NOT NULL,
@@ -226,34 +221,6 @@ CREATE TABLE IF NOT EXISTS market_trend_notes (
   note TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS market_tag_summaries (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tag_key TEXT NOT NULL,
-  range_days INTEGER NOT NULL,
-  source_hash TEXT NOT NULL DEFAULT '',
-  summary_text TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'success',
-  error TEXT,
-  model TEXT,
-  raw_json TEXT NOT NULL DEFAULT '{}',
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  UNIQUE(tag_key, range_days)
-);
-
-CREATE INDEX IF NOT EXISTS idx_market_tag_summaries_tag_range
-ON market_tag_summaries(tag_key, range_days);
-
-CREATE TABLE IF NOT EXISTS market_pinned_notes (
-  scope TEXT NOT NULL,
-  tag_key TEXT NOT NULL DEFAULT '',
-  note TEXT NOT NULL DEFAULT '',
-  collapsed INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  PRIMARY KEY (scope, tag_key)
 );
 
 CREATE TABLE IF NOT EXISTS news_reminders (
@@ -314,24 +281,6 @@ ON tracked_topic_items(topic_id, hidden_at, updated_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_tracked_topic_items_item_id
 ON tracked_topic_items(item_id);
-
-CREATE TABLE IF NOT EXISTS tracked_topic_daily_summaries (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  topic_id INTEGER NOT NULL,
-  date TEXT NOT NULL,
-  item_ids_hash TEXT NOT NULL DEFAULT '',
-  summary_text TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'success',
-  error TEXT,
-  model TEXT,
-  raw_json TEXT NOT NULL DEFAULT '{}',
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  UNIQUE(topic_id, date)
-);
-
-CREATE INDEX IF NOT EXISTS idx_tracked_topic_daily_summaries_topic_date
-ON tracked_topic_daily_summaries(topic_id, date DESC);
 
 
 CREATE TABLE IF NOT EXISTS media_cache (
@@ -397,9 +346,6 @@ CREATE TABLE IF NOT EXISTS review_versions (
   created_at TEXT NOT NULL,
   UNIQUE(chain_id, version_no)
 );
-
-CREATE INDEX IF NOT EXISTS idx_review_versions_chain
-ON review_versions(chain_id, version_no);
 
 CREATE TABLE IF NOT EXISTS review_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

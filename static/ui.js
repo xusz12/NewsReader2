@@ -247,7 +247,7 @@ export function sourceBadge(key) {
   const symbol = Object.hasOwn(symbols, key) ? symbols[key] : initial || "N";
   return `<span aria-hidden="true" class="source-icon-badge ${key === "x" ? "twitter" : escapeHTML(key)}">${escapeHTML(symbol)}</span>`;
 }
-export function inlineMarkdown(text) {
+function inlineMarkdown(text) {
   return escapeHTML(text)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")

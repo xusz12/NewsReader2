@@ -20,7 +20,7 @@ function browserSupport() {
   return "";
 }
 
-export function notificationTarget(value) {
+function notificationTarget(value) {
   let url;
   try { url = new URL(value, location.origin); } catch { return null; }
   if (url.origin !== location.origin || url.pathname !== "/") return null;

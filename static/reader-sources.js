@@ -7,7 +7,7 @@ export function sourceURL(value) {
   } catch { return ""; }
 }
 
-export function sourceActionAttributes(item, flag, cardAction) {
+function sourceActionAttributes(item, flag, cardAction) {
   const action = cardAction(item, flag);
   return {class: `${action.className} card-action-btn--icon card-action-btn--plain`,
     title: action.title, "aria-label": action.title,

@@ -15,7 +15,7 @@ function requestUUID() {
 export function visibilityText(scope) {
   return `新闻流可见未读 ${count(scope.feed_visible_unread_count ?? scope.locked_count)} 条；总结候选未读 ${count(scope.locked_count)} 条，其中含已关闭信源 ${count(scope.hidden_source_unread_count)} 条。关闭信源仍参与总结候选及成功后标读；Bloomberg 视频不在本次范围。`;
 }
-export function scopeText(scope) {
+function scopeText(scope) {
   const excluded = scope.excluded_by || {};
   return `${visibilityText(scope)}\n纳入总结 ${count(scope.summarized_count)} 条；另有 ${count(scope.excluded_count)} 条不进入总结，但成功后也将标为已读。成功后标读共 ${count(scope.locked_count)} 条。\n排除原因：日期 ${count(excluded.date)}、条数 ${count(excluded.count)}、输入大小 ${count(excluded.size)}。\n日期缺失或无效 ${count(scope.undated_count)} 条，其中纳入 ${count(scope.undated_summarized)} 条。`;
 }

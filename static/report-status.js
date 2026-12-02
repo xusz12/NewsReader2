@@ -48,7 +48,7 @@ export const failureText = report => errors[report.error] || "生成暂未完成
 export const statusText = report => report.status === "pending" && report.error ? "等待重试" : statusLabels[report.status];
 export const reportError = error => errors[error?.code || error?.message] || errorText(error);
 export const originText = report => report.is_manual ? " · 手动生成" : report.is_preview ? " · 试生成" : "";
-export const progressStages = {waiting_material:"等待新闻快照", reusing_material:"复用新闻快照", indexing:"读取新闻快照", capturing:"读取时间范围内新闻", preparing:"准备模型与材料",
+const progressStages = {waiting_material:"等待新闻快照", reusing_material:"复用新闻快照", indexing:"读取新闻快照", capturing:"读取时间范围内新闻", preparing:"准备模型与材料",
   selecting:"分批筛选新闻", merging:"归并候选新闻", checking_material:"校验候选新闻", repairing_material:"修正候选新闻",
   reading:"整理全期新闻", delegating:"协作整理与写作", planning:"统筹主题与跨日进展", drafting:"编写报告章节", reviewing:"复核报告全文",
   writing:"编写报告", validating:"校验内容与来源", repairing:"修正报告", saving:"保存报告", done:"已完成"};

@@ -63,7 +63,7 @@ export function normalizeShortcuts(value) {
   return { show_bar: value?.show_bar !== false, bindings };
 }
 
-export class KeyboardShortcuts {
+class KeyboardShortcuts {
   constructor() {
     this.value = this.read();
     this.render();

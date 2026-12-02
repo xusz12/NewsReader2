@@ -78,15 +78,11 @@ def run_archive(config: dict, prompt: str, *, timeout=300, max_length=300) -> tu
         state_dir = Path(directory)
         request = oar_request(config, prompt, state_dir=state_dir)
         request.update(task="chat_archive", web_search="disabled", archive_max_length=max_length)
-        return _run_oar(request, state_dir, timeout)
-
-
-def _run_oar(request: dict, state_dir: Path, timeout: int, thread_id="") -> tuple[str, str]:
-    parser = OarEventParser(thread_id)
-    result = oar_client.run_result(oar_client.bridge_command(state_dir.name), request, oar_environment(), timeout,
-        parser=parser.parse, errors=ERROR_MESSAGES, timeout_error="codex_timeout", protocol_error="codex_protocol_error",
-        failure_error="codex_turn_failed")
-    return result["answer"], parser.thread_id
+        parser = OarEventParser()
+        result = oar_client.run_result(oar_client.bridge_command(state_dir.name), request, oar_environment(), timeout,
+            parser=parser.parse, errors=ERROR_MESSAGES, timeout_error="codex_timeout", protocol_error="codex_protocol_error",
+            failure_error="codex_turn_failed")
+        return result["answer"], parser.thread_id
 
 
 def normalize_config(value: object) -> dict:
@@ -221,16 +217,3 @@ def write_thread(state_dir: Path, config: dict, thread_id: str) -> None:
         os.replace(temp, state_dir / "codex-session.json")
     finally:
         temp.unlink(missing_ok=True)
-
-
-def run_once(config, prompt, *, thread_id="", timeout=90, ephemeral=False):
-    require_ready()
-    if ephemeral and thread_id:
-        raise RuntimeError("codex_session_invalid")
-    with tempfile.TemporaryDirectory(prefix="newsreader-codex-once-") as directory:
-        state = Path(directory)
-        request = oar_request(config, prompt, state_dir=state, thread_id=thread_id,
-                              cwd=state if ephemeral else ROOT)
-        if ephemeral:
-            request.update(task="material_summary", web_search="disabled")
-        return _run_oar(request, state, timeout, thread_id)

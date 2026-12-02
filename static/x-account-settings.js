@@ -1,7 +1,7 @@
 import { $, escapeHTML as e, api, toast, errorText, busy, formatBytes } from './ui.js';
 import { confirmAction } from './confirm-dialog.js';
 
-export function normalizeXHandle(value) {
+function normalizeXHandle(value) {
   let handle = value.trim();
   if (/^(https?:\/\/)?(www\.)?(x\.com|twitter\.com)\//i.test(handle)) {
     const url = new URL(handle.includes('://') ? handle : 'https://' + handle);
