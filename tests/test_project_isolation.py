@@ -18,6 +18,8 @@ def test_keychain_operations_use_independent_account(monkeypatch):
         calls.append(args)
         return SimpleNamespace(returncode=0, stdout="test-secret")
 
+    monkeypatch.delenv("NEWS_READER_KEYCHAIN_ACCOUNT", raising=False)
+    monkeypatch.setattr(secret_store, "_cache", {})
     monkeypatch.setattr(secret_store, "_run_security", security)
     assert secret_store.has_secret("DEEPSEEK_API_KEY")
     assert secret_store.read_secret("DEEPSEEK_API_KEY") == "test-secret"
