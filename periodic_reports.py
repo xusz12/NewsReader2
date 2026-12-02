@@ -675,6 +675,11 @@ class Service:
 
     def claim(self):
         with closing(self.connect()) as conn:
+            current = time.time()
+            if not conn.execute("""SELECT 1 FROM periodic_reports WHERE
+                (status='running' AND lease_until<?) OR (status='pending' AND next_attempt<=?) LIMIT 1""",
+                                (current, current)).fetchone():
+                return None
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("""UPDATE periodic_reports SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'pending' END,
                 lease=NULL,lease_until=NULL,error='report_interrupted',

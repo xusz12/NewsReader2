@@ -196,20 +196,44 @@ def enqueue_checks(conn):
 
 class MatchQueue:
     """Called by the existing Jev worker, sharing its concurrency/rate limit."""
-    def claim(self, conn, item_id=None):
-        ts = time.time()
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute("""UPDATE topic_checks SET status='failed',last_error='topic_interrupted'
-                WHERE status='running' AND lease_until<? AND attempts>=4""", (ts,))
-            candidate = conn.execute("""SELECT c.item_id FROM topic_checks c
+    milestone_scope = """ FROM topic_jobs j JOIN event_topics t ON t.id=j.topic_id
+        WHERE j.kind='milestone' AND t.status='ready' AND t.archived_at IS NULL AND j.revision=t.revision
+        AND j.attempts<4 AND ((j.status='pending' AND j.next_attempt_at<=?) OR
+            (j.status='running' AND j.lease_until<=?))"""
+
+    @staticmethod
+    def matching_scope(item_id):
+        return """ FROM topic_checks c
                 JOIN event_topics t ON t.id=c.topic_id JOIN items i ON i.id=c.item_id
                 WHERE t.status='ready' AND t.archived_at IS NULL AND c.revision=t.revision AND c.attempts<4
                 AND ((c.status='pending' AND c.next_attempt_at<=?) OR (c.status='running' AND c.lease_until<=?))
                 """ + (" AND c.item_id=?" if item_id else """ AND NOT EXISTS
                     (SELECT 1 FROM item_classifications n WHERE n.item_id=c.item_id
-                     AND n.status='running' AND n.lease_until>?)""") +
-                " ORDER BY c.seq LIMIT 1", (ts, ts, item_id or ts)).fetchone()
+                     AND n.status='running' AND n.lease_until>?)""")
+
+    def matching_due(self, conn, ts, item_id=None):
+        return (conn.execute("SELECT 1" + self.matching_scope(item_id) + " LIMIT 1", (ts, ts, item_id or ts)).fetchone()
+                or conn.execute("""SELECT 1 FROM topic_checks WHERE status='running' AND lease_until<?
+                    AND attempts>=4 LIMIT 1""", (ts,)).fetchone())
+
+    def milestone_due(self, conn, ts):
+        return (conn.execute("SELECT 1" + self.milestone_scope + " LIMIT 1", (ts, ts)).fetchone()
+                or conn.execute("""SELECT 1 FROM topic_jobs WHERE kind='milestone' AND status='running'
+                    AND lease_until<? AND attempts>=4 LIMIT 1""", (ts,)).fetchone())
+
+    def has_work(self, conn, ts):
+        return bool(self.matching_due(conn, ts) or self.milestone_due(conn, ts))
+
+    def claim(self, conn, item_id=None):
+        ts = time.time()
+        if not self.matching_due(conn, ts, item_id):
+            return None
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("""UPDATE topic_checks SET status='failed',last_error='topic_interrupted'
+                WHERE status='running' AND lease_until<? AND attempts>=4""", (ts,))
+            candidate = conn.execute("SELECT c.item_id" + self.matching_scope(item_id) + " ORDER BY c.seq LIMIT 1",
+                                     (ts, ts, item_id or ts)).fetchone()
             if candidate is None:
                 return None
             rows = conn.execute("""SELECT c.*,t.definition,t.include_scope,t.exclude_scope,t.name
@@ -257,14 +281,13 @@ class MatchQueue:
 
     def claim_milestone(self, conn):
         ts = time.time()
+        if not self.milestone_due(conn, ts):
+            return None
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("""UPDATE topic_jobs SET status='failed',error='topic_interrupted',updated_at=?
                 WHERE kind='milestone' AND status='running' AND lease_until<? AND attempts>=4""", (now(),ts))
-            row = conn.execute("""SELECT j.* FROM topic_jobs j JOIN event_topics t ON t.id=j.topic_id
-                WHERE j.kind='milestone' AND t.status='ready' AND t.archived_at IS NULL AND j.revision=t.revision
-                AND j.attempts<4 AND ((j.status='pending' AND j.next_attempt_at<=?) OR
-                    (j.status='running' AND j.lease_until<=?)) ORDER BY j.rowid LIMIT 1""", (ts,ts)).fetchone()
+            row = conn.execute("SELECT j.*" + self.milestone_scope + " ORDER BY j.rowid LIMIT 1", (ts, ts)).fetchone()
             if row is None:
                 return None
             job = dict(row)
@@ -817,18 +840,25 @@ class Service:
                     "has_more": offset+len(items)<total, "job": self.public_job(jobs),
                     "matching": checks, "unread_ids": unread_ids, "observed_at": observed_at, "refinement": self.refinement_view(conn, topic)}
 
-    def schedule_milestones(self, conn):
-        rows = conn.execute("""SELECT t.id,t.revision FROM event_topics t WHERE t.status='ready' AND t.archived_at IS NULL
+    milestone_topics = """ FROM event_topics t WHERE t.status='ready' AND t.archived_at IS NULL
             AND EXISTS(SELECT 1 FROM topic_checks c WHERE c.topic_id=t.id AND c.status='done'
                 AND c.matched=1 AND c.processed=0 AND c.updated_at<?)
             AND NOT EXISTS(SELECT 1 FROM topic_jobs j WHERE j.topic_id=t.id
-                AND j.status IN ('pending','running','failed'))""", (time.time()-3,)).fetchall()
+                AND j.status IN ('pending','running','failed'))"""
+
+    def schedule_milestones(self, conn):
+        rows = conn.execute("SELECT t.id,t.revision" + self.milestone_topics, (time.time()-3,)).fetchall()
         for topic in rows:
             conn.execute("""INSERT INTO topic_jobs(id,topic_id,kind,status,revision,config_json,created_at,updated_at)
                 VALUES (?,?,'milestone','pending',?,'{}',?,?)""", (uuid.uuid4().hex,topic["id"],topic["revision"],now(),now()))
 
     def process_one(self):
         with closing(self.connect()) as conn:
+            ts = time.time()
+            research = conn.execute("""SELECT 1 FROM topic_jobs WHERE kind IN (?,?,?,?)
+                AND (status='pending' OR (status='running' AND lease_until<?)) LIMIT 1""", (*RESEARCH_JOB_KINDS, ts)).fetchone()
+            if not research and not conn.execute("SELECT 1" + self.milestone_topics + " LIMIT 1", (ts - 3,)).fetchone():
+                return False
             with conn:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute("""UPDATE topic_jobs SET status='failed',error='topic_interrupted',updated_at=?

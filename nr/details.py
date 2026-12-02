@@ -306,18 +306,20 @@ class DetailWorker:
             return recovered
 
     def process_pending_jobs_once(self, owner: tuple[int, str] | None = None) -> bool:
-        if owner is None:
-            owner = _worker_owner()
         conn = self.db.connect()
         try:
+            due = "status='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=?)"
+            if not conn.execute(f"SELECT 1 FROM detail_jobs WHERE {due} LIMIT 1", (database.now_ts(),)).fetchone():
+                return False
+            if owner is None:
+                owner = _worker_owner()
             # Claim atomically, and count the attempt before invoking the subprocess
             # so a crash cannot reset the retry budget.
             with conn:
                 conn.execute("BEGIN IMMEDIATE")
                 started = database.now_ts()
                 row = conn.execute(
-                    """SELECT url, item_id, source, attempts, auto_translate FROM detail_jobs
-                   WHERE status='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=?)
+                    f"""SELECT url, item_id, source, attempts, auto_translate FROM detail_jobs WHERE {due}
                    ORDER BY queued_at ASC LIMIT 1""", (started,),
                 ).fetchone()
                 if not row:
@@ -405,10 +407,12 @@ class DetailWorker:
             conn.close()
 
     def process_pending_ai_once(self, translation_owner: tuple[int, str] | None = None) -> bool:
-        if translation_owner is None:
-            translation_owner = _worker_owner()
         conn = self.db.connect()
         try:
+            if not conn.execute("SELECT 1 FROM ai_jobs WHERE status='pending' LIMIT 1").fetchone():
+                return False
+            if translation_owner is None:
+                translation_owner = _worker_owner()
             with conn:
                 conn.execute("BEGIN IMMEDIATE")
                 job = conn.execute("""SELECT url, attempts FROM ai_jobs WHERE status='pending'

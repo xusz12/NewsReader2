@@ -27,6 +27,42 @@ def test_keychain_operations_use_independent_account(monkeypatch):
     assert all(args[args.index("-a") + 1] == "newsreader-workbench" for args in calls)
 
 
+def test_keychain_cache_isolated_by_account_expires_and_retries_errors(monkeypatch):
+    from types import SimpleNamespace
+    timestamp, calls = [0], []
+    values = {"first": "one"}
+
+    def security(args):
+        calls.append(args[0])
+        account = args[args.index("-a") + 1]
+        if args[0] == "add-generic-password":
+            values[account] = args[args.index("-w") + 1]
+        if args[0] == "delete-generic-password":
+            values.pop(account, None)
+        return SimpleNamespace(returncode=0 if account in values else 44, stdout=values.get(account, ""))
+
+    monkeypatch.setattr(secret_store, "_cache", {})
+    monkeypatch.setattr(secret_store.time, "monotonic", lambda: timestamp[0])
+    monkeypatch.setattr(secret_store, "_run_security", security)
+    monkeypatch.setenv("NEWS_READER_KEYCHAIN_ACCOUNT", "first")
+    assert secret_store.read_secret("test") == "one" and secret_store.has_secret("test")
+    assert len(calls) == 1
+    monkeypatch.setenv("NEWS_READER_KEYCHAIN_ACCOUNT", "second")
+    assert not secret_store.has_secret("test") and secret_store.read_secret("test") is None
+    assert len(calls) == 2
+    secret_store.write_secret("test", "two")
+    assert secret_store.read_secret("test") == "two"
+    secret_store.delete_secret("test")
+    assert secret_store.read_secret("test") is None
+    values["second"] = "external"
+    timestamp[0] += secret_store._cache_seconds + 1
+    with monkeypatch.context() as patch:
+        patch.setattr(secret_store, "_run_security", lambda args: SimpleNamespace(returncode=1))
+        with pytest.raises(secret_store.SecretStoreError):
+            secret_store.read_secret("test")
+    assert secret_store.read_secret("test") == "external"
+
+
 def test_child_process_uses_configured_keychain_account():
     script = """
 from types import SimpleNamespace

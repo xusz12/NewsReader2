@@ -344,26 +344,39 @@ def classify(title: str, key: str, model: str, *, summary="", tracked_topics=Non
         raise ClassificationError("invalid_response", retryable=True) from None
 
 
+def _candidate_query(now, unread_only, item_id, exclude_topic_running):
+    scope = """ FROM item_classifications c JOIN items i ON i.id=c.item_id
+        WHERE c.title=i.title AND c.rule_version=? AND c.attempts<?
+        AND ((c.status='pending' AND c.next_attempt_at<=?) OR (c.status='running' AND c.lease_until<=?))"""
+    args = [RULE_VERSION, MAX_ATTEMPTS, now, now]
+    if unread_only:
+        scope += UNREAD_SCOPE_SQL
+    if item_id is not None:
+        scope += " AND c.item_id=?"
+        args.append(item_id)
+    elif exclude_topic_running:
+        scope += " AND NOT EXISTS(SELECT 1 FROM topic_checks tc WHERE tc.item_id=c.item_id AND tc.status='running' AND tc.lease_until>?)"
+        args.append(now)
+    return scope, args
+
+
+def _classification_due(conn, now, scope, args):
+    return (conn.execute("SELECT 1" + scope + " LIMIT 1", args).fetchone() is not None or
+            conn.execute("""SELECT 1 FROM item_classifications WHERE status='running'
+                AND lease_until<=? AND attempts>=? LIMIT 1""", (now, MAX_ATTEMPTS)).fetchone() is not None)
+
+
 def claim(conn: sqlite3.Connection, *, unread_only: bool = False, item_id=None, exclude_topic_running=False) -> dict | None:
     now = time.time()
+    scope, args = _candidate_query(now, unread_only, item_id, exclude_topic_running)
+    if not _classification_due(conn, now, scope, args):
+        return None
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("""UPDATE item_classifications SET status='failed',last_error='interrupted',
             lease_token=NULL,lease_until=0,updated_at=? WHERE status='running' AND lease_until<=? AND attempts>=?""",
                      (now, now, MAX_ATTEMPTS))
-        args = [RULE_VERSION, MAX_ATTEMPTS, now, now]
-        extra = ""
-        if item_id is not None:
-            extra += " AND c.item_id=?"
-            args.append(item_id)
-        elif exclude_topic_running:
-            extra += " AND NOT EXISTS(SELECT 1 FROM topic_checks tc WHERE tc.item_id=c.item_id AND tc.status='running' AND tc.lease_until>?)"
-            args.append(now)
-        row = conn.execute("""SELECT c.* FROM item_classifications c JOIN items i ON i.id=c.item_id
-            WHERE c.title=i.title AND c.rule_version=? AND c.attempts<?
-            AND ((c.status='pending' AND c.next_attempt_at<=?) OR (c.status='running' AND c.lease_until<=?))"""
-            + (UNREAD_SCOPE_SQL if unread_only else "")
-            + extra + " ORDER BY i.published_at DESC,i.id DESC LIMIT 1", args).fetchone()
+        row = conn.execute("SELECT c.*" + scope + " ORDER BY i.published_at DESC,i.id DESC LIMIT 1", args).fetchone()
         if row is None:
             return None
         job = dict(row)
@@ -576,14 +589,17 @@ class Service:
     def gate(self):
         return self.lanes[self.provider]
 
-    def _reserve_backup(self, preferred):
+    def _reserve_backup(self, preferred, revision):
         provider = decision_protocol.alternate(preferred)
         key, model, actual = self.backup_config(provider)
         if actual != provider:
             raise ValueError("invalid_classification_provider")
-        lane = self.lanes[provider]
-        lane.bind((provider, fingerprint(key) if key else None, model))
-        return lane.reserve(key, model, provider)
+        with self.lock:
+            if self.config_revision != revision or sum(lane.active for lane in self.lanes.values()) >= self.gate.limit:
+                return None
+            lane = self.lanes[provider]
+            lane.bind((provider, fingerprint(key) if key else None, model))
+            return lane.reserve(key, model, provider)
 
     def _claim(self):
         with closing(self.connect()) as conn:
@@ -628,9 +644,14 @@ class Service:
             attempt = lane.reserve(key, model, provider)
             if allow_backup and not key:
                 lane.last_error = "missing_api_key"
-            if attempt is None and allow_backup and (lane.last_error or lane.cooling()):
-                attempt = self._reserve_backup(provider)
-            if attempt is None:
+            try_backup = attempt is None and allow_backup and (lane.last_error or lane.cooling())
+        if try_backup:
+            attempt = self._reserve_backup(provider, revision)
+        if attempt is None:
+            return False
+        with self.lock:
+            if self.config_revision != revision:
+                self.lanes[attempt.provider].release_attempt(attempt)
                 return False
             try:
                 database, job, topic_work, milestone_work = self._claim()
@@ -674,15 +695,16 @@ class Service:
                     elif not self.blocked_config:
                         self.error = ""
                 lane.release_attempt(attempt)
-                if current and allow_backup and attempt.provider == provider and service_unavailable(error):
-                    try:
-                        attempt = self._reserve_backup(provider)
-                    except Exception:
+                try_backup = current and allow_backup and attempt.provider == provider and service_unavailable(error)
+            attempt = None
+            if try_backup:
+                try:
+                    attempt = self._reserve_backup(provider, revision)
+                except Exception:
+                    with self.lock:
                         self.error = "worker_unavailable"
-                        attempt = None
-                else:
-                    attempt = None
-                if attempt is None and current and allow_backup and service_unavailable(error):
+            with self.lock:
+                if attempt is None and current and revision == self.config_revision and allow_backup and service_unavailable(error):
                     delays = (other.cooldown_remaining() for other in self.lanes.values()
                               if other.identity and other.identity[1])
                     error.retry_after = min(delays, default=error.retry_after)
@@ -692,6 +714,20 @@ class Service:
             error = ClassificationError(error.code)
         return result, error
 
+    def process_configured(self):
+        with self.lock:
+            enabled, unread_only = self.enabled, self.unread_only
+            revision, preferred = self.config_revision, self.provider
+        with closing(self.connect()) as conn:
+            now = time.time()
+            if not (self.topic_queue and self.topic_queue.has_work(conn, now)):
+                if not enabled or not _classification_due(conn, now, *_candidate_query(
+                        now, unread_only, None, self.topic_queue is not None)):
+                    return False
+        config = self.config()
+        provider = config[2] if len(config) > 2 else preferred
+        return self.process_one(*config[:2], provider=provider, config_revision=revision)
+
     def loop(self):
         while not self.stop.is_set():
             if not self.enabled and self.topic_queue is None:
@@ -699,12 +735,7 @@ class Service:
                 continue
             worked = False
             try:
-                with self.lock:
-                    config = self.config()
-                    key, model = config[:2]
-                    provider = config[2] if len(config) > 2 else self.provider
-                    revision = self.config_revision
-                worked = self.process_one(key, model, provider=provider, config_revision=revision)
+                worked = self.process_configured()
             except Exception:
                 self.error = "worker_unavailable"
             self.stop.wait(.15 if worked else 5)

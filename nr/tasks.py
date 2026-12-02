@@ -29,23 +29,21 @@ def decision_service_status(service):
     with service.lock:
         primary = service.provider
         backup = decision_protocol.alternate(primary)
-        primary_key = preferences.provider_has_configured_key(primary)
-        route = primary
-        waiting = False
-        if service.fallback_enabled and (not primary_key or service.gate.last_error or service.gate.cooling()):
-            backup_key = preferences.provider_has_configured_key(backup)
-            backup_lane = service.lanes[backup]
-            waiting = not backup_key or bool(backup_lane.last_error) or backup_lane.cooling()
-            if not waiting:
-                route = backup
-        else:
-            backup_key = False
-        label = model_apis.API_PROVIDERS[route]["label"]
-        return {"provider": primary, "preferred_label": model_apis.API_PROVIDERS[primary]["label"],
-                "provider_label": label, "active_provider": None if waiting else route,
-                "fallback_enabled": service.fallback_enabled, "using_backup": route != primary,
-                "waiting_for_service": waiting, "configured": primary_key or backup_key,
-                "error": service.error, "throttle": service.lanes[route].snapshot()}
+        fallback_enabled, error = service.fallback_enabled, service.error
+        unavailable = {p: bool(lane.last_error) or lane.cooling() for p, lane in service.lanes.items()}
+        throttles = {p: lane.snapshot() for p, lane in service.lanes.items()}
+    primary_key = preferences.provider_has_configured_key(primary)
+    route, waiting, backup_key = primary, False, False
+    if fallback_enabled and (not primary_key or unavailable[primary]):
+        backup_key = preferences.provider_has_configured_key(backup)
+        waiting = not backup_key or unavailable[backup]
+        if not waiting:
+            route = backup
+    return {"provider": primary, "preferred_label": model_apis.API_PROVIDERS[primary]["label"],
+            "provider_label": model_apis.API_PROVIDERS[route]["label"], "active_provider": None if waiting else route,
+            "fallback_enabled": fallback_enabled, "using_backup": route != primary,
+            "waiting_for_service": waiting, "configured": primary_key or backup_key,
+            "error": error, "throttle": throttles[route]}
 
 
 def register(app, db, jobs):
