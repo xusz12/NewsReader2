@@ -116,7 +116,7 @@ def prepare(repo, commit):
         # npm's executable is a JS entrypoint. Explicit Node also supports
         # minimal GUI PATHs; ignore-scripts prevents upstream personal installs.
         env = {**os.environ, "PATH": str(Path(node).parent) + os.pathsep + os.environ.get("PATH", os.defpath)}
-        result = subprocess.run([node, str(Path(npm).resolve()), "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+        result = subprocess.run([node, str(Path(npm).resolve()), "ci", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund"],
                                 cwd=staged.stage, env=env, capture_output=True, timeout=300, check=False)
         if result.returncode:
             raise RuntimeError("dependency_install_failed")

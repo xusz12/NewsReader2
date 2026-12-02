@@ -33,7 +33,7 @@ v0.5.4 的全部来源、正文及隔离检查结果见 [2026-11-12 验收记录
 git status --short
 git pull --ff-only
 .venv/bin/python -m pip install -r requirements.txt
-npm ci --ignore-scripts
+npm ci --ignore-scripts --omit=dev
 npm run check:collection
 ./启动NewsReader.command
 ```
@@ -57,7 +57,7 @@ cd newsreader-workbench
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
-npm ci --ignore-scripts
+npm ci --ignore-scripts --omit=dev
 npm run check:collection
 ./启动NewsReader.command
 ```
@@ -123,7 +123,7 @@ OpenCLI 2.0.3 会复用已运行的较新版本桥接服务，不会强制将其
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm ci --ignore-scripts` | 按 `package-lock.json` 重建项目 `node_modules`，安装锁定的 OpenCLI 等 Node 依赖；禁用依赖安装脚本，不向个人目录同步 adapter。它不会更新锁文件或自动追最新版。 |
+| `npm ci --ignore-scripts --omit=dev` | 按 `package-lock.json` 重建项目 `node_modules`，安装锁定的 OpenCLI 等 Node 依赖；禁用依赖安装脚本，不向个人目录同步 adapter。它不会更新锁文件或自动追最新版。 |
 | `npm run check:collection` | 检查项目内 OpenCLI 版本、内置 adapter 文件完整性和 12 项必需命令；不安装依赖，不采集入库，也不检查 Chrome、X 登录或真实网站正文。 |
 | `python3 -m venv .venv` | 在项目内创建 Python 虚拟环境，将 NewsReader 的 Python 依赖与系统和其他项目分开。 |
 | `source .venv/bin/activate` | 让当前终端优先使用这套虚拟环境的 Python 和 pip；仅对当前终端生效，Finder 启动器会直接优先使用项目 `.venv`。 |
@@ -151,7 +151,7 @@ GitHub Actions 在 push / pull request 上另外执行干净安装、离线回�
 采集输入变化后，重新运行全量实测和记录命令。`--samples` 运行自定义样本时，指纹取该文件的实际内容。发布记录使用与仓库默认样本一致的实测证据。
 
 升级顺序：修改候选 npm 精确版本与锁文件 → 固定 adapter 来源提交及文件哈希 →
-离线测试 → 干净目录 `npm ci --ignore-scripts` → 浏览器真实验收 → 生成发布记录 → 推送。
+离线测试 → 干净目录 `npm ci --ignore-scripts --omit=dev` → 浏览器真实验收 → 生成发布记录 → 推送。
 入口使用 OpenCLI 的内部模块加载接口，因此版本变化也必须检验入口本身，不能只检验 adapter。
 
 ```sh
@@ -173,7 +173,7 @@ npm run check:release
 失败时保持旧服务运行。通过后切换代码和依赖，再启动并检查健康状态；
 失败时同时恢复旧代码和旧 node_modules。回退遇到用户改动时保留恢复副本并报告路径。
 首次从旧升级器迁入本次集成时，旧升级器不具备依赖安装能力，更新源码后须执行一次
-`npm ci --ignore-scripts` 并重启；之后使用新版升级器即可管理锁定依赖。
+`npm ci --ignore-scripts --omit=dev` 并重启；之后使用新版升级器即可管理锁定依赖。
 
 ## 验收边界
 

@@ -25,7 +25,7 @@ git rev-parse v0.0.15^{commit}
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
-npm ci --ignore-scripts
+npm ci --ignore-scripts --omit=dev
 
 source docs/handoff/examples/runtime.env.example
 mkdir -p "$NEWSREADER_DATA_ROOT"
@@ -101,7 +101,7 @@ Surge 内置 Tailscale 的 `100.x` 地址属于用户态节点。已就绪并允
 
 ## 正文抓取和模型接入
 
-OpenCLI 2.0.3 是项目 npm 精确依赖，自定义 adapter 随源码分发。`npm ci --ignore-scripts` 安装后，采集与正文统一调用项目入口，不加载个人 adapter。浏览器扩展、网络和媒体订阅登录由接手方准备。见 [集成与验收](../opencli-integration.md)。以下逻辑命令均由项目入口执行：
+OpenCLI 2.0.3 是项目 npm 精确依赖，自定义 adapter 随源码分发。`npm ci --ignore-scripts --omit=dev` 安装后，采集与正文统一调用项目入口，不加载个人 adapter。浏览器扩展、网络和媒体订阅登录由接手方准备。见 [集成与验收](../opencli-integration.md)。以下逻辑命令均由项目入口执行：
 
 | 来源 | 命令前缀 | 超时 |
 | --- | --- | --- |
@@ -122,7 +122,9 @@ Pi 登出后回到「模型与 Agent」会重新读取可用目录，也可点�
 ## 开发与测试
 
 ```bash
-PYTHONPATH=. python3 -m pytest -q
+python3 -m pip install -r requirements-dev.txt
+npm ci --ignore-scripts --include=dev
+PYTHONPATH=. python3 -m pytest -q tests
 node --test tests/error_ui.test.cjs tests/item_state.test.mjs tests/read_later.test.mjs
 npm run test:oar
 npx playwright install chromium
@@ -158,7 +160,7 @@ CI=1 npm run test:ui
 2. 修改版本时同步 `version.json`、`package.json`、`package-lock.json`、`static/index.html` 的标题/标记/资源版本、README、CHANGELOG 及版本一致性测试。从 v0.1.2 之后的版本开始，CHANGELOG 根据实际发布差异按 `feat`、`improve`、`fix` 分组，具体规则见 [CHANGELOG 发布分类](../design-guidelines.md#10-changelog-发布分类)。
 3. 完成相关测试，并在数据副本上验证迁移。更换仓库后必须更新 `version.json.repository`，只改 Git remote 不会改变应用更新源；同时更新硬编码该仓库的测试和文档。
 4. 审查后提交并推送版本及稳定 tag。更新器接受 `vN.N.N` 或 `vN.N.N.N`；本地改版本号不产生远端更新。发布与账号转移由新负责人执行。
-5. 已安装实例在干净分支、受控启动条件下通过界面确认升级。升级器快进代码并健康检查，失败尝试恢复旧提交。新版升级器在停服前准备目标锁定依赖，健康检查失败同时恢复代码与依赖；首次从旧升级器迁入时需手动执行一次 `npm ci --ignore-scripts`。每次推送前运行 `npm run check:release`，维护者用 `npm run setup:hooks` 启用自动检查。
+5. 已安装实例在干净分支、受控启动条件下通过界面确认升级。升级器快进代码并健康检查，失败尝试恢复旧提交。新版升级器在停服前准备目标锁定依赖，健康检查失败同时恢复代码与依赖；首次从旧升级器迁入时需手动执行一次 `npm ci --ignore-scripts --omit=dev`。每次推送前运行 `npm run check:release`，维护者用 `npm run setup:hooks` 启用自动检查。
 
 v0.6.7 起的界面更新器在停服前准备 npm 依赖。从 v0.6.10 升级到 v0.6.11 时也会准备 `web-push`。服务优先使用可导入的 Python 推送库，旧环境缺少它时自动使用项目安装的 Node 推送库。两者共用同一套密钥格式、订阅和待投递队列。其他设备通过尾网私有 HTTPS 订阅。[浏览器通知配置](../browser-push.md#配置私有-https)
 

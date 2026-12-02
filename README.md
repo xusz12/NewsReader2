@@ -25,7 +25,7 @@
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
-npm ci --ignore-scripts
+npm ci --ignore-scripts --omit=dev
 npm run check:collection
 ./启动NewsReader.command
 ```
@@ -42,6 +42,8 @@ npm run check:collection
 - 从 v0.6.10 在应用内升级后，即可在私有 HTTPS 或 Mac 本机地址启用浏览器通知。更新器会安装所需的推送依赖。[浏览器通知配置](docs/browser-push.md#配置私有-https)
 
 ## 开发与维护
+
+运行测试或重新构建想法编辑器时，在项目虚拟环境执行 `python -m pip install -r requirements-dev.txt` 和 `npm ci --ignore-scripts --include=dev`。
 
 | 任务 | 入口 |
 | --- | --- |

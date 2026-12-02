@@ -29,7 +29,7 @@ def installer(monkeypatch, fail=False):
         if "ci" not in args:
             return original(args, **kwargs)
         calls.append(args)
-        assert "--ignore-scripts" in args
+        assert "--ignore-scripts" in args and "--omit=dev" in args
         stage = Path(kwargs["cwd"])
         (stage / "node_modules").mkdir()
         (stage / "node_modules/version").write_text("new")
