@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RELEASE_VERSION = "v0.7.1"
+RELEASE_VERSION = "v0.7.2"
 ASSET_VERSION = RELEASE_VERSION.removeprefix("v")
 
 

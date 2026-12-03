@@ -39,5 +39,5 @@
     "prosemirror-view": "1.42.6",
     "vitest": "4.1.0"
   },
-  "version": "0.7.1"
+  "version": "0.7.2"
 }
