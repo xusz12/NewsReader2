@@ -8,6 +8,7 @@ import uuid
 
 import pytest
 import periodic_reports as pr
+import report_generation as gen
 from test_periodic_reports import db, news, runner
 
 START, END = '2026-10-29T00:00:00+08:00', '2026-10-30T00:00:00+08:00'
@@ -149,6 +150,45 @@ def test_failure_does_not_poison_shared_material_and_retries_keep_bound_model(se
     assert service.run_one()
     assert seen[0]['runtime'] == 'codex' and seen[0]['codex']['model'] == 'astra'
     assert len({row['snapshot_id'] for row in rows(db)}) == 1
+
+
+def test_cross_version_retry_and_same_window_reuse_keep_original_policy(service, db):
+    original = create(service)['id']
+    old_policy = {'version': 'personal-2026-11-26-v3', 'basis': '旧快照依据',
+                  'selection': '标题选稿', 'rules': ['旧版选稿规则'], 'signals': '旧标记说明'}
+    with closing(db()) as conn, conn:
+        job = conn.execute('SELECT * FROM periodic_reports WHERE id=?', (original,)).fetchone()
+        snapshot = pr.capture(conn, job)
+        snapshot['policy'] = old_policy
+        frozen = pr.encoded(snapshot)
+        conn.execute("UPDATE periodic_reports SET snapshot_json=?,status='failed' WHERE id=?", (frozen, original))
+        stale = {'report': {'sources': [], 'sections': [], 'briefs': []}, 'omitted': ['N00001']}
+        conn.execute('INSERT INTO periodic_report_steps VALUES (?,?,?)',
+                     (original, 'title-first-v2:v2:direct:checked', pr.encoded(stale)))
+
+    prompts = []
+    def model(config, prompt):
+        context = json.loads(prompt.split('编辑规则与期别：', 1)[1].splitlines()[0])
+        assert context['policy'] == old_policy
+        assert context['period_focus'] == gen.DAILY_FOCUS + '重新审视晚报的整个取材窗口。'
+        prompts.append(context)
+        return runner(config, prompt)
+
+    service.runner = model
+    service.retry(original, service.manual_options()['database_token'])
+    assert service.run_one()
+    assert len(prompts) == 2
+    create(service)
+    assert service.run_one()
+    assert len(prompts) == 4
+    with closing(db()) as conn:
+        for saved in conn.execute('SELECT * FROM periodic_reports'):
+            assert saved['status'] == 'done', saved['error']
+            assert pr.stored_snapshot(conn, saved) == snapshot
+            assert [s['id'] for s in json.loads(saved['result_json'])['sources']] == ['original']
+        assert conn.execute('SELECT snapshot_json FROM periodic_reports WHERE id=?', (original,)).fetchone()[0] == frozen
+        keys = {row[0] for row in conn.execute('SELECT step_key FROM periodic_report_steps WHERE report_id=?', (original,))}
+        assert {'title-first-v2:v2:direct:checked', 'title-first-v3:v2:direct:checked'} <= keys
 
 
 def test_fresh_report_includes_late_news_and_keeps_its_material_on_retry(service, db):

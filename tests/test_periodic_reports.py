@@ -145,7 +145,10 @@ def test_snapshot_uses_formal_news_without_calling_old_scanner(db):
     with closing(db()) as conn:
         saved = conn.execute("SELECT * FROM periodic_reports WHERE id=?",(job["id"],)).fetchone()
         assert saved["status"] == "done", saved["error"]
-        assert [source["id"] for source in pr.stored_snapshot(conn, saved)["sources"]] == ["new"]
+        snapshot = pr.stored_snapshot(conn, saved)
+        assert [source["id"] for source in snapshot["sources"]] == ["new"]
+        assert snapshot["policy"]["version"] == "personal-2026-12-03-v4"
+        assert set(snapshot["policy"]) == {"version", "selection", "rules"}
         assert dict(conn.execute("SELECT * FROM item_state").fetchone())["updated_at"] == "before"
         assert len(json.loads(saved["result_json"])["sections"]) == 1
     assert service.run_one() is False

@@ -46,7 +46,7 @@ def test_workspace_tools_hide_details_until_selection_and_never_reveal_omitted_b
 
 
 @pytest.mark.parametrize("runtime", ["pi", "codex"])
-@pytest.mark.parametrize("kind", ["monthly", "weekly"])
+@pytest.mark.parametrize("kind", ["morning", "noon", "evening", "monthly", "weekly"])
 def test_oar_workspace_selects_with_titles_then_writes_only_selected_details(runtime, kind):
     snapshot = {"kind": kind, "sources": [source(1, "只有标题"), source(2, "已选新闻", body="被选正文"),
                                           source(3, "未选新闻", body="不该被读到" * 50000)]}
@@ -56,6 +56,10 @@ def test_oar_workspace_selects_with_titles_then_writes_only_selected_details(run
         assert gen.EDITOR_RULES in prompt and gen.EDITION_RULES in prompt
         assert w.status()["context"]["period_focus"] == gen.PERIOD_FOCUS[kind]
         assert gen.PERIOD_FOCUS[kind] in prompt
+        if kind in {"morning", "noon", "evening"}:
+            assert gen.WORKFLOW_VERSION == "title-first-v3" and w.workflow == "workspace-title-first-v3"
+            assert gen.DAILY_FOCUS in prompt and "允许短于 5 分钟" in gen.DAILY_FOCUS
+            assert "可以没有简讯" in gen.DAILY_FOCUS
         if kind == "weekly":
             assert "阅读复盘" in prompt and "可以没有简讯" in prompt
             assert w.workflow != rw.VERSION and "monthly_rules" not in w.status()["context"]

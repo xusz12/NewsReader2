@@ -9,9 +9,9 @@ import re
 import report_model
 import report_monthly
 
-WORKFLOW_VERSION = "title-first-v2"
+WORKFLOW_VERSION = "title-first-v3"
 
-DAILY_FOCUS = "交代本时段新发生、新披露或得到确认的重要事实，以及截至期末的最新状态。早午晚报以5—10分钟阅读为目标。"
+DAILY_FOCUS = "交代本时段新发生、新披露或首次得到确认的重要变化，以及截至期末的最新状态。早、午、晚报以 10 分钟内读完为目标，允许短于 5 分钟。简讯只收本身达到重要性门槛、用一两句即可交代的独立事项，可以没有简讯。"
 PERIOD_FOCUS = {
     "morning": DAILY_FOCUS,
     "noon": DAILY_FOCUS,

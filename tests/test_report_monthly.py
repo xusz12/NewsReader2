@@ -15,7 +15,7 @@ import report_monthly as monthly
 import report_workspace as rw
 from test_periodic_reports import db, news
 from test_report_comparison import service, create, rows
-from test_report_generation import source, edition, Checkpoints
+from test_report_generation import source, edition, Checkpoints, selection_policy
 from test_report_workspace import Journal, final_actions
 
 START, END = '2026-10-01T00:00:00+08:00', '2026-11-01T00:00:00+08:00'
@@ -160,28 +160,35 @@ def monthly_sources():
             source(5, '普通无关新闻', body='未选秘密正文')]
 
 
-def test_direct_monthly_repairs_missing_important_and_only_enriches_title_selected_sources():
+def test_direct_monthly_repairs_missing_important_and_only_enriches_title_selected_sources(selection_policy):
     sources, phases, cache = monthly_sources(), [], Checkpoints()
+    sources[0]['title'] = '未跟踪软件公司季度营收持平'
     cache.saved[f'{gen.WORKFLOW_VERSION}:v2:direct:checked'] = {'report': {'sections': [], 'briefs': [], 'sources': []}, 'omitted': []}
     def model(config, prompt):
         assert '无关背景秘密正文' not in prompt and '未选秘密正文' not in prompt
         assert gen.encoded(monthly.RULES) in prompt
+        assert gen.encoded(selection_policy) in prompt and gen.DAILY_FOCUS not in prompt
         material = json.loads(prompt.rsplit('\n新闻资料：', 1)[1])
         if '标题初稿：' in prompt:
             phases.append('writing')
             assert {item['ref'] for item in material} == {'N00001', 'N00002', 'N00003'}
             assert '相关历史正文' in prompt and '入选纠正正文' in prompt
-            return gen.encoded(edition(['N00001', 'N00002', 'N00003']))
+            result = edition(['N00002', 'N00003'])
+            result['briefs'] = [{'text': sources[0]['title'], 'refs': ['N00001']}]
+            return gen.encoded(result)
         assert '正文' not in gen.encoded(material)
         if '本次仅修复' in prompt:
             phases.append('repair')
             return gen.encoded({'repairs': [{'path': '/briefs', 'value': [
-                {'text': '本月计划与此前安排的关系', 'refs': ['N00001', 'N00003']}]}]})
+                {'text': sources[0]['title'], 'refs': ['N00001']},
+                {'text': '本月公告纠正此前安排', 'refs': ['N00002', 'N00003']}]}]})
         phases.append('selection')
         return gen.encoded({**edition(['N00002']), 'omitted': ['N00001', 'N00003-N00005']})
-    result = gen.generate({'kind': 'monthly', 'sources': sources}, {'limits': {'input_tokens': 100000}}, model, cache)
+    snapshot = {'kind': 'monthly', 'sources': sources, 'policy': selection_policy}
+    result = gen.generate(snapshot, {'limits': {'input_tokens': 100000}}, model, cache)
     assert phases == ['selection', 'repair', 'writing']
     assert {s['ref'] for s in result['sources']} == {'N00001', 'N00002', 'N00003'}
+    assert result['briefs'] == [{'text': '未跟踪软件公司季度营收持平', 'refs': ['N00001']}]
     assert any(monthly.VERSION in key for key in cache.saved)
 
 

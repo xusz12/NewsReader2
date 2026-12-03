@@ -1,6 +1,7 @@
 """Editorial pipeline regressions; no real model, database, or credentials."""
 import copy
 import json
+from pathlib import Path
 
 import pytest
 
@@ -23,6 +24,12 @@ class Checkpoints:
     def __call__(self, key, produce):
         if key not in self.saved: self.saved[key] = produce()
         return copy.deepcopy(self.saved[key])
+
+
+@pytest.fixture
+def selection_policy():
+    path = Path(gen.__file__).parent / "reports" / "selection-rules.json"
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @pytest.fixture
@@ -137,8 +144,8 @@ def test_coverage_repair_reads_only_missing_material_and_can_retain_it(budget):
     assert len(seen) == 1 and result["briefs"][0]["refs"] == ["N00002"]
 
 
-def test_weekly_review_supplements_the_same_theme_during_selection_and_writing(budget):
-    budget["limits"]["input_tokens"] = 10000
+def test_weekly_review_supplements_the_same_theme_during_selection_and_writing(budget, selection_policy):
+    budget["limits"]["input_tokens"] = 16000
     sources = [source(1, "港口预计周五全面复航", published_at="2026-11-23"),
                source(2, "周五仅客运复航", published_at="2026-11-27", body="货运仍待安全检查。" + "安全检查记录。" * 950),
                source(3, "港口例行报价持平", published_at="2026-11-26")]
@@ -155,6 +162,7 @@ def test_weekly_review_supplements_the_same_theme_during_selection_and_writing(b
         "report": gen.validate_report(edition(["N00003"]), sources, "weekly"), "omitted": ["N00001", "N00002"]}
     def model(config, prompt):
         assert "阅读复盘" in prompt and "可以没有简讯" in prompt
+        assert gen.encoded(selection_policy) in prompt and gen.DAILY_FOCUS not in prompt
         material = json.loads(prompt.rsplit("\n新闻资料：", 1)[1])
         refs = [r for item in material for r in item["refs"]]
         writing = "body" in material[0]
@@ -169,7 +177,7 @@ def test_weekly_review_supplements_the_same_theme_during_selection_and_writing(b
         assert "货运仍待安全检查" not in prompt
         return draft({"text": "到了周五，仅客运复航。", "refs": ["N00002"]}, ["N00003"])
 
-    snapshot = {"kind": "weekly", "sources": sources}
+    snapshot = {"kind": "weekly", "sources": sources, "policy": selection_policy}
     result = gen.generate(snapshot, budget, model, cache)
     assert calls == [(False, False, ["N00001", "N00002", "N00003"]), (False, True, ["N00002", "N00003"]),
                      (True, False, ["N00001", "N00002"]), (True, True, ["N00002"])]
