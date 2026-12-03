@@ -378,7 +378,8 @@ export class SettingsPanel {
     this.accessAddress.sync(visible, revisit && this.section === "access-address");
   }
   finishJump() {
-    const anchor = this.jumpTarget && document.getElementById(this.jumpTarget);
+    let anchor = this.jumpTarget && document.getElementById(this.jumpTarget);
+    if (anchor?.id === "checkUpdateBtn" && anchor.hidden) anchor = $("#applyUpdateBtn");
     if (!anchor) return;
     const disclosure = anchor.closest("details[data-api-provider]");
     if (disclosure) disclosure.open = true;
@@ -643,11 +644,13 @@ export class SettingsPanel {
       <section class="settings-section-card" data-section="system" id="systemSettings" aria-labelledby="systemSettingsTitle">
       <div class="section-card-title"><span id="systemSettingsTitle">版本更新</span><div class="button-row">
       <button class="reader-action-btn reader-action-btn--meta" id="checkUpdateBtn" type="button">检查更新</button>
-      <button class="btn-primary" id="applyUpdateBtn" type="button" hidden>确认更新</button>
+      <button class="reader-action-btn reader-action-btn--meta update-available" id="applyUpdateBtn" type="button" hidden>确认更新</button>
       <button class="btn-primary" id="refreshUpdateBtn" type="button" hidden>刷新使用新版本</button>
       <button class="btn-secondary" id="resumeUpdateBtn" type="button" hidden>继续查看进度</button></div></div>
       <div><strong id="updateCurrent"></strong><div class="field-item"><span class="field-label">更新源</span><code id="updateRepository" class="storage-path"></code></div></div>
-      <div id="updateResult" hidden role="status" aria-live="polite" aria-atomic="true"><strong id="updateConclusion"></strong><p id="updateExplanation"></p><time id="updateCheckedAt"></time></div>
+      <div id="updateResult" hidden role="status" aria-live="polite" aria-atomic="true"><strong id="updateConclusion"></strong><p id="updateExplanation"></p>
+        <section id="updateChanges" class="accordion-content" aria-labelledby="updateChangesTitle" hidden><h4 class="accordion-subheading" id="updateChangesTitle">更新内容</h4><div class="section-stack" id="updateReleaseNote"></div></section>
+        <time id="updateCheckedAt"></time></div>
       <div id="releaseNotes"></div></section>
       <section class="settings-section-card" data-section="appearance" id="readingAppearance"><div class="section-card-title"><span>主题与字号</span></div>
       <div class="form-group-grid">${Object.entries(this.appearanceControls).map(([key, control]) =>

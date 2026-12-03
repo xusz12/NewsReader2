@@ -1,4 +1,5 @@
 import { confirmAction } from "./confirm-dialog.js";
+import { releaseContent } from "./release-notes.js";
 import { $, api, storage, persist } from "./ui.js";
 
 const RUN_KEY = "newsreader:update-run";
@@ -69,7 +70,12 @@ export class UpdatePanel {
       if (seq !== this.noticeSequence) return;
       this.notice = notice;
       if (seen === this.pendingVersion) this.pendingVersion = null;
-      this.renderNotice();
+      if (this.data?.available && notice.available && notice.latest_version !== this.data.latest.version) {
+        this.data = null;
+        this.pendingVersion = null;
+        this.result(`发现新版本 ${notice.latest_version}，请重新检查更新。`, "available");
+        this.render();
+      } else this.renderNotice();
     } catch {} finally {
       if (seen) this.acknowledging = null;
       else this.readingNotice = false;
@@ -103,6 +109,10 @@ export class UpdatePanel {
     this.message = message; this.resultState = state;
     this.explanation = explanation; this.checkedAt = checkedAt;
   }
+  get canApply() {
+    const data = this.data;
+    return !!(data?.available && data.can_update && data.check_token && !data.blockers?.length);
+  }
   render() {
     this.renderNotice();
     if (!$("#updateResult")) return;
@@ -114,15 +124,23 @@ export class UpdatePanel {
     $("#updateResult").hidden = !this.message;
     $("#updateConclusion").textContent = this.message;
     $("#updateExplanation").textContent = this.explanation || "";
+    const changes = $("#updateChanges");
+    changes.hidden = !this.data?.available || !!this.running || !!this.runId;
+    if (!changes.hidden) {
+      const note = this.data.release_note;
+      $("#updateReleaseNote").innerHTML = (note && releaseContent(note)) || '<p class="muted">暂未取得此版本的更新说明。</p>';
+    }
     $("#updateCheckedAt").textContent = this.checkedAt ? `检查时间：${new Date(this.checkedAt * 1000).toLocaleString()}` : "";
     $("#updateCheckedAt").dateTime = this.checkedAt ? new Date(this.checkedAt * 1000).toISOString() : "";
     $("#updateResult").dataset.state = this.checking ? "checking" : this.running ? "working" : this.resultState;
     $("#updateResult").setAttribute("aria-busy", String(!!this.running || !!this.checking));
     $("#updateCurrent").textContent = `News Reader ${this.version?.version || $(".brand-version").textContent}`;
     $("#updateRepository").textContent = this.version ? this.version.repository || "尚未配置更新源" : this.data?.repository || "读取更新源中…";
-    $("#checkUpdateBtn").disabled = !!this.running || !!this.checking || !!this.runId;
-    $("#checkUpdateBtn").textContent = this.checking ? "正在检查…" : "检查更新";
-    $("#applyUpdateBtn").hidden = !this.data?.available || !this.data?.can_update || !this.data?.check_token || !!this.data?.blockers?.length || !!this.running || !!this.checking || !!this.runId;
+    const check = $("#checkUpdateBtn"), apply = $("#applyUpdateBtn");
+    check.disabled = !!(this.running || this.checking || this.runId);
+    check.textContent = this.checking ? "正在检查…" : "检查更新";
+    check.hidden = this.canApply && !check.disabled;
+    apply.hidden = !check.hidden;
     $("#refreshUpdateBtn").hidden = !this.refreshReady;
     $("#resumeUpdateBtn").hidden = !this.runId || !!this.running;
   }
@@ -139,7 +157,7 @@ export class UpdatePanel {
         this.runId = status.run_id;
         persist(RUN_KEY, this.runId);
         this.poll();
-      } else if (!this.runId && TERMINAL.has(status.status)) {
+      } else if (!this.runId && !this.message && TERMINAL.has(status.status)) {
         this.result(`上次更新：${STAGES[status.status]}`, status.status === "healthy" ? "success" : "failed", status.error ? explain(status.error) : "");
       } else if (this.runId) {
         this.message = "正在恢复更新状态…";
@@ -168,7 +186,7 @@ export class UpdatePanel {
       this.pendingVersion = data.available ? version : null;
       this.notice = {available:data.available, latest_version:version,
         unseen:data.available && (this.notice?.latest_version !== version || this.notice.unseen)};
-      const canUpdate = data.can_update && data.check_token && !data.blockers?.length;
+      const canUpdate = this.canApply;
       const details = (data.blockers || []).map(explain).join("\n");
       if (data.enabled === false) this.result("在线更新未启用", "blocked", data.message, data.checked_at);
       else if (data.available) this.result(
@@ -189,7 +207,7 @@ export class UpdatePanel {
   }
   async apply() {
     const data = this.data;
-    if (this.running || this.runId || !data?.available || !data.can_update || !data.check_token || data.blockers?.length) return;
+    if (this.running || this.runId || !this.canApply) return;
     if (this.hasUnsavedChanges()) {
       this.result("设置有未保存的更改，请先保存或重置，再执行更新。", "blocked");
       this.render();
@@ -198,6 +216,7 @@ export class UpdatePanel {
     const sequence = this.sequence, target = JSON.stringify(data);
     if (!await confirmAction({ title: "更新并重启应用", trigger: "#applyUpdateBtn", message: `确认从 ${data.current_version} 更新到 ${data.latest.version}（${data.latest.commit.slice(0, 8)}）并重启服务？`, action: "更新并重启" })) return;
     if (sequence !== this.sequence || this.data !== data || JSON.stringify(this.data) !== target || this.running || this.runId || this.hasUnsavedChanges()) {
+      this.data = null;
       this.result("更新目标或设置已变化，请重新检查更新。", "blocked"); this.render(); return;
     }
     this.sequence++;
@@ -211,7 +230,7 @@ export class UpdatePanel {
       persist(RUN_KEY, this.runId);
       this.data = null;
     } catch (error) {
-      this.message = explain(error);
+      this.result(explain(error), "failed");
       this.data = null;
       // A response can be lost during restart. Recover the server's run before retrying.
       this.running = false;

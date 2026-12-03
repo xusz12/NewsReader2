@@ -1,6 +1,7 @@
 
 import ssl
 from datetime import datetime
+from io import BytesIO
 import time
 
 from nr import updates
@@ -227,6 +228,7 @@ def update_api(monkeypatch, tmp_path):
     monkeypatch.setattr(app.runtime.updates, 'check_url', "https://api.github.com/repos/example/workbench/tags?per_page=100")
     monkeypatch.setattr(app.runtime.updates, 'check_cache', None)
     monkeypatch.setattr(app.runtime.db, "path", tmp_path / "updates.sqlite3")
+    monkeypatch.setattr(app.runtime.updates, 'release_note_cache', None)
     with app.runtime.db.connect() as conn:
         conn.executescript(app.runtime.db.schema_path.read_text())
     monkeypatch.setattr(app.runtime.updates, 'tokens', {})
@@ -240,11 +242,7 @@ def update_api(monkeypatch, tmp_path):
 
 
 def tag_response(items):
-    response = Mock()
-    response.__enter__ = Mock(return_value=response)
-    response.__exit__ = Mock(return_value=False)
-    response.read.return_value = json.dumps(items).encode()
-    return response
+    return BytesIO(json.dumps(items).encode())
 
 
 def tag(version):
@@ -255,21 +253,50 @@ def test_check_pagination_numeric_sort_and_force_refresh(update_api, monkeypatch
     app, client, state = update_api
     responses = [tag_response([tag("v0.0.7")] * 100), tag_response([
         tag("v0.0.10"), tag("v0.0.99-rc1"), {"name": "v0.1.0", "commit": None},
-    ]), tag_response([tag("v0.0.11")])]
+    ]), BytesIO("### 2026-11-25 — v0.0.10\n#### feat\n- 新增提醒\n".encode()),
+        tag_response([tag("v0.0.11")]), BytesIO("### 2026-11-26 — v0.0.11\n#### fix\n- 修复提醒\n".encode())]
     fetch = Mock(side_effect=responses)
     monkeypatch.setattr(updates, 'urlopen', fetch)
     first = client.get("/api/update/check").json
     assert first["latest"]["version"] == "v0.0.10"
     assert first["can_update"] and first["check_token"]
+    assert first["release_note"]["lines"] == ["新增功能", "新增提醒"]
     assert fetch.call_args_list[1].args[0].full_url.endswith("&page=2")
     state["clean"] = False
     cached = client.get("/api/update/check").json
-    assert fetch.call_count == 2
+    assert fetch.call_count == 3
+    assert cached["release_note"] == first["release_note"]
     assert cached["blockers"] == ["dirty_worktree"]
     assert not cached["can_update"] and "check_token" not in cached
     fresh = client.get("/api/update/check?force=1").json
     assert fresh["latest"]["version"] == "v0.0.11"
-    assert fetch.call_count == 3
+    assert fresh["release_note"]["lines"] == ["问题修复", "修复提醒"]
+    assert fetch.call_count == 5
+
+
+def test_release_note_uses_checked_commit_and_retries_after_timeout(update_api, monkeypatch):
+    _, client, _ = update_api
+    changelog = """### 2026-11-26 — v0.0.8
+- 其他版本
+### 2026-11-25 — v0.0.7
+#### fix
+- **修复输入换行**
+### 2026-11-24 — v0.0.6
+- 已安装版本
+"""
+    fetch = Mock(side_effect=[tag_response([tag("v0.0.7")]), TimeoutError(),
+                              BytesIO(changelog.encode()), tag_response([tag("v0.0.7")])])
+    monkeypatch.setattr(updates, "urlopen", fetch)
+    missing = client.get("/api/update/check").json
+    assert missing["release_note"] is None and missing["check_token"]
+    note = client.get("/api/update/check").json["release_note"]
+    assert note["version"] == "v0.0.7"
+    assert note["lines"] == ["问题修复", "修复输入换行"]
+    assert client.get("/api/update/check?force=1").json["release_note"] == note
+    assert fetch.call_count == 4
+    request = fetch.call_args_list[2].args[0]
+    assert request.full_url == "https://api.github.com/repos/example/workbench/contents/CHANGELOG.md?ref=" + "b" * 40
+    assert request.get_header("Accept") == "application/vnd.github.raw+json"
 
 
 @pytest.mark.parametrize(("tags", "status"), [
@@ -277,11 +304,13 @@ def test_check_pagination_numeric_sort_and_force_refresh(update_api, monkeypatch
 ])
 def test_no_update_states_do_not_issue_tokens(update_api, monkeypatch, tags, status):
     app, client, _ = update_api
-    monkeypatch.setattr(updates, 'urlopen', lambda *args, **kwargs: tag_response(tags))
+    fetch = Mock(return_value=tag_response(tags))
+    monkeypatch.setattr(updates, 'urlopen', fetch)
     result = client.get("/api/update/check").json
     assert result["status"] == status
     assert not result["available"]
     assert "check_token" not in result
+    assert "release_note" not in result and fetch.call_count == 1
 
 
 def test_check_reports_detached_and_unmanaged(update_api, monkeypatch):

@@ -16,10 +16,19 @@ PERIOD_FOCUS = {
     "morning": DAILY_FOCUS,
     "noon": DAILY_FOCUS,
     "evening": DAILY_FOCUS + "重新审视晚报的整个取材窗口。",
-    "weekly": "梳理本周跨日进展、转折和截至期末的结果。保留能共同解释一个具体变化的独立报道，以及单次发生便影响重大的决定。",
+    "weekly": (
+        "周报以阅读复盘为主。选出本周最值得回看的几个问题，用主题正文讲清原先的状态、哪些新证据改变或修正了判断、"
+        "截至本期结束有了什么结果或仍有什么未定。按材料取舍这些环节，同一事件跨日串联，一次就改变局面的决定也可成为主题。"
+        "选稿时舍弃例行波动和重复表态。结果已知时，只有预期与结果的落差值得解释才保留预告。"
+        "有关的短消息、分歧和反证写进对应主题，各引其据。简讯只留少量到了周末仍值得单独记住、又无法纳入主题的重要结果，可以没有简讯。"
+    ),
     "monthly": "写清月内哪些状态发生改变、到月底进展如何。优先跨周变化、能说明共同问题的独立事实，以及一次发生便改变局面的结果。",
     "custom": "覆盖指定的起止时间。短时段选最新重要动态，较长时段同时梳理跨日变化与结果。",
 }
+
+
+def workflow_version(kind):
+    return WORKFLOW_VERSION + {"weekly": ":weekly-review-v1", "monthly": ":" + report_monthly.VERSION}.get(kind, "")
 
 
 def headline_material(source):
@@ -52,9 +61,12 @@ class InvalidReport(RuntimeError):
 
 
 class CoverageGap(InvalidReport):
-    def __init__(self, missing, events=False):
-        super().__init__([{"path": "/omitted", "reason": "部分材料尚未说明取舍"}])
+    def __init__(self, missing, events=False, *, kind=None, selection_locked=False):
+        issue = ({"path": "/sections", "reason": "已入选的来源须写出事实并引用，优先补入相关主题"}
+                 if selection_locked else {"path": "/omitted", "reason": "部分材料尚未说明取舍"})
+        super().__init__([issue])
         self.missing, self.events = missing, events
+        self.kind, self.selection_locked = kind, selection_locked
 
 
 def parse_json(answer):
@@ -231,8 +243,10 @@ def validate_edition(value, sources, kind):
         omitted = omitted_refs(value.get("omitted"), allowed) - used
         missing = allowed - used - omitted
         if missing:
-            raise CoverageGap(missing)
+            raise CoverageGap(missing, kind=kind)
     except ValueError as exc:
+        if kind == "weekly":
+            raise InvalidReport([{"path": "/omitted", "reason": str(exc)}]) from None
         # Allow an unaccounted worthy item to become a brief instead of forcing
         # it into omissions. Existing well-formed main sections remain untouched.
         raise InvalidReport([{"path": "/omitted", "reason": str(exc)},
@@ -245,6 +259,8 @@ def validate_selected_report(value, sources, kind):
     report = validate_report(value, sources, kind)
     missing = {s["ref"] for s in sources} - {s["ref"] for s in report["sources"]}
     if missing:
+        if kind == "weekly":
+            raise CoverageGap(missing, kind=kind, selection_locked=True)
         raise InvalidReport([{"path": "/briefs", "reason": "保留已有简讯。以下新闻已按标题入选，须补写材料支持的具体事实并引用，只有标题也须保留：" + encoded(sorted(missing))}])
     return report
 
@@ -262,12 +278,12 @@ EDITOR = "你是用户的中文新闻编辑。只用输入新闻资料，不联�
 
 EDITION_RULES = """
 每个重点主题用少量短段落回答一个具体问题。同一事件按实际进展串联。周报、月报还可将多个主体或措施并列，写清同一状态的哪些方面发生了变化。各自交代对象、阶段和依据，材料明确支持时才写因果。
-能回答主题问题的短消息也可入段。仅共享公司或行业标签的事项分开写。一项独立结果连同必要限定已能用一两句讲清，就写一条 briefs。出现值得展开的转折、对比或影响再单独成章。每条简讯写清一件事，不用“其他动态”段落拼接无关消息。主题和简讯数量随材料决定，避免跨章重复。
+能回答主题问题的短消息也可入段。仅共享公司或行业标签的事项分开写。按本期 period_focus 决定独立事项的去留。已入选的独立结果连同必要限定只需一两句时，可写一条 briefs。出现值得展开的转折、对比或影响可单独成章。每条简讯写清一件事，不用“其他动态”段落拼接无关消息。主题和简讯数量随材料决定，避免跨章重复。
 不写简介、导读或总览。交稿前核对时间线、口径和每条引用，保留重要限定与相反证据。
 """
 
 WRITING = """
-标题选稿已经完成。保留标题初稿的所有入选编号，可重排段落。原主题只够单句告知时改入 briefs。标题相似而正文显示政策对象或标的不同的，分开叙述并各引其据。
+标题选稿已经完成。保留标题初稿的所有入选编号，可重排段落。简短事实先看能否补足已有主题，独立事项按本期 period_focus 处理。标题相似而正文显示政策对象或标的不同的，分开叙述并各引其据。
 只用这些入选新闻的摘要与正文补充有依据的细节；没有摘要或正文的新闻保持标题能够支持的简短表述。
 不得重新选稿、增补未入选新闻、因材料丰富程度删稿，或输出 omitted。若正文纠正标题，明确写出纠正或不确定性，仍保留该来源。
 返回 {"sections":[{"title":"重点主题","paragraphs":[{"text":"完整正文","emphasis":"少量原文或空字符串","refs":["N00001"]}]}],"briefs":[{"text":"简讯","refs":["N00002"]}]}。
@@ -382,6 +398,56 @@ def referenced(value):
     return set()
 
 
+def repair_coverage(current, gap, material, context, config, call, checkpoint, progress, phase, depth):
+    pending = [{**item, "refs": [r for r in item["refs"] if r in gap.missing]}
+               for item in material if set(item["refs"]) & gap.missing]
+    if {r for item in pending for r in item["refs"]} != gap.missing:
+        raise RuntimeError("report_coverage_incomplete")
+    fixed = copy.deepcopy(current)
+    if not gap.selection_locked:
+        allowed = {r for item in material for r in item["refs"]}
+        fixed["omitted"] = sorted(omitted_refs(current.get("omitted"), allowed) - referenced(current))
+    if gap.kind == "weekly":
+        sections = {section["title"].strip(): section for section in fixed["sections"]}
+        instructions = WRITING if gap.selection_locked else EDITION
+        instructions += ("\n只补写本批来源。有助于解释已有主题的进展或反证，用该主题原题返回新增段落。"
+                         "新主题和简讯按本期规则取舍。已有主题：" + encoded(list(sections)))
+    else:
+        instructions = '\n以下材料尚未说明取舍。只处理这些编号，值得保留的事项分别在 events 中写清具体事实和限定，其余列入 omitted。返回 {"events":[{"text":"事实与限定","refs":["N00001"]}],"omitted":[]}。'
+
+    prefix = EDITOR + "\n编辑规则与期别：" + context + instructions + "\n新闻资料："
+    make_prompt = lambda batch: prefix + encoded(batch)
+    repair_config = config
+    if not gap.selection_locked:
+        repair_config = {**config, "limits": {**config["limits"], "input_tokens": min(24000, config["limits"]["input_tokens"] // 2)}}
+    for index, batch in enumerate(partition(pending, repair_config, make_prompt)):
+        allowed = {ref for item in batch for ref in item["refs"]}
+
+        def validate(value):
+            if gap.kind != "weekly":
+                return validate_events(value, allowed)
+            sources = [{"ref": ref} for ref in sorted(allowed)]
+            if gap.selection_locked:
+                return {"report": validate_selected_report(value, sources, "weekly")}
+            return validate_edition(value, sources, "weekly")
+
+        result = edited_call(f"{phase}:coverage:{depth}:{index}", make_prompt(batch), batch, context,
+                             config, call, checkpoint, validate, progress, depth+1)
+        if gap.kind == "weekly":
+            for section in result["report"]["sections"]:
+                if section["title"] in sections:
+                    sections[section["title"]]["paragraphs"].extend(section["paragraphs"])
+                else:
+                    fixed["sections"].append(section)
+                    sections[section["title"]] = section
+            fixed.setdefault("briefs", []).extend(result["report"]["briefs"])
+        else:
+            fixed.setdefault("events" if gap.events else "briefs", []).extend(result["events"])
+        if not gap.selection_locked:
+            fixed["omitted"].extend(result["omitted"])
+    return fixed
+
+
 def edited_call(key, prompt, material, context, config, call, checkpoint, validate, progress=None, depth=0):
     progress = progress or (lambda stage, **details: None)
     if not report_model.fits(config, prompt):
@@ -407,21 +473,7 @@ def edited_call(key, prompt, material, context, config, call, checkpoint, valida
                 progress("repairing_material")
                 # Only unaccounted sources are reconsidered. Never turn an unseen
                 # source into an omission, or resend the nearly-full original input.
-                pending = [{**item, "refs": [r for r in item["refs"] if r in exc.missing]}
-                           for item in material if set(item["refs"]) & exc.missing]
-                if {r for item in pending for r in item["refs"]} != exc.missing:
-                    raise RuntimeError("report_coverage_incomplete") from None
-                repair_config = {**config, "limits": {**config["limits"], "input_tokens": min(24000, config["limits"]["input_tokens"] // 2)}}
-                make_prompt = lambda batch: EDITOR + "\n编辑规则与期别：" + context + '\n以下材料尚未说明取舍。只处理这些编号，值得保留的事项分别在 events 中写清具体事实和限定，其余列入 omitted。返回 {"events":[{"text":"事实与限定","refs":["N00001"]}],"omitted":[]}。\n新闻资料：' + encoded(batch)
-                fixed = copy.deepcopy(current)
-                fixed["omitted"] = sorted(omitted_refs(current.get("omitted"), {r for item in material for r in item["refs"]}) - referenced(current))
-                for index, batch in enumerate(partition(pending, repair_config, make_prompt)):
-                    allowed = {r for item in batch for r in item["refs"]}
-                    result = edited_call(f"{phase}:coverage:{depth}:{index}", make_prompt(batch), batch, context,
-                                         config, call, checkpoint, lambda v: validate_events(v, allowed), progress, depth+1)
-                    fixed.setdefault("events" if exc.events else "briefs", []).extend(result["events"])
-                    fixed["omitted"].extend(result["omitted"])
-                current = fixed
+                current = repair_coverage(current, exc, material, context, config, call, checkpoint, progress, phase, depth)
             except InvalidReport as exc:
                 if attempt == 3:
                     raise
@@ -460,7 +512,7 @@ def edited_call(key, prompt, material, context, config, call, checkpoint, valida
 def generate(snapshot, config, call, checkpoint, progress=None, state_store=None):
     progress = progress or (lambda stage, **details: None)
     saved_checkpoint = checkpoint
-    version = WORKFLOW_VERSION + (":" + report_monthly.VERSION if snapshot["kind"] == "monthly" else "")
+    version = workflow_version(snapshot["kind"])
     checkpoint = lambda key, fn: saved_checkpoint(version + ":" + key, fn)
     sources = snapshot["sources"]
     if not sources or len(report_monthly.background_refs(sources, snapshot["kind"])) == len(sources):

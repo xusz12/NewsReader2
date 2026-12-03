@@ -46,14 +46,19 @@ def test_workspace_tools_hide_details_until_selection_and_never_reveal_omitted_b
 
 
 @pytest.mark.parametrize("runtime", ["pi", "codex"])
-def test_oar_workspace_selects_with_titles_then_writes_only_selected_details(runtime):
-    snapshot = {"kind": "monthly", "sources": [source(1, "只有标题"), source(2, "已选新闻", body="被选正文"),
-                                               source(3, "未选新闻", body="不该被读到" * 50000)]}
+@pytest.mark.parametrize("kind", ["monthly", "weekly"])
+def test_oar_workspace_selects_with_titles_then_writes_only_selected_details(runtime, kind):
+    snapshot = {"kind": kind, "sources": [source(1, "只有标题"), source(2, "已选新闻", body="被选正文"),
+                                          source(3, "未选新闻", body="不该被读到" * 50000)]}
     config = {"runtime": runtime, "model": "fixture", "codex": {}, "limits": {"input_tokens": 100000}}
     def model(selected, prompt):
         w = selected["_workspace"]
         assert gen.EDITOR_RULES in prompt and gen.EDITION_RULES in prompt
-        assert w.status()["context"]["period_focus"] == gen.PERIOD_FOCUS["monthly"]
+        assert w.status()["context"]["period_focus"] == gen.PERIOD_FOCUS[kind]
+        assert gen.PERIOD_FOCUS[kind] in prompt
+        if kind == "weekly":
+            assert "阅读复盘" in prompt and "可以没有简讯" in prompt
+            assert w.workflow != rw.VERSION and "monthly_rules" not in w.status()["context"]
         assert "不该被读到" not in prompt and "被选正文" not in prompt
         material = w.invoke("report_sources", {})["items"]
         assert all(set(s) == {"ref", "title", "published_at", "source_name"} for s in material)
@@ -62,13 +67,17 @@ def test_oar_workspace_selects_with_titles_then_writes_only_selected_details(run
         plan = w.invoke("report_plan", {"parts": [{"id": "main", "title": "重点", "event_ids": [w.events()[0]["id"]]}], "omitted_events": []})
         assert "被选正文" in w.invoke("report_source", {"ref": "N00002"})["json_text"]
         assert "不该被读到" not in w.invoke("report_source", {"ref": "N00003"})["json_text"]
-        w.invoke("report_draft", {"part_id": "main", "revision": plan["revision"],
-            "briefs": [{"text": "标题事实及被选正文", "refs": ["N00001", "N00002"]}]})
+        paragraph = {"text": "标题事实及被选正文", "refs": ["N00001", "N00002"]}
+        draft = ({"sections": [{"title": "跨日进展", "paragraphs": [paragraph]}], "briefs": []}
+                 if kind == "weekly" else {"briefs": [paragraph]})
+        assert "saved" in w.invoke("report_draft", {"part_id": "main", "revision": plan["revision"], **draft})
         for action in final_actions(w)["actions"]:
             assert "error" not in w.invoke(action["tool"], action["arguments"])
         return "已完成"
     result = rw.generate_workspace(snapshot, config, model, Checkpoints(), lambda *a, **kw: None)
     assert {s["ref"] for s in result["sources"]} == {"N00001", "N00002"}
+    if kind == "weekly":
+        assert result["sections"][0]["title"] == "跨日进展" and result["briefs"] == []
 
 
 @pytest.mark.parametrize("with_section", [False, True])

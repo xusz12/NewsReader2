@@ -1,4 +1,4 @@
-import { $, api, escapeHTML as e, errorText, icon, markdown, quoteSourceLabel, mobileViewport, resizeAutoFields } from "./ui.js";
+import { $, api, escapeHTML as e, errorText, icon, markdown, quoteSourceLabel, mobileViewport, resizeAgentInput } from "./ui.js";
 import { keyboard, displayKey } from "./keyboard-shortcuts.js";
 import { replyIsVisible } from "./agent-notifications.js?v=browser-push-1";
 import { PersonalAssistantSettings } from "./personal-assistant-settings.js";
@@ -32,7 +32,7 @@ export class PersonalAssistant {
         <button type="button" class="agent-btn agent-jump-latest" id="personalAssistantJump" aria-controls="personalAssistantMessages" aria-label="回到底部" title="回到底部" hidden>${icon("arrowDown")}</button></div>
       <div class="agent-context"><p id="personalAssistantStatus" role="status" aria-live="polite"></p><button type="button" class="reader-tool-btn" id="personalAssistantReload" hidden>重新读取</button><button type="button" class="reader-tool-btn" id="personalAssistantRetry" hidden>重试本轮</button></div>
       <div class="agent-context" id="personalAssistantQuote" hidden></div>
-      <div class="agent-input-row"><textarea class="agent-input" rows="1" data-auto-rows data-auto-min-rows="1" data-auto-max-rows="5" id="personalAssistantInput" aria-label="与个人助手对话" aria-describedby="personalAssistantInputHint" placeholder="聊聊新闻，或继续之前的想法…" maxlength="20000"></textarea><span class="sr-only" id="personalAssistantInputHint">电脑按 Enter 发送，Shift Enter 换行；手机按发送按钮或 Ctrl / Command Enter 发送。</span><button type="button" class="agent-send-btn" id="personalAssistantSend" aria-label="发送消息">${icon("send")}</button></div></div>
+      <div class="agent-input-row"><textarea class="agent-input agent-input--auto" rows="1" enterkeyhint="enter" id="personalAssistantInput" aria-label="与个人助手对话" aria-describedby="personalAssistantInputHint" placeholder="聊聊新闻，或继续之前的想法…" maxlength="20000"></textarea><span class="sr-only" id="personalAssistantInputHint">电脑按 Enter 发送，Shift Enter 换行；手机按发送按钮或 Ctrl / Command Enter 发送。</span><button type="button" class="agent-send-btn" id="personalAssistantSend" aria-label="发送消息">${icon("send")}</button></div></div>
       <div class="personal-assistant-view settings-detail" id="personalAssistantPreferences" hidden></div>`;
     this.chat = $("#personalAssistantChat");
     this.preferences = $("#personalAssistantPreferences");
@@ -59,6 +59,7 @@ export class PersonalAssistant {
     $("#personalAssistantReload").onclick = () => this.replyTarget ? this.load() : this.refresh();
     $("#personalAssistantSend").onclick = () => this.stopAction ? this.stop() : this.send();
     this.input.oninput = () => {this.saveDraft(); this.resize(); this.renderStatus();};
+    this.input.oncompositionend = () => this.resize();
     this.input.onkeydown = event => {
       if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 &&
           (event.ctrlKey || event.metaKey || (!mobileViewport.matches && !event.shiftKey))) {
@@ -99,10 +100,10 @@ export class PersonalAssistant {
     return "";
   }
   get open() { return this.trigger.getAttribute("aria-expanded") === "true"; }
-  get chatVisible() { return this.open && !this.chat.hidden; }
+  get chatVisible() { return this.open && this.preferences.hidden; }
   openSettings(tab = "general") {
     this.openDrawer();
-    if (!this.chat.hidden) {
+    if (this.preferences.hidden) {
       this.chatScroll = this.stream.scrollTop;
       this.followLatest = this.atBottom();
       const top = this.stream.getBoundingClientRect().top;
@@ -110,7 +111,7 @@ export class PersonalAssistant {
       this.chatOffset = this.chatAnchor ? this.chatAnchor.getBoundingClientRect().top - top : 0;
     }
     clearTimeout(this.timer);
-    this.chat.hidden = true;
+    this.chat.inert = true;
     this.preferences.hidden = false;
     this.panel.setAttribute("aria-labelledby", "personalAssistantSettingsTitle");
     if (!this.settings.host) this.settings.mount(this.preferences, () => this.backToChat());
@@ -120,7 +121,7 @@ export class PersonalAssistant {
   displayChat() {
     if (this.preferences.hidden) return;
     this.preferences.hidden = true;
-    this.chat.hidden = false;
+    this.chat.inert = false;
     this.panel.setAttribute("aria-labelledby", "personalAssistantName");
     this.resize();
     this.stream.scrollTop = this.followLatest ? this.stream.scrollHeight : this.chatScroll;
@@ -180,12 +181,12 @@ export class PersonalAssistant {
       }
     }
     if (!this.chatVisible) return;
-    const row=this.input.parentElement, rowStyle=getComputedStyle(row), inputStyle=getComputedStyle(this.input);
-    const line=parseFloat(inputStyle.lineHeight), padding=parseFloat(inputStyle.paddingTop)+parseFloat(inputStyle.paddingBottom)+2;
-    const fixed=[...this.chat.children].filter(node=>node!==row && node!==this.stream.parentElement).reduce((sum,node)=>sum+node.getBoundingClientRect().height,0);
-    const available=this.panel.clientHeight-fixed-parseFloat(rowStyle.paddingTop)-parseFloat(rowStyle.paddingBottom)-line*2;
-    this.input.dataset.autoMaxRows=Math.max(1,Math.min(5,Math.floor((available-padding)/line)));
-    resizeAutoFields(this.chat);
+    const row = this.input.parentElement, style = getComputedStyle(row);
+    const line = parseFloat(getComputedStyle(this.input).lineHeight);
+    const fixed = [...this.chat.children].filter(node => node !== row && node !== this.stream.parentElement)
+      .reduce((sum, node) => sum + node.offsetHeight, 0);
+    const available = this.chat.clientHeight - fixed - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - parseFloat(style.borderTopWidth) - line;
+    resizeAgentInput(this.input, 5, available);
   }
   saveDraft() {
     try {

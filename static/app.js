@@ -168,6 +168,7 @@ const appearanceControls = {theme:$("#themeSelect"), fontSize:$("#fontSizeSelect
 const personalAssistant = new PersonalAssistant({
   selects,
   onLayoutChange: () => {
+    resetEdgeSwipe();
     layout.sync();
     closeNav();
     syncMobileLayers();
@@ -185,14 +186,14 @@ const settings = new SettingsPanel({
   },
   onOpen: () => {
     if (mobileViewport.matches) personalAssistant.close();
-    resetDetailSwipe();
+    resetEdgeSwipe();
     closeNav();
     $("#selectionPopover").classList.remove("show");
     clearTimeout(feedEndTimer);
     feedEndTimer = null;
   },
   onViewChange: () => {
-    resetDetailSwipe();
+    resetEdgeSwipe();
     layout.sync({restorePanels:true});
     syncMobileLayers();
     if (state.collection === "reports") {
@@ -1804,7 +1805,7 @@ function exitReader() {
     if (topics.returnFromArticle()) return;
     topics.leaveDetail();
   }
-  resetDetailSwipe();
+  resetEdgeSwipe();
   $("#feedView").classList.remove("mobile-reader-active");
   syncMobileLayers();
   requestAnimationFrame(trackFeedReading);
@@ -1826,69 +1827,80 @@ function syncMobileLayers() {
   agent.syncPlacement();
   topics.scheduleViewed();
 }
-let detailSwipe = null;
-function resetDetailSwipe() {
-  if (!detailSwipe) return;
-  detailSwipe.panel.style.transition = "";
-  detailSwipe.panel.style.transform = "";
-  detailSwipe = null;
+let edgeSwipe = null;
+function resetEdgeSwipe() {
+  if (!edgeSwipe) return;
+  edgeSwipe.listeners.abort();
+  edgeSwipe.panel.classList.remove("is-swiping");
+  edgeSwipe.panel.style.transition = "";
+  edgeSwipe.panel.style.transform = "";
+  edgeSwipe = null;
 }
 function canSwipeDetail(panel) {
-  if (!singlePane.matches || !panel.classList.contains("active") || getSelection()?.toString()) return false;
+  if (!singlePane.matches || !panel.classList.contains("active")) return false;
   if (panel.id === "detailPanelSettings")
     return settings.open && $("#feedView").classList.contains("settings-detail-active");
   return !settings.open &&
     $("#feedView").classList.contains("mobile-reader-active") &&
     !(["detailPanelFeed", "detailPanelReports"].includes(panel.id) && agent.open);
 }
-for (const panel of $$("#detailPanelFeed, #detailPanelIdeas, #detailPanelSummaries, #detailPanelTopics, #detailPanelReports, #detailPanelSettings")) {
+function bindEdgeBack(panel, enabled, back) {
+  const canSwipe = () => enabled() && !panel.closest("[inert]") && !getSelection()?.toString();
   panel.addEventListener("touchstart", event => {
-    resetDetailSwipe();
-    if (!canSwipeDetail(panel) || event.touches.length !== 1 ||
-        event.target.closest('input,textarea,select,button,a,[contenteditable="true"],#agentDock,.topic-timeline')) return;
+    if (!canSwipe()) return;
+    resetEdgeSwipe();
+    if (event.touches.length !== 1 ||
+        event.target.closest('input,textarea,select,button,a,label,[contenteditable="true"],#agentDock,.topic-timeline')) return;
     const touch = event.touches[0];
     const edge = touch.clientX - panel.getBoundingClientRect().left;
     if (edge < 0 || edge > 40) return;
-    detailSwipe = { panel, id: touch.identifier, x: touch.clientX, y: touch.clientY, dx: 0, dy: 0, horizontal: false };
+    const listeners = new AbortController();
+    edgeSwipe = { panel, listeners, id: touch.identifier, x: touch.clientX, y: touch.clientY, dx: 0, dy: 0, horizontal: false };
+    for (const target of new Set([event.target, panel])) {
+      target.addEventListener("touchmove", move, { passive: false, signal: listeners.signal });
+      target.addEventListener("touchend", end, { passive: true, signal: listeners.signal });
+      target.addEventListener("touchcancel", resetEdgeSwipe, { passive: true, signal: listeners.signal });
+    }
   }, { passive: true });
-  panel.addEventListener("touchmove", event => {
-    if (!detailSwipe) return;
+  function move(event) {
+    if (event.defaultPrevented) return;
     const touch = event.touches[0];
-    if (!canSwipeDetail(panel) || event.touches.length !== 1 || touch.identifier !== detailSwipe.id) {
-      resetDetailSwipe();
+    if (!canSwipe() || event.touches.length !== 1 || touch.identifier !== edgeSwipe.id) {
+      resetEdgeSwipe();
       return;
     }
-    const dx = touch.clientX - detailSwipe.x, dy = touch.clientY - detailSwipe.y;
-    if (!detailSwipe.horizontal) {
+    const dx = touch.clientX - edgeSwipe.x, dy = touch.clientY - edgeSwipe.y;
+    if (!edgeSwipe.horizontal) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return;
       if (dx <= 0 || Math.abs(dx) <= Math.abs(dy) * 1.5) {
-        resetDetailSwipe();
+        resetEdgeSwipe();
         return;
       }
-      detailSwipe.horizontal = true;
+      edgeSwipe.horizontal = true;
+      panel.classList.add("is-swiping");
     }
-    if (!event.cancelable) { resetDetailSwipe(); return; }
+    if (!event.cancelable) { resetEdgeSwipe(); return; }
     event.preventDefault();
-    detailSwipe.dx = dx;
-    detailSwipe.dy = dy;
+    edgeSwipe.dx = dx;
+    edgeSwipe.dy = dy;
     const offset = Math.max(0, Math.min(dx, panel.clientWidth * 0.9));
     panel.style.transition = "none";
     panel.style.transform = `translateX(${offset}px)`;
-  }, { passive: false });
-  panel.addEventListener("touchend", () => {
-    if (!detailSwipe) return;
-    const close = canSwipeDetail(panel) && detailSwipe.horizontal &&
-      detailSwipe.dx > 72 && detailSwipe.dx > Math.abs(detailSwipe.dy) * 1.5;
-    resetDetailSwipe();
-    if (close) {
-      if (panel.id === "detailPanelSettings") settings.showCategories();
-      else exitReader();
-    }
-  }, { passive: true });
-  panel.addEventListener("touchcancel", resetDetailSwipe, { passive: true });
+  }
+  function end(event) {
+    const close = !event.touches?.length && canSwipe() && edgeSwipe.horizontal &&
+      edgeSwipe.dx > 72 && edgeSwipe.dx > Math.abs(edgeSwipe.dy) * 1.5;
+    resetEdgeSwipe();
+    if (close) back();
+  }
 }
+for (const panel of $$("#detailPanelFeed, #detailPanelIdeas, #detailPanelSummaries, #detailPanelTopics, #detailPanelReports, #detailPanelSettings")) {
+  bindEdgeBack(panel, () => canSwipeDetail(panel), panel.id === "detailPanelSettings" ? () => settings.showCategories() : exitReader);
+}
+bindEdgeBack(personalAssistant.panel, () => mobileViewport.matches && personalAssistant.chatVisible, () => personalAssistant.close(true));
+bindEdgeBack(personalAssistant.preferences, () => mobileViewport.matches && personalAssistant.open && !personalAssistant.preferences.hidden, () => personalAssistant.backToChat());
 singlePane.addEventListener("change", event => {
-  resetDetailSwipe();
+  resetEdgeSwipe();
   if (singlePane.matches && !mobileViewport.matches && !event.detail.restorePanels) {
     if (settings.open) {
       $("#feedView").classList.add("settings-detail-active");

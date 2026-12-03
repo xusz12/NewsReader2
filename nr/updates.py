@@ -13,6 +13,7 @@ import uuid
 from contextlib import closing
 from datetime import datetime
 from http.client import HTTPException
+from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -37,6 +38,7 @@ UPDATE_CHECK_TTL = 300
 UPDATE_TOKEN_TTL = 600
 RELEASE_NOTE_HEADING_RE = re.compile(r"^###\s+(?P<date>\d{4}-\d{2}-\d{2})\s+—\s+(?P<title>.+?)\s*$")
 VERSION_RE = re.compile(r"\bv\d+(?:\.\d+){1,3}\b", re.IGNORECASE)
+RELEASE_GROUPS = {"#### feat": "新增功能", "#### improve": "体验优化", "#### fix": "问题修复"}
 
 
 def categorize_release_note(title: str) -> str:
@@ -55,6 +57,31 @@ def _stable_version(tag: object) -> tuple[int, ...] | None:
     return parts + (0,) * (4 - len(parts))
 
 
+def _release_notes(lines):
+    current = None
+    seen = set()
+    for raw in lines:
+        line = raw.rstrip()
+        if re.match(r"^#{2,3}\s+", line):
+            if current and current["lines"]:
+                seen.add(current["version"].lower())
+                yield current
+            current = None
+            heading = RELEASE_NOTE_HEADING_RE.match(line)
+            if heading:
+                title = heading["title"].strip()
+                version = VERSION_RE.search(title)
+                if version and version[0].lower() not in seen:
+                    current = {"date": heading["date"], "title": title, "version": version[0],
+                               "category": categorize_release_note(title), "lines": []}
+        elif current and line.strip():
+            cleaned = line.strip()
+            cleaned = RELEASE_GROUPS.get(cleaned.lower(), cleaned)
+            current["lines"].append(cleaned.removeprefix("- ").strip().replace("**", ""))
+    if current and current["lines"]:
+        yield current
+
+
 class Updates:
     def __init__(self, db):
         self.db = db
@@ -63,72 +90,33 @@ class Updates:
         self.check_url = github_tags_url(UPDATE_REPOSITORY_URL)
         self.check_lock = threading.Lock()
         self.check_cache = None
+        self.release_note_cache = None
         self.daily_thread = None
         self.tokens = {}
         self.launch_lock = threading.Lock()
         self.process = None
 
     def parse_release_notes(self) -> list[dict]:
-        """Parse versioned entries from the whole CHANGELOG in file order.
-
-    CHANGELOG.md is the single source for the settings-page release notes.  Do
-    not depend on a particular section heading: version entries may be placed
-    before or after ``## What's Changed`` as the file evolves.
-    """
-        if not self.changelog_path.exists():
+        try:
+            with self.changelog_path.open(encoding="utf-8") as source:
+                return list(_release_notes(source))
+        except FileNotFoundError:
             return []
 
-        lines = self.changelog_path.read_text(encoding="utf-8").splitlines()
-        notes: list[dict] = []
-        seen_versions: set[str] = set()
-        current: dict | None = None
-
-        def finalize_current() -> None:
-            nonlocal current
-            if current is None:
-                return
-            version = str(current.get("version") or "").lower()
-            # Only publish standard version entries with actual release content.
-            # This excludes headings such as "待发布" and empty placeholders.
-            if version and current["lines"] and version not in seen_versions:
-                notes.append(current)
-                seen_versions.add(version)
-            current = None
-
-        for raw_line in lines:
-            line = raw_line.rstrip()
-            # A level-2/3 heading always terminates the previous entry.  A
-            # non-version heading is intentionally ignored rather than becoming a
-            # release note itself.
-            if re.match(r"^#{2,3}\s+", line):
-                match = RELEASE_NOTE_HEADING_RE.match(line)
-                finalize_current()
-                if not match:
-                    continue
-                title = match.group("title").strip()
-                version_match = VERSION_RE.search(title)
-                current = {
-                    "date": match.group("date"),
-                    "title": title,
-                    "version": version_match.group(0) if version_match else "",
-                    "category": categorize_release_note(title),
-                    "lines": [],
-                }
-                continue
-            if current is None or not line.strip():
-                continue
-            cleaned = line.strip()
-            # Release groups use level-4 Markdown headings; the settings view is
-            # plain text, so expose readable labels rather than Markdown markers.
-            group_labels = {"#### feat": "新增功能", "#### improve": "体验优化", "#### fix": "问题修复"}
-            cleaned = group_labels.get(cleaned.lower(), cleaned)
-            if cleaned.startswith("- "):
-                cleaned = cleaned[2:].strip()
-            cleaned = cleaned.replace("**", "")
-            current["lines"].append(cleaned)
-
-        finalize_current()
-        return notes
+    def _target_release_note(self, latest):
+        url = urljoin(self.check_url, f"contents/CHANGELOG.md?ref={latest['commit']}")
+        key = (url, latest["version"])
+        if self.release_note_cache and self.release_note_cache[0] == key:
+            return self.release_note_cache[1]
+        req = Request(url, headers={"Accept": "application/vnd.github.raw+json", "User-Agent": "news-reader-updater"})
+        try:
+            with urlopen(req, timeout=5, context=verified_context()) as response:
+                notes = _release_notes(line.decode("utf-8") for line in response)
+                note = next((entry for entry in notes if entry["version"].lower() == latest["version"]), None)
+        except (OSError, ValueError, HTTPException):
+            return None
+        self.release_note_cache = key, note
+        return note
 
     def _version_manifest(self) -> dict:
         try:
@@ -272,6 +260,8 @@ class Updates:
                 "available": available, "checked_at": int(self.check_cache["checked_at"]),
                 "repository": UPDATE_REPOSITORY_URL,
             }
+            if available:
+                payload["release_note"] = self._target_release_note(latest)
         return {**payload, **self._update_preflight()}
 
 

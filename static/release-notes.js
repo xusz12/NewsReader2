@@ -3,7 +3,7 @@ import { $, api, escapeHTML as e, errorText } from "./ui.js";
 const pageSize = 10;
 const categories = new Set(["新增功能", "体验优化", "问题修复"]);
 
-function releaseContent(note) {
+export function releaseContent(note) {
   const lines = note.body ? note.body.split(/\r?\n/) : note.lines || note.items || [];
   const groups = [{title:"", entries:[]}];
   for (const raw of lines) {

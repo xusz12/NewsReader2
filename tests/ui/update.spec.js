@@ -5,6 +5,7 @@ const current = { ok: true, version: 'v0.0.6', commit: 'a'.repeat(40), repositor
 const latest = { tag: 'v0.0.7', version: 'v0.0.7', commit: 'b'.repeat(40) };
 const available = { ok: true, enabled: true, current_version: current.version, current_commit: current.commit,
   repository: current.repository, latest, available: true, can_update: true, managed_launcher: true,
+  release_note: { version: latest.version, lines: ['新增功能', '可以查看更新内容', '问题修复', '正文保留 <br> 标记'] },
   check_token: 'checked-target', blockers: [], checked_at: 1792152000, status: 'update_available' };
 
 async function setup(page, checked = available) {
@@ -119,6 +120,13 @@ test('update results stay hidden until checking, then show progress and the resu
   await expect(page.locator('#settingsDetailTitle')).toBeFocused();
   finish();
   await expect(page.locator('#applyUpdateBtn')).toBeVisible();
+  await expect(page.locator('#checkUpdateBtn')).toBeHidden();
+  await page.locator('#settingsSearchInput').press('Enter');
+  await expect(page.locator('#applyUpdateBtn')).toBeFocused();
+  await expect(page.locator('#updateChanges').getByRole('heading', { name: '更新内容' })).toBeVisible();
+  await expect(page.locator('#updateChanges h5')).toHaveText(['新增功能','问题修复']);
+  await expect(page.locator('#updateChanges li')).toHaveText(['可以查看更新内容','正文保留 <br> 标记']);
+  await expect(page.locator('#updateChanges br')).toHaveCount(0);
   await expect(page.locator('#updateResult')).toBeVisible();
 });
 
@@ -132,6 +140,7 @@ for (const [status, text, remote] of [
     await page.locator('#checkUpdateBtn').click();
     await expect(page.locator('#updateResult')).toContainText(text);
     await expect(page.locator('#applyUpdateBtn')).toBeHidden();
+    await expect(page.locator('#updateChanges')).toBeHidden();
   });
 }
 
@@ -141,17 +150,28 @@ test('update blockers explain local changes and launcher requirements', async ({
   await expect(page.locator('#updateResult')).toContainText('未提交的修改');
   await expect(page.locator('#updateResult')).toContainText('启动NewsReader.command');
   await expect(page.locator('#applyUpdateBtn')).toBeHidden();
+  await expect(page.locator('#checkUpdateBtn')).toBeVisible();
+  await expect(page.locator('#updateChanges li').first()).toHaveText('可以查看更新内容');
 });
 
 test('failed recheck clears the previous update action and can be retried', async ({ page }) => {
-  await setup(page);
+  await setup(page, {...available, release_note:null});
   await page.locator('#checkUpdateBtn').click();
-  await expect(page.locator('#applyUpdateBtn')).toBeVisible();
+  await expect(page.locator('#updateChanges')).toContainText('暂未取得此版本的更新说明');
+  await page.route('**/api/update/apply', route => route.fulfill({status:409,json:{ok:false,error:'expired_check_token'}}));
+  await page.locator('#applyUpdateBtn').click();
+  await answerConfirm(page);
+  await expect(page.locator('#updateResult')).toContainText('检查结果已过期');
+  await expect(page.locator('#checkUpdateBtn')).toBeVisible();
+  await expect(page.locator('#applyUpdateBtn')).toBeHidden();
   await page.route('**/api/update/check?force=1', route => route.fulfill({ status: 502, json: { ok: false, error: 'update_check_failed' } }));
   await page.locator('#checkUpdateBtn').click();
   await expect(page.locator('#updateResult')).toContainText('无法读取 GitHub');
   await expect(page.locator('#applyUpdateBtn')).toBeHidden();
   await expect(page.locator('#checkUpdateBtn')).toBeEnabled();
+  await page.route('**/api/update/check?force=1', route => route.fulfill({json:available}));
+  await page.locator('#checkUpdateBtn').click();
+  await expect(page.locator('#applyUpdateBtn')).toBeVisible();
 });
 
 test('unsaved settings prevent applying an update', async ({ page }) => {
@@ -230,6 +250,7 @@ for (const width of [360, 1440]) {
 
 for (const width of [390, 1440]) test(`daily update badges acknowledge only the viewed version at ${width}`, async ({page}) => {
   await page.setViewportSize({width, height:844});
+  await page.addInitScript(() => localStorage.setItem('newsreader_workbench_font_size','extra-large'));
   let version = latest.version, seen, manual = 0, applied = 0;
   await page.route('**/api/update/notice', async route => {
     if (route.request().method() === 'POST') {
@@ -246,16 +267,32 @@ for (const width of [390, 1440]) test(`daily update badges acknowledge only the 
   await expect(dots).toHaveText(['1','1']);
   await expect(check).toHaveClass(/update-available/);
   await expect(page.locator('#applyUpdateBtn')).toBeHidden();
-  for (const theme of ["light","dark","system","eink"]) {
+  const typography = node => {
+    const {fontSize, fontFamily, fontWeight, lineHeight} = getComputedStyle(node);
+    return [fontSize, fontFamily, fontWeight, lineHeight, node.offsetHeight];
+  };
+  const themes = [['light','light'],['dark','dark'],['system','light'],['system','dark'],['eink','light']];
+  const fonts = new Map();
+  for (const [theme, scheme] of themes) {
+    await page.emulateMedia({colorScheme:scheme});
     await chooseTheme(page, theme);
+    fonts.set(theme + scheme, await check.evaluate(typography));
     await expect.poll(() => contrast(check)).toBeGreaterThanOrEqual(4.5);
   }
   expect(manual).toBe(0);
   await check.click();
   await expect(page.locator('#updateConclusion')).toContainText(version);
   await expect(dots).toHaveText(['','']);
-  await expect(check).toHaveClass(/update-available/);
-  await expect(page.locator('#applyUpdateBtn')).toBeVisible();
+  await expect(check).toBeHidden();
+  const apply = page.locator('#applyUpdateBtn');
+  await expect(apply).toBeVisible();
+  for (const [theme, scheme] of themes) {
+    await page.emulateMedia({colorScheme:scheme});
+    await chooseTheme(page, theme);
+    expect(await apply.evaluate(typography)).toEqual(fonts.get(theme + scheme));
+    await expect.poll(() => contrast(apply)).toBeGreaterThanOrEqual(4.5);
+    expect(await page.locator('#updateResult').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
   await page.reload();
   await openSystem(page);
   await expect(dots).toHaveText(['','']);

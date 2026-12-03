@@ -316,6 +316,40 @@ export function focusTrap(event, container) {
     first.focus();
   }
 }
+let agentInputMeasure;
+export function resizeAgentInput(input, maxRows, availableHeight) {
+  if (!input.getClientRects().length) return;
+  const style = getComputedStyle(input), line = parseFloat(style.lineHeight);
+  const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+  const extra = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + border;
+  const minimum = line + extra;
+  const limit = Math.max(minimum, Math.min(line * maxRows + extra, availableHeight));
+  if (style.fieldSizing === "content") {
+    const maximum = (input.value ? limit : minimum) + "px";
+    if (input.style.maxHeight !== maximum) input.style.maxHeight = maximum;
+    return;
+  }
+  if (!agentInputMeasure) {
+    agentInputMeasure = document.createElement("textarea");
+    agentInputMeasure.className = "agent-input agent-input-measure";
+    agentInputMeasure.rows = 1;
+    agentInputMeasure.tabIndex = -1;
+    agentInputMeasure.inert = true;
+    agentInputMeasure.setAttribute("aria-hidden", "true");
+    document.body.append(agentInputMeasure);
+  }
+  const measure = agentInputMeasure;
+  for (const property of ["width", "font", "lineHeight", "letterSpacing", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight", "borderTopWidth", "borderBottomWidth", "borderLeftWidth", "borderRightWidth", "boxSizing"]) {
+    if (measure.style[property] !== style[property]) measure.style[property] = style[property];
+  }
+  measure.value = input.value || " ";
+  const measured = measure.scrollHeight + border;
+  const height = Math.min(limit, Math.max(minimum, measured)) + "px";
+  if (input.style.height !== height) input.style.height = height;
+  const overflow = measured > limit ? "auto" : "hidden";
+  if (input.style.overflowY !== overflow) input.style.overflowY = overflow;
+}
+
 // Measure a hidden visual copy so resizing never collapses the focused field.
 export function resizeAutoFields(root) {
   const fields = [...root.querySelectorAll('textarea[data-auto-rows]')].filter(field => field.getClientRects().length);

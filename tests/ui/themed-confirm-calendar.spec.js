@@ -146,13 +146,14 @@ test('clear sessions and secret delete cancel, refuse changed targets, then exec
 
 test('update confirmation rechecks its target and cancellation never posts', async ({ page }) => {
   let target = 'v0.1.2', applied = 0;
+  await page.route('**/api/update/notice', route => route.fulfill({json:{ok:true,available:true,latest_version:target,unseen:false}}));
   await page.route('**/api/update/status', route => route.fulfill({ json: applied ? { run_id: 'test-run', status: 'failed' } : { status: 'idle' } }));
   await page.route('**/api/update/check?*', route => route.fulfill({ json: { enabled: true, current_version: 'v0.1.1', available: true, can_update: true, check_token: target, latest: { version: target, commit: 'b'.repeat(40), tag: target } } }));
   await page.route('**/api/update/apply', route => { applied++; return route.fulfill({ status: 202, json: { run_id: 'test-run' } }); });
   await start(page); await system(page); await page.locator('#checkUpdateBtn').click();
   await page.locator('#applyUpdateBtn').click(); await answerConfirm(page, false); expect(applied).toBe(0);
   await page.locator('#applyUpdateBtn').click(); await expect(modal(page)).toBeVisible();
-  target = 'v0.1.3'; await page.locator('#checkUpdateBtn').evaluate(node => node.click());
+  target = 'v0.1.3'; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.locator('#updateConclusion')).toContainText('v0.1.3'); await answerConfirm(page);
   await expect(page.locator('#updateConclusion')).toContainText('已变化'); expect(applied).toBe(0);
   await page.locator('#checkUpdateBtn').click(); await page.locator('#applyUpdateBtn').click(); await answerConfirm(page);

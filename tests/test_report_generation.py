@@ -137,6 +137,65 @@ def test_coverage_repair_reads_only_missing_material_and_can_retain_it(budget):
     assert len(seen) == 1 and result["briefs"][0]["refs"] == ["N00002"]
 
 
+def test_weekly_review_supplements_the_same_theme_during_selection_and_writing(budget):
+    budget["limits"]["input_tokens"] = 10000
+    sources = [source(1, "港口预计周五全面复航", published_at="2026-11-23"),
+               source(2, "周五仅客运复航", published_at="2026-11-27", body="货运仍待安全检查。" + "安全检查记录。" * 950),
+               source(3, "港口例行报价持平", published_at="2026-11-26")]
+    title = "港口恢复了哪些航线？"
+    opening = {"text": "周一港口预计周五全面复航。", "refs": ["N00001"]}
+    def draft(paragraph, omitted=None):
+        result = {"sections": [{"title": title, "paragraphs": [paragraph]}], "briefs": []}
+        if omitted is not None:
+            result["omitted"] = omitted
+        return gen.encoded(result)
+
+    calls, cache = [], Checkpoints()
+    cache.saved[f"{gen.WORKFLOW_VERSION}:v2:direct:checked"] = {
+        "report": gen.validate_report(edition(["N00003"]), sources, "weekly"), "omitted": ["N00001", "N00002"]}
+    def model(config, prompt):
+        assert "阅读复盘" in prompt and "可以没有简讯" in prompt
+        material = json.loads(prompt.rsplit("\n新闻资料：", 1)[1])
+        refs = [r for item in material for r in item["refs"]]
+        writing = "body" in material[0]
+        supplement = "只补写本批来源" in prompt
+        calls.append((writing, supplement, refs))
+        if not supplement:
+            return draft(opening, None if writing else [])
+        assert title in prompt and "港口预计周五全面复航" not in prompt
+        if writing:
+            assert "货运仍待安全检查" in prompt
+            return draft({"text": "截至周五仅客运复航，货运仍待安全检查。", "refs": ["N00002"]})
+        assert "货运仍待安全检查" not in prompt
+        return draft({"text": "到了周五，仅客运复航。", "refs": ["N00002"]}, ["N00003"])
+
+    snapshot = {"kind": "weekly", "sources": sources}
+    result = gen.generate(snapshot, budget, model, cache)
+    assert calls == [(False, False, ["N00001", "N00002", "N00003"]), (False, True, ["N00002", "N00003"]),
+                     (True, False, ["N00001", "N00002"]), (True, True, ["N00002"])]
+    assert result["sections"] == [{"title": title, "paragraphs": [
+        {**opening, "emphasis": ""}, {"text": "截至周五仅客运复航，货运仍待安全检查。", "refs": ["N00002"], "emphasis": ""}]}]
+    assert result["briefs"] == [] and [s["ref"] for s in result["sources"]] == ["N00001", "N00002"]
+    assert gen.generate(snapshot, budget, lambda *_: pytest.fail("重复调用模型"), cache) == result
+
+
+def test_weekly_selection_repair_can_add_a_theme_and_an_independent_brief(budget):
+    sources = [source(1, "首条铁路复运"), source(2, "法院撤销禁令，开放市场准入"),
+               source(3, "港口恢复通关"), source(4, "例行公布日度报价")]
+    brief = {"text": "港口已恢复通关。", "refs": ["N00003"]}
+    def model(config, prompt):
+        if "只补写本批来源" not in prompt:
+            return gen.encoded(edition(["N00001"]))
+        section = {"title": "哪些企业可以进入市场？", "paragraphs": [
+            {"text": "法院撤销禁令，开放市场准入。", "refs": ["N00002"]}]}
+        return gen.encoded({"sections": [section], "briefs": [brief], "omitted": ["N00004"]})
+
+    result = gen.generate({"kind": "weekly", "sources": sources}, budget, model, Checkpoints())
+    assert [s["title"] for s in result["sections"]] == ["主要变化", "哪些企业可以进入市场？"]
+    assert result["briefs"] == [brief]
+    assert [s["ref"] for s in result["sources"]] == ["N00001", "N00002", "N00003"]
+
+
 def test_bad_block_repaired_without_rewriting_good_block_or_repeating_draft(budget):
     value = edition(["N00001"])
     good = copy.deepcopy(value["sections"][0])

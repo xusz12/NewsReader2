@@ -3161,8 +3161,10 @@ button:disabled {
 }
 .settings-source-group .sub-source-item > label > span:first-of-type { flex: 1; }
 .settings-source-group .sub-source-item > button { flex-shrink: 0; margin-inline-start: auto; }
-#updateResult { white-space: pre-line; overflow-wrap: anywhere; margin-block: var(--space-4); padding: var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-subtle); color: var(--fg); }
+#updateResult { overflow-wrap: anywhere; margin-block: var(--space-4); padding: var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-subtle); color: var(--fg); }
 #updateConclusion { display: block; font-size: var(--fs-body); font-weight: 600; line-height: 1.6; }
+#updateExplanation { white-space: pre-line; }
+#updateChanges { margin-block-start: var(--space-3); padding-bottom: 0; }
 #updateExplanation, #updateCheckedAt { display: block; font-size: var(--fs-meta); color: var(--muted); line-height: 1.7; margin: var(--space-2) 0 0; }
 #updateExplanation:empty, #updateCheckedAt:empty { display: none; }
 #updateRepository {
@@ -3777,6 +3779,7 @@ button:disabled {
 .agent-model-status { font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .agent-input-row { align-items: flex-end; flex-shrink: 0; padding: var(--space-3); gap: var(--space-2); }
 .agent-input { min-width: 0; resize: none; box-sizing: border-box; line-height: 1.5; font-family: var(--font-body); }
+.agent-input--auto { field-sizing: content; }
 .agent-input-measure { position: fixed; top: 0; left: 0; height: 0 !important; min-height: 0 !important; max-height: none !important; visibility: hidden; pointer-events: none; overflow: hidden; }
 :where(.drawer-navigation) .mobile-menu-btn {
   display: inline-flex;
@@ -3976,15 +3979,17 @@ button:disabled {
   position: absolute;
   inset-block: 0;
   inset-inline-end: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   width: var(--personal-assistant-width);
   min-height: 0;
   overflow: hidden;
   background: var(--surface);
   color: var(--fg);
 }
-.personal-assistant-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.personal-assistant-view { grid-area: 1 / 1; display: flex; flex-direction: column; min-height: 0; }
+.personal-assistant-view[inert] { visibility: hidden; }
+.personal-assistant-view.settings-detail { background: var(--surface); }
 .personal-assistant-view.settings-detail > :is(.agent-context, .settings-main, .settings-status) { padding-inline: var(--space-4); }
 .personal-assistant-drawer .agent-chat-stream { min-height: 0; overscroll-behavior: contain; }
 .agent-body.agent-message-area { position: relative; padding: 0; }
@@ -4016,10 +4021,12 @@ button:disabled {
 }
 @media (max-width: 920px) and (prefers-reduced-motion: no-preference) {
   :root:not([data-theme="eink"]) .assistant-open .personal-assistant-drawer { animation: assistant-drawer-enter var(--motion-normal) var(--ease-standard); }
+  :root:not([data-theme="eink"]) :is(.personal-assistant-drawer, .personal-assistant-view.settings-detail) { transition: transform var(--motion-normal) var(--ease-standard); }
 }
 @media (max-width: 920px) {
   .personal-assistant-slot { display: contents; overflow: visible; transition: none; }
   .personal-assistant-slot::after { display: none; }
+  .personal-assistant-drawer:has(> .settings-detail.is-swiping) > .personal-assistant-view[inert] { visibility: visible; }
   .app-root:not(.assistant-open) .personal-assistant-drawer { display: none; }
   .app-root.assistant-fullscreen {
     --assistant-top: 0px;

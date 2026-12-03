@@ -130,8 +130,8 @@ async function openReader(page) {
   await expect(page.locator('#detailPanelFeed')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
 }
 
-async function swipe(page, { x = 20, dx = 110, dy = 4, cancel = false, multi = false, finish = true, target = '#detailScrollArea' } = {}) {
-  return page.evaluate(({ x, dx, dy, cancel, multi, finish, target }) => {
+async function swipe(page, { x = 20, dx = 110, dy = 4, cancel = false, multi = false, finish = true, replaceTarget = false, target = '#detailScrollArea' } = {}) {
+  return page.evaluate(({ x, dx, dy, cancel, multi, finish, replaceTarget, target }) => {
     const element = document.querySelector(target);
     const touch = (clientX, clientY, identifier = 1) => ({ identifier, target: element, clientX, clientY });
     const dispatch = (type, touches, changedTouches) => {
@@ -144,10 +144,11 @@ async function swipe(page, { x = 20, dx = 110, dy = 4, cancel = false, multi = f
     };
     const start = touch(x, 220), end = touch(x + dx, 220 + dy);
     dispatch('touchstart', [start], [start]);
+    if (replaceTarget) element.replaceWith(element.cloneNode(true));
     const consumed = dispatch('touchmove', multi ? [end, touch(x + 20, 230, 2)] : [end], [end]);
     if (finish) dispatch(cancel ? 'touchcancel' : 'touchend', [], [end]);
     return consumed;
-  }, { x, dx, dy, cancel, multi, finish, target });
+  }, { x, dx, dy, cancel, multi, finish, replaceTarget, target });
 }
 
 test('edge swipe returns to the news list without resetting its scroll position', async ({ page }) => {
@@ -166,6 +167,53 @@ test('edge swipe returns to the news list without resetting its scroll position'
   await expect(page.locator('#openNavBtn')).toBeVisible();
 });
 
+test('手机助手左缘右划从设置回到对话，再收起并保留文章和草稿', async ({page}) => {
+  await openReader(page);
+  const reader = page.locator('#detailScrollArea');
+  const scroll = await reader.evaluate(node => { node.scrollTop = 180; return node.scrollTop; });
+  expect(scroll).toBeGreaterThan(0);
+  const trigger = page.locator('#personalAssistantBtn'), input = page.locator('#personalAssistantInput');
+  await trigger.click();
+  await input.fill('第一行草稿\n第二行草稿');
+  const chat = '#personalAssistantMessages';
+  for (const gesture of [{x:70}, {dx:15,dy:100}, {dx:50}, {cancel:true}, {multi:true}, {target:'#personalAssistantInput'}]) {
+    await swipe(page, {target:chat, ...gesture});
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  }
+  await page.locator(chat).focus();
+  const selected = await page.locator(`${chat} :is(.agent-bubble, .agent-empty-caption)`).first().evaluate(node => {
+    getSelection().selectAllChildren(node);
+    return getSelection().toString();
+  });
+  expect(selected).not.toBe('');
+  expect(await swipe(page, {target:chat})).toBe(false);
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await page.locator('#personalAssistantSettingsBtn').click();
+  const name = page.locator('[data-personal-field="name"]');
+  await name.fill('待保存的名字');
+  expect(await swipe(page, {target:'[data-personal-field="name"]'})).toBe(false);
+  const prefs = page.locator('#personalAssistantPreferences');
+  expect(await swipe(page, {target:'#personalAssistantSettings .section-card-title span', replaceTarget:true, finish:false})).toBe(true);
+  expect((await prefs.boundingBox()).x).toBeCloseTo(110, 0);
+  await expect(input).toBeVisible();
+  await expect(page.locator('#personalAssistantChat')).toHaveJSProperty('inert', true);
+  await prefs.dispatchEvent('touchend');
+  await expect(prefs).toBeHidden();
+  await expect(page.locator('#personalAssistantSettingsBtn')).toBeFocused();
+  await expect(input).toHaveValue('第一行草稿\n第二行草稿');
+  await page.locator('#personalAssistantSettingsBtn').click();
+  await expect(name).toHaveValue('待保存的名字');
+  await page.locator('[data-personal-back]').click();
+  expect(await swipe(page, {target:chat})).toBe(true);
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger).toBeFocused();
+  await expect(page.locator('#feedView')).toHaveJSProperty('inert', false);
+  await expect(page.locator('#detailPanelFeed')).toBeVisible();
+  await expect(reader).toHaveJSProperty('scrollTop', scroll);
+  await trigger.click();
+  await expect(input).toHaveValue('第一行草稿\n第二行草稿');
+});
+
 test('中间单栏只接受从图标轨右侧开始的边缘返回', async ({page}) => {
   await page.setViewportSize({width:1024,height:768});
   await page.goto('/');
@@ -174,6 +222,8 @@ test('中间单栏只接受从图标轨右侧开始的边缘返回', async ({pag
   await expect(page.locator('#mobileReaderBackBtn')).toBeVisible();
   const detail = await page.locator('#detailPanelFeed').boundingBox();
   expect(detail.x).toBe(52);
+  const assistant = await page.locator('#personalAssistantPanel').boundingBox();
+  expect(await swipe(page,{x:assistant.x + 16,target:'#personalAssistantMessages'})).toBe(false);
   expect(await swipe(page,{x:20})).toBe(false);
   expect(await swipe(page,{x:detail.x + 16})).toBe(true);
   await expect(page.locator('#feedColFeed')).toHaveJSProperty('inert',false);

@@ -13,6 +13,7 @@ import {
   persist,
   icon,
   bindAgentWindowSize,
+  resizeAgentInput,
 } from "./ui.js";
 const activeStatuses = ["queued", "pending", "running", "streaming", "stopping"];
 const unfinishedStatuses = ["failed", "stopped", "interrupted"];
@@ -67,17 +68,6 @@ export class AgentPanel {
     this.dockHome = dock.parentElement;
     this.dockAnchor = document.createComment("Agent dock home");
     dock.before(this.dockAnchor);
-    this.inputMeasure = input.cloneNode();
-    this.inputMeasure.removeAttribute("id");
-    this.inputMeasure.removeAttribute("aria-label");
-    this.inputMeasure.removeAttribute("aria-describedby");
-    this.inputMeasure.className = "agent-input agent-input-measure";
-    this.inputMeasure.tabIndex = -1;
-    this.inputMeasure.inert = true;
-    this.inputMeasure.setAttribute("aria-hidden", "true");
-    this.inputMeasure.placeholder = "";
-    this.inputMeasure.rows = 1;
-    document.body.append(this.inputMeasure);
     input.addEventListener("compositionstart", () => { this.composing = true; });
     input.addEventListener("compositionend", () => { this.composing = false; this.scheduleInputSize(); });
     input.addEventListener("input", () => { this.draftChanged(); this.scheduleInputSize(); });
@@ -167,9 +157,7 @@ export class AgentPanel {
       }
     }
     if (!input.getClientRects().length) return;
-    const style = getComputedStyle(input), line = parseFloat(style.lineHeight);
-    const extra = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
-    let limit = Math.max(line + extra, Math.min(line * (mobile ? 5 : 8) + extra, height / 3));
+    let limit = height / 3;
     if (mobile && this.open) {
       const body = $(".agent-body", dock);
       const spacing = node => {
@@ -186,20 +174,9 @@ export class AgentPanel {
       }, spacing(body));
       // Short landscape/keyboard viewports must also leave room for the
       // surrounding chrome, including the chat/context padding.
-      limit = Math.max(line + extra, Math.min(limit, body.clientHeight - reserved));
+      limit = Math.min(limit, body.clientHeight - reserved);
     }
-    // Never shrink the focused control to auto/zero for measurement: WebKit
-    // reveals the caret while the keyboard pans, creating a scroll/layout loop.
-    const measure = this.inputMeasure;
-    for (const property of ["width", "font", "lineHeight", "letterSpacing", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight", "borderTopWidth", "borderBottomWidth", "borderLeftWidth", "borderRightWidth", "boxSizing"]) {
-      if (measure.style[property] !== style[property]) measure.style[property] = style[property];
-    }
-    measure.value = input.value || " ";
-    const measured = measure.scrollHeight + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
-    const target = Math.min(limit, Math.max(line * input.rows + extra, measured));
-    if (input.style.height !== `${target}px`) input.style.height = `${target}px`;
-    const overflow = measured > target ? "auto" : "hidden";
-    if (input.style.overflowY !== overflow) input.style.overflowY = overflow;
+    resizeAgentInput(input, mobile ? 5 : 8, limit);
     $("#agentInputHint").textContent = mobile ? "Enter 换行，点击发送或按 Ctrl / Cmd + Enter 发送" : "Enter 发送，Shift + Enter 换行；Ctrl / Cmd + Enter 也可发送";
   }
   hasHistory() {
