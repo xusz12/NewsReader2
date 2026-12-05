@@ -1,8 +1,26 @@
 import { openSettingsItem, openSettings } from './helpers.js';
 import { test, expect } from '@playwright/test';
+import { buildArticleDetailScript } from '../../collection/adapters/ars-home/article.js';
 
 test.beforeEach(async ({request}) => { await request.post('/__test/reset-collection'); });
 test.afterEach(async ({request}) => { await request.post('/__test/reset-collection'); });
+
+test('Ars article topic tags retain body paragraphs and embedded video stays excluded', async ({page}) => {
+  const opening = 'A report about video platforms describes how the researchers collected their findings.';
+  const closing = 'The researchers published a second analysis with their observations and the limits of the study. Readers can consult the underlying evidence for each conclusion.';
+  await page.setContent(`
+    <main id="main"><article class="h-entry tag-social-media tag-self-harm-video">
+      <h1>Research findings</h1>
+      <div class="post-content">
+        <p>${opening}</p>
+        <div class="video-player"><p>Watch another clip</p></div>
+        <aside><p>More from this site</p></aside>
+        <p>${closing}</p>
+      </div>
+    </article></main>`);
+  const result = await page.evaluate(buildArticleDetailScript());
+  expect(result.body.bodyText).toBe([opening, closing].join('\n\n'));
+});
 
 async function start(page) {
   await page.goto('/');

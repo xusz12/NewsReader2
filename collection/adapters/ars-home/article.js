@@ -129,15 +129,15 @@ function buildArticleDetailScript() {
           'nav',
           'header',
           'footer',
-          '[class*="caption"]',
-          '[class*="comment"]',
-          '[class*="newsletter"]',
-          '[class*="popular"]',
-          '[class*="related"]',
-          '[class*="share"]',
-          '[class*="social"]',
-          '[class*="teaser"]',
-          '[class*="video"]'
+          'article [class*="caption"]',
+          'article [class*="comment"]',
+          'article [class*="newsletter"]',
+          'article [class*="popular"]',
+          'article [class*="related"]',
+          'article [class*="share"]',
+          'article [class*="social"]',
+          'article [class*="teaser"]',
+          'article [class*="video"]'
         ].join(', ');
 
         const isNoise = (text) => {

@@ -5,11 +5,11 @@
   "adapters": {
     "repository": "https://github.com/xusz12/clis",
     "commit": "c28502779314773797d92306c9bebbc9fe03b6f0",
-    "version": "0.9.2+newsreader.2",
+    "version": "0.9.2+newsreader.3",
     "files": {
       "ars-home/README.md": "5c2d9b9df36261eb1eb4a2e2c8c61e8542a402941f43536f27c7637375b0152f",
       "ars-home/article-recovery.js": "ed99274e5cb6976b4ece8f07f6cc746ff2ec7d4287c70d47a0512eef02b9690a",
-      "ars-home/article.js": "c6e295a8704943c41093e73b995b2a7d7da5fc3dcbd774b7db4a6148c6312977",
+      "ars-home/article.js": "4f8c750f93b5cfb3724ec7401cc17e304d15c766fc55ae675dd6732fb5df5e05",
       "ars-home/article.test.js": "0e5943ea7b1c5767137ff12ffda058cab4a7bb6668f9b403d90c57828eb4d4b4",
       "ars-home/top10.js": "14d58f9e9bcdea3d3f150da6c75658acf06211161f0616c723487077c1aec114",
       "bloomberg-user/tech.js": "b8bd8bb507d32d62fffd2d80254bbdf7e073e91d0ce3a659126290a6f48922f8",
@@ -45,6 +45,11 @@
         "file": "reuters/article-cleaning.test.js",
         "upstream_sha256": "3f920637d408f6e04a2fc6a8d87e32bdcd4fd9f95b6908986c8077fc81c0bf57",
         "reason": "排除报道容器内的视频转录组件，保留真正的报道及列表正文"
+      },
+      {
+        "file": "ars-home/article.js",
+        "upstream_sha256": "c6e295a8704943c41093e73b995b2a7d7da5fc3dcbd774b7db4a6148c6312977",
+        "reason": "在文章内部按组件类名过滤附属内容，保留带视频或社交媒体主题标签的报道正文"
       }
     ]
   },
