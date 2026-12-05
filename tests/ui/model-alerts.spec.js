@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { chooseTheme } from './helpers.js';
+import { answerConfirm, chooseTheme } from './helpers.js';
 
 const day = '2026-11-12';
 const healthy = { ok: true, enabled: true, configured: true, total: 3, done: 3, pending: 0, running: 0, failed: 0, error: '', errors: [] };
@@ -74,6 +74,7 @@ test('missing configuration, exhausted failures, automatic retries and rate limi
     [{ pending: 3, done: 0 }, null],
     [{ ...blocked, enabled: false }, null],
     [{ configured: false }, null],
+    [{ error: 'worker_unavailable' }, '分类服务暂不可用'],
   ]) {
     state.classification = { ...healthy, ...patch };
     await page.goto('/');
@@ -126,6 +127,51 @@ test('unresolved translation survives a date change, retries only its source, an
   await expect(page.locator('#upstreamErrorBadge')).toBeHidden();
   await expect(page.locator('[data-upstream-current-notice]')).toHaveCount(0);
   expect(writes).toEqual(['Reuters', 'Bloomberg'].map(source_id => ({ run_id: 'old-run', stage: 'translation', source_id })));
+});
+
+for (const width of [390, 1440]) test(`放弃处理只清除选中的翻译或分类异常 ${width}`, async ({page}) => {
+  await page.setViewportSize({width, height:850});
+  const translation = {item_id:'first', title:'短标题', status:'retry_wait', attempts:2, error:'HTTP_403'};
+  const classification = {item_id:'second', title:'已入库的新闻', status:'failed', updated_at:7, last_error:'invalid_response'};
+  const record = notice('Reuters');
+  record.notices = [{stage:'translation', count:1, items:[translation]}];
+  const state = {classification:{...healthy, done:2, failed:1}, history:{...history(), notice_count:1,
+    active_notices:[record], classification_items:[classification]}};
+  await mock(page, state);
+  const writes = [];
+  await page.route('**/api/collection/abandon', async route => {
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    if (body.stage === 'classification') {
+      state.classification = {...healthy, done:2, abandoned:1, error:'http_403'};
+      state.history.classification_items = [];
+    } else {
+      state.history.notice_count = 0;
+      state.history.active_notices = [];
+    }
+    await route.fulfill({json:{ok:true, abandoned:1}});
+  });
+  await page.goto('/');
+  await page.locator('#upstreamErrorsBtn').click();
+  const first = page.getByRole('button', {name:'放弃处理 · 短标题'});
+  const second = page.getByRole('button', {name:'放弃处理 · 已入库的新闻'});
+  await first.click();
+  expect(await answerConfirm(page, false)).toContain('跳过入库');
+  await expect(first).toBeVisible();
+  expect(writes).toHaveLength(0);
+  await second.click();
+  expect(await answerConfirm(page)).toContain('仍可阅读');
+  await expect(second).toHaveCount(0);
+  await expect(first).toBeVisible();
+  await first.click();
+  await answerConfirm(page);
+  await expect(first).toHaveCount(0);
+  await expect(page.locator('#upstreamErrorsPanel')).toBeVisible();
+  await expect(page.locator('#upstreamErrorsBtn')).toHaveClass(/no-errors/);
+  expect(writes).toEqual([
+    {stage:'classification', database_token:'test', item_id:'second', updated_at:7},
+    {stage:'translation', database_token:'test', item_id:'first', run_id:'old-run', source_id:'Reuters', attempts:2},
+  ]);
 });
 
 test('current and daily translation notices share one retry entry', async ({ page }) => {

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from nr import preferences
 
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 
 import app
 import feed_sources
+import news_classification
 from database_schema import apply_schema
 from legacy_news_scanner import reindex
 
@@ -19,6 +21,28 @@ ROOT = Path(__file__).resolve().parents[1]
 STAMP = "2026-05-25 09:30:00"
 URL = "https://example.com/original-news"
 ITEM_ID = hashlib.sha256(f"2026-05-25|{URL}".encode()).hexdigest()
+
+
+def test_legacy_classification_failure_can_be_abandoned_across_restarts(tmp_path):
+    path = tmp_path / "classifications.sqlite3"
+    schema = ROOT / "schema.sql"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executescript(schema.read_text().replace("  abandoned INTEGER NOT NULL DEFAULT 0,\n", ""))
+        conn.execute("""INSERT INTO items(id,source_file,item_order,published_at,date,title,url,created_at,updated_at)
+            VALUES ('old','',0,'2026-11-01','2026-11-01','已有新闻','https://example.org/old','old','old')""")
+        conn.execute("""INSERT INTO item_classifications(item_id,title,title_hash,rule_version,status,last_error,updated_at)
+            VALUES ('old','已有新闻',?,?,'failed','invalid_response',42)""",
+            (news_classification.fingerprint("已有新闻"), news_classification.RULE_VERSION))
+    for startup in range(2):
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.row_factory = sqlite3.Row
+            apply_schema(conn, schema)
+            assert conn.execute("SELECT abandoned FROM item_classifications").fetchone()[0] == startup
+            if startup == 0:
+                assert news_classification.abandon_issue(conn, "old", 42, False) == 1
+            else:
+                assert news_classification.retry_failed(conn) == 0
+                assert news_classification.issue_page(conn, False, 1)["classification_items"] == []
 
 
 def test_read_later_migration_preserves_pending_and_blocks_conflicts(tmp_path):

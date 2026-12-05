@@ -97,7 +97,7 @@ def retire_duplicate_jobs(conn):
         # An empty formerly failed batch can finish through normal publication.
         conn.execute("""UPDATE collection_runs SET publication_status='pending',publication_error=''
             WHERE id=? AND publication_status='failed' AND NOT EXISTS (
-                SELECT 1 FROM collection_items WHERE run_id=? AND status NOT IN ('done','deleted','duplicate'))""",
+                SELECT 1 FROM collection_items WHERE run_id=? AND status NOT IN ('done','deleted','duplicate','abandoned'))""",
             (run_id,run_id))
 
 

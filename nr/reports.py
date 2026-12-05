@@ -31,6 +31,10 @@ def register(app, db, jobs, store, worker):
         for job_id in active_jobs:
             worker._terminate_agent_process(job_id)
 
+    @app.get("/api/reports/selection-rules")
+    def api_report_selection_rules():
+        return jsonify(ok=True, **periodic_reports.selection_policy())
+
     @app.get("/api/reports")
     def api_reports():
         try:

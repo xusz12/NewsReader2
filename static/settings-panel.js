@@ -3,7 +3,7 @@ import { selectField as select, runtimeOptions, timePickers } from "./form-contr
 import { confirmAction } from "./confirm-dialog.js";
 import { Accordion, disclosureChevron } from "./accordion.js?v=0.6.4";
 import { ReleaseNotes } from "./release-notes.js";
-import { settingsHelpHTML } from "./settings-help.js?v=0.6.15";
+import { loadReportPolicyHelp, settingsHelpHTML } from "./settings-help.js?v=0.6.15";
 import { CollectionEnvironment } from "./collection-environment.js?v=0.6.4";
 import { XAccountSettings } from "./x-account-settings.js?v=0.6.4";
 import { browserPush } from "./browser-push.js?v=0.6.11";
@@ -335,7 +335,10 @@ export class SettingsPanel {
     if (section !== this.section) this.selects.close(false);
     this.section = section;
     persist("newsreader_settings_section", section);
-    if (section === "help" && !$("#settingsHelp")) $("#settingsContent").insertAdjacentHTML("beforeend", this.helpHTML());
+    if (section === "help") {
+      if (!$("#settingsHelp")) $("#settingsContent").insertAdjacentHTML("beforeend", this.helpHTML());
+      loadReportPolicyHelp();
+    }
     const loadMessage = $("#settingsContent > .list-message");
     if (loadMessage) loadMessage.hidden = section === "help";
     for (const panel of $$("#settingsContent > [data-workspace]")) panel.hidden = panel.dataset.workspace !== this.page;
@@ -1168,7 +1171,7 @@ export class SettingsPanel {
       else route.textContent = `当前使用首选服务 ${p.preferred_label}。`;
     }
     const status=$("#classificationSettingsStatus");
-    const complete=p && p.enabled!==false && p.total>0 && !p.pending && !p.running && !p.failed && !p.error;
+    const complete=p && p.enabled!==false && p.total>0 && !p.pending && !p.running && !p.failed && !p.error && !p.abandoned;
     status.hidden=!!complete;
     status.textContent=complete ? '' : p ? classificationStatus(p) : error ? "尚未取得分类进度" : classificationStatus();
     const warning=$("#classificationSettingsProgressError");

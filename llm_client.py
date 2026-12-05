@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import unicodedata
 from typing import Any
 
 from secret_store import SecretStoreError, read_secret
@@ -63,12 +64,12 @@ def _validate_structured_translation_payload(parsed: object) -> dict[str, Any]:
     }
 
 
+def is_han_character(char: str) -> bool:
+    return char == "〇" or unicodedata.name(char, "").startswith(("CJK UNIFIED IDEOGRAPH-", "CJK COMPATIBILITY IDEOGRAPH-"))
+
+
 def _contains_cjk(text: str) -> bool:
-    for char in text:
-        code = ord(char)
-        if 0x3400 <= code <= 0x4DBF or 0x4E00 <= code <= 0x9FFF:
-            return True
-    return False
+    return any(is_han_character(char) for char in text if not char.isascii())
 
 
 _DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-flash"

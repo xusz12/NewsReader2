@@ -15,6 +15,7 @@ export function updateMarkup(element, html) {
   return true;
 }
 export const quoteSourceLabel = (source, paragraph) =>
+  source === "user_message" ? "引用你的消息" : source === "assistant_message" ? "引用助手回复" :
   source === "conclusion" ? "引用精读结论" : source === "points" ? `引用精读要点${paragraph ? `第 ${paragraph} 条` : ""}` :
     `引用${source === "translated" ? "译文" : "原文"}${paragraph ? `第 ${paragraph} 段` : ""}`;
 export const formatBytes = value => Number(value) < 1024 * 1024

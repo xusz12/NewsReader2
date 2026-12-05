@@ -62,6 +62,24 @@ def test_reply_notice_survives_restart_and_acknowledges_only_the_seen_job(servic
     assert service.reply_notice() is None
 
 
+def test_discussion_quote_keeps_original_role_and_message_id(service):
+    prompts = []
+    service.runner = lambda **args: prompts.append(args["prompt"]) or "需求变化的依据"
+    thread = send(service)
+    user, reply = wait_done(service, thread)["messages"]
+    quote = {"quote_text":"变化的依据", "quote_source":"assistant_message", "quote_paragraph":None,
+             "item_id":f"message:{reply['id']}", "title":"个人助手对话", "url":""}
+    for invalid in ({"item_id":f"message:{user['id']}"}, {"item_id":"message:0"}, {"url":"https://example.org/"}):
+        with pytest.raises(ValueError):
+            send(service, "这句话怎么理解？", quote=quote | invalid)
+    request_id = str(uuid.uuid4())
+    send(service, "这句话怎么理解？", request_id=request_id, quote=quote)
+    assert wait_done(service, thread)["messages"][-2]["quote"] == quote
+    assert quote["quote_text"] in prompts[-1] and quote["item_id"] in prompts[-1]
+    send(service, "这句话怎么理解？", request_id=request_id, quote=quote)
+    assert len(service.snapshot(thread)["messages"]) == 4
+
+
 def test_unnamed_first_send_creates_main_and_preserves_identity(service, tmp_path, monkeypatch):
     monkeypatch.setenv("NEWS_READER_PERSONAL_ASSISTANT_DIR", str(tmp_path / "unnamed"))
     app = Flask(__name__)

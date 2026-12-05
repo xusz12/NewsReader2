@@ -406,6 +406,7 @@ CREATE TABLE IF NOT EXISTS item_classifications (
   title_hash TEXT NOT NULL,
   rule_version TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','done','failed')),
+  abandoned INTEGER NOT NULL DEFAULT 0,
   category TEXT CHECK(category IN ('china','ai','politics','economy','business','science','other')),
   topic TEXT,
   china_probability REAL,

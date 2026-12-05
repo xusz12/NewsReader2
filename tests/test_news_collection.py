@@ -403,6 +403,60 @@ def test_translation_notice_preserves_distinct_reasons_without_response_bodies()
         collection_translation.parse("private response", article())
 
 
+def test_chinese_and_nonlinguistic_fields_survive_provider_failure(service, monkeypatch):
+    calls = []
+    def forbidden(raw, _, provider):
+        calls.append(provider)
+        raise PermissionError("unavailable")
+    monkeypatch.setattr(collection_translation, "http_translate", forbidden)
+    monkeypatch.setattr(collection_translation, "pi_translate", lambda *_: pytest.fail("unneeded fallback"))
+    service.sources = [{**SOURCE, "translation_policy": "always"}]
+    service.collector = lambda _: {"ok": True, "items": [
+        {**article(title="這是中文消息"), "summary": "進度 90% 🚀", "quoted_text_raw": "@news https://example.org/a"},
+        article("https://example.com/chart", "📈 1.25%"),
+    ]}
+    service.request()
+    service.collect_once()
+    while service.translate_once():
+        pass
+    assert service.publish_once()
+    assert len(calls) == 2
+    assert [tuple(row) for row in query(service, "SELECT title,summary FROM items ORDER BY title")] == [
+        ("這是中文消息", "進度 90% 🚀\n\n引用推文：@news https://example.org/a"), ("📈 1.25%", "")]
+    assert service.errors(collection.now().date().isoformat())["notice_count"] == 0
+
+
+def test_collection_validates_the_language_of_each_field():
+    raw = {**article(title="📢"), "summary":"已經確認", "quoted_text_raw":"English text", "translation_policy":"always"}
+    translated = {"title":"", "summary":"unwanted rewrite", "quoted_text":"引文译文"}
+    assert collection_translation.validate(translated, raw) == {"title":"📢", "summary":"已經確認", "quoted_text":"引文译文"}
+    with pytest.raises(ValueError, match="translation_not_chinese:quoted_text"):
+        collection_translation.validate(translated | {"quoted_text":"English text"}, raw)
+    assert collection_translation.validate(translated | {"quoted_text":"𠮷"}, raw)["quoted_text"] == "𠮷"
+    for title in ("An English headline", "中文との混合", "中文 update", "ANTics", "https://example.org，More news"):
+        assert collection_translation.requires_translation({**raw, "title":title, "quoted_text_raw":"", "translation_policy":"auto"})
+
+
+def test_access_denied_missing_han_and_runtime_failure_are_separate_attempts(monkeypatch):
+    config = settings.default_app_settings()
+    config["llm"]["translation"].update(provider="opencode-go", fallback_enabled=True, pi_fallback_enabled=True, fallback_runtime="pi")
+    raw = {**article(title="ANTics"), "translation_policy":"always"}
+    def http(raw, _, provider):
+        if provider == "opencode-go":
+            error = RuntimeError()
+            error.status_code = 403
+            raise error
+        return collection_translation.parse(json.dumps(collection_translation.original_fields(raw)), raw)
+    def fallback(*_):
+        raise ValueError("translation_pi_failed")
+    monkeypatch.setattr(collection_translation, "http_translate", http)
+    monkeypatch.setattr(collection_translation, "pi_translate", fallback)
+    with pytest.raises(RuntimeError) as exc:
+        collection_translation.translate(raw, config)
+    assert str(exc.value) == "translation_failed | opencode-go: HTTP_403 | deepseek: translation_not_chinese:title | pi: translation_pi_failed"
+    assert collection_translation.failure_reason(str(exc.value), raw) == "翻译服务拒绝了访问请求。模型已响应，但标题译文未检测到汉字。后备翻译任务执行失败。"
+
+
 @pytest.mark.parametrize("complete", [True, False])
 def test_pi_collection_translation_requires_a_complete_response(monkeypatch, complete):
     raw = {**article(title="An English headline"), "translation_policy": "always"}
@@ -1225,6 +1279,100 @@ def test_scoped_retry_api_rejects_bad_targets_without_retrying_other_failures(ap
     assert client.post(endpoint).json["retried"] == 0
     exhaust_retries(service)
     assert client.post(endpoint).json["retried"] == 1  # Existing global retry remains compatible.
+
+
+@pytest.mark.parametrize("status", ["retry_wait", "running", "failed"])
+def test_abandon_translation_is_scoped_durable_and_lease_safe(api, service, monkeypatch, status):
+    module, client = api
+    monkeypatch.setattr(module.runtime.jobs, "collection", service)
+    service.collector = lambda _: {"ok": True, "items": [article(), article("https://example.com/second")]}
+    run = service.request()
+    service.collect_once()
+    with closing(service.connect()) as conn, conn:
+        conn.execute("UPDATE collection_items SET status=?,attempts=3,failure_count=2,error='HTTP_403',lease='old'", (status,))
+    history = client.get("/api/error-stats").json
+    first, sibling = history["active_notices"][0]["notices"][0]["items"]
+    token = history["alert_view"]["receipt"]["database_token"]
+    target = {"stage":"translation", "database_token":token, "run_id":run, "source_id":"world",
+              "item_id":first["item_id"], "attempts":first["attempts"]}
+    def abandon(**changes):
+        return client.post("/api/collection/abandon", json=target | changes)
+    assert abandon(database_token="other").status_code == 409
+    assert abandon(item_id="").status_code == 400
+    assert abandon(source_id="other").json["abandoned"] == 0
+    assert abandon(attempts=first["attempts"] + 1).json["abandoned"] == 0
+    assert abandon().json["abandoned"] == 1
+    assert abandon().json["abandoned"] == 0
+    with closing(service.connect()) as conn, conn:
+        assert not conn.execute("""UPDATE collection_items SET status='ready'
+            WHERE item_id=? AND status='running' AND lease='old'""", (first["item_id"],)).rowcount
+        collection.initialize(conn)
+    assert client.post("/api/collection/retry-translation").json["retried"] == int(status == "failed")
+    service.request()
+    service.collect_once()
+    assert query(service, "SELECT status FROM collection_items WHERE item_id=?", (first["item_id"],))[0][0] == "abandoned"
+    assert len(query(service, "SELECT * FROM collection_items")) == 2
+    for day in (history["day"], "2020-01-01"):
+        current = client.get("/api/error-stats", query_string={"day":day}).json
+        items = [item["item_id"] for record in current["active_notices"] for notice in record["notices"] for item in notice["items"]]
+        assert first["item_id"] not in items
+        assert (sibling["item_id"] in items) == (status != "failed")
+        assert current["notice_count"] == len(items)
+    if status != "failed":
+        assert abandon(item_id=sibling["item_id"], attempts=sibling["attempts"]).json["abandoned"] == 1
+        assert query(service, "SELECT publication_status FROM collection_runs WHERE id=?", (run,))[0][0] == "done"
+        assert client.get("/api/error-stats").json["notice_count"] == 0
+
+
+def test_abandon_classification_keeps_news_and_rejects_late_results(api):
+    module, client = api
+    from news_classification import claim, enqueue, finish, retry_failed, status
+    add(module, "a")
+    add(module, "b")
+    with closing(module.runtime.db.connect()) as conn, conn:
+        enqueue(conn)
+        conn.execute("UPDATE item_classifications SET last_error='http_429' WHERE item_id='a'")
+        conn.execute("UPDATE item_classifications SET status='failed',last_error='invalid_response' WHERE item_id='b'")
+        conn.commit()
+        job = claim(conn, item_id="a")
+    history = client.get("/api/error-stats").json
+    items = {item["item_id"]:item for item in history["classification_items"]}
+    assert set(items) == {"a", "b"}
+    target = {"database_token":history["alert_view"]["receipt"]["database_token"], "stage":"classification",
+              "item_id":"a", "updated_at":items["a"]["updated_at"]}
+    endpoint = "/api/collection/abandon"
+    assert client.post(endpoint, json=target | {"updated_at":0}).json["abandoned"] == 0
+    assert client.post(endpoint, json=target).json["abandoned"] == 1
+    assert client.post(endpoint, json=target).json["abandoned"] == 0
+    assert [item["item_id"] for item in client.get("/api/error-stats").json["classification_items"]] == ["b"]
+    with closing(module.runtime.db.connect()) as conn, conn:
+        assert not finish(conn, job, {"category":"other"})
+        assert status(conn)["batch"]["failed"] == 1
+        assert retry_failed(conn) == 1
+        assert not claim(conn, item_id="a")
+        assert enqueue(conn) == 0
+        assert status(conn)["coverage"] == {"done":0, "total":2}
+        conn.execute("UPDATE items SET title='更正后的标题' WHERE id='a'")
+        assert enqueue(conn) == 1
+        conn.commit()
+        assert claim(conn, item_id="a")["title"] == "更正后的标题"
+
+
+def test_collection_details_page_classification_errors_without_polling_titles(api):
+    module, client = api
+    for i in range(33):
+        add(module, f"page-{i:02}")
+    with closing(module.runtime.db.connect()) as conn, conn:
+        collection.news_classification.enqueue(conn)
+        conn.execute("UPDATE item_classifications SET status='failed',last_error='invalid_response',updated_at=1")
+    assert "classification_items" not in client.get("/api/error-stats?details=0").json
+    first = client.get("/api/error-stats").json
+    assert first["classification_has_more"] and len(first["classification_items"]) == 30
+    second = client.get("/api/error-stats?classification_page=2").json
+    assert not second["classification_has_more"] and second["classification_page"] == 2
+    assert [item["item_id"] for item in second["classification_items"]] == ["page-30", "page-31", "page-32"]
+    assert client.get("/api/error-stats?classification_page=3").json["classification_page"] == 1
+    assert client.get("/api/error-stats?classification_page=-1").status_code == 400
 
 
 def test_stop_wakes_idle_and_finishing_collection_threads(service, monkeypatch):

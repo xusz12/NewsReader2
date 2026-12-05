@@ -111,7 +111,7 @@ def initialize(conn):
         conn.execute("""UPDATE collection_runs SET publication_status='done', published_at=COALESCE(
             (SELECT MAX(ingested_at) FROM collection_items WHERE run_id=collection_runs.id), finished_at)
             WHERE status IN ('done','partial','failed') AND NOT EXISTS (
-              SELECT 1 FROM collection_items WHERE run_id=collection_runs.id AND status NOT IN ('done','deleted','duplicate'))""")
+              SELECT 1 FROM collection_items WHERE run_id=collection_runs.id AND status NOT IN ('done','deleted','duplicate','abandoned'))""")
     source_columns = {row[1] for row in conn.execute("PRAGMA table_info(collection_run_sources)")}
     for name, definition in (("duplicate_count", "INTEGER"), ("filtered_count", "INTEGER"),
                              ("ingested_count", "INTEGER NOT NULL DEFAULT 0"), ("ingested_at", "TEXT")):
@@ -741,7 +741,26 @@ class Service:
             conn.execute("BEGIN IMMEDIATE")
             return {"ok": True, "today": today, **collection_alert_summary(conn, today, viewed=viewed)}
 
-    def errors(self, day, *, details=True):
+    def abandon(self, target, *, unread_only=False):
+        with closing(self.connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            token = conn.execute("SELECT database_token FROM collection_meta WHERE singleton=1").fetchone()[0]
+            if target["database_token"] != token:
+                raise ValueError("collection_database_changed")
+            if target["stage"] == "classification":
+                return news_classification.abandon_issue(conn, target["item_id"], target["updated_at"], unread_only)
+            count = conn.execute("""UPDATE collection_items SET status='abandoned',lease=NULL,lease_until=0,retry_at=0
+                WHERE item_id=:item_id AND run_id=:run_id AND source_id=:source_id AND attempts=:attempts
+                AND (status IN ('failed','retry_wait') OR (status='running' AND failure_count>0))""", target).rowcount
+            if count:
+                conn.execute("""UPDATE collection_runs SET publication_status='done' WHERE id=:run_id
+                    AND status IN ('done','partial','failed') AND publication_status='pending' AND NOT EXISTS (
+                        SELECT 1 FROM collection_items WHERE run_id=:run_id AND status IN ('pending','running','retry_wait','ready'))""", target)
+        if count:
+            self.wake.set()
+        return count
+
+    def errors(self, day, *, details=True, classification_unread_only=None, classification_page=1):
         # Timestamps are persisted in Shanghai ISO format. A lexical day bound
         # also handles 9999-12-31 without overflowing datetime's supported range.
         end = f"{day}T24:00:00"
@@ -752,6 +771,8 @@ class Service:
                        **collection_alert_summary(conn, today.isoformat(), details=details)}
             if not details:
                 return payload
+            if classification_unread_only is not None:
+                payload.update(news_classification.issue_page(conn, classification_unread_only, classification_page))
             payload["heatmap"] = collection_heatmap(conn, day, today)
             active_notices = {}
             for failure in conn.execute("""SELECT i.run_id,i.source_id,i.item_id,i.status,i.error,i.attempts,i.retry_at,i.raw_json,

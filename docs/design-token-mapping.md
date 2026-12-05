@@ -38,6 +38,7 @@
 - 助手右栏齿轮沿用对话工具栏。设置顶栏的返回箭头复用 `.topbar-tool-btn.topbar-ghost-btn`，可访问名称为「返回对话」。设置的三个标签与采集记录共用 `.segmented-control / .segmented-button` 滑块，使用方向键、Home 和 End 切换。滑块及下方的卡片共用 `.settings-sheet` 的最大宽度和抽屉设置的水平内距。各页复用 `.settings-sheet / .settings-section-card / .section-stack`、表单和共享 SelectControls。`.form-fieldset` 仅重置原生 fieldset 边距／边框用于成组禁用。身份与记忆各自保存，保留导航草稿，不修改原模型配置。
 - 定时汇报与排队预览沿用 `.agent-msg / .agent-caption / .agent-bubble` 和共享引文卡。`#personalReminderSettings` 使用 `.settings-section-card / .section-card-title / .section-stack`，列表项和折叠历史使用 `.settings-section-card--compact / .settings-disclosure`。刷新、暂停、恢复、删除和历史中的「彻底删除」按钮使用 `.reader-tool-btn / .reader-action-btn--meta`，删除复用 `confirmAction`。可见时每 10 秒仅刷新提醒列表，并保留草稿、焦点及历史展开状态。
 - 助手名字选填。默认标题与对话身份均为「个人助手」，空态复用 `.agent-empty-caption`，允许直接发言。输入框上方与历史气泡复用研读想法的 `.thought-quote / .draft-quote` 及来源文案，草稿保留独立移除按钮。生成期间输入和递引文均可用。
+- 输入区上方的状态行使用 `.button-row`，右侧为「引用并追问」预留位置。选中同一条已保存消息的正文时显示按钮，取消选中时隐藏，消息区高度和阅读位置保持稳定。按钮复用 `.reader-tool-btn.reader-action-btn--meta`。引文卡标明「引用你的消息」或「引用助手回复」，保留所选原句。从历史对话引用时回到主对话的草稿。
 - `.agent-chat-stream` 首次及向上翻页各取最多 30 条。生成中的 `.agent-bubble` 固定显示「正在整理资料…」，阶段变化只更新 `#personalAssistantStatus` 的文字。完成时按消息 ID 将全文填入原气泡，失败或停止时显示「本轮没有生成回复」。切回前台时沿用已载入的消息与滚动位置，跨过一页的增量可回到最近 30 条。
 - 明暗／系统明暗／墨水屏沿用现有 Token。墨水屏及减少动态效果模式即时展开。错误和停止用共享状态文字，收起抽屉恢复入口焦点，旧通知定位具体回复，提供「返回主对话」按钮。
 
@@ -96,6 +97,7 @@
 ## 帮助说明与共享 Accordion（2026-11-03）
 
 - 「帮助说明」位于设置分类末尾，复用 `.settings-category-card` 入口、详情标题、`.settings-sheet / .settings-section-card / .section-card-title`。按新闻采集、模型与服务、研读与助手、阅读中的新新闻、显示与清理、阅读与本地数据分组；内容维护于 `static/settings-help.js`，扫描、删除或数据语义调整时同步更新。
+- 「研读与助手」分别说明报告取材范围和重点领域。打开帮助时从报告服务读取当前完整选稿规则，沿用问题内的段落排版。配置加载失败时同样可以查阅。
 - `static/accordion.js` 提供共享多项展开组件，默认全部收起；问题使用标题内的原生按钮，`aria-expanded / aria-controls` 与回答显隐同步。支持 Enter／空格切换、Tab 遍历，以及组内上／下方向键、Home／End 移动焦点；这些按键优先于全局快捷键，焦点沿用全局可见外圈。
 - `.accordion-*` 使用 `--fg / --muted / --border / --fs-body / --radius-sm` 及共享间距 Token。问题整行可点击，细分隔线、末项无底线、右侧箭头随展开旋转；问题14px／600／1.5、回答14px／1.7，上下16px内距保证触控区域。沿用设置的宽度、卡片内距与响应式规则，长问题和文件名可换行；全局阅读字号不缩放设置帮助。箭头遵守全局减少动态效果与墨水屏禁用动画规则。
 - 展开状态保存在当前页面会话中，切换设置分类、关闭再打开设置及保存／撤销重绘后保留；展开折叠不产生配置写入或未保存状态，也不覆盖其他设置草稿。配置读取失败时仍可打开帮助。
@@ -302,6 +304,8 @@
 - 新闻卡片右上角仅显示 `HH:mm`，没有时间时显示「时间未知」。分页合并同日分组；日期数量使用独立的分类范围和写入版本校验，标读／撤销即时调整，失败回滚；刷新数量只更新文字，保留列表滚动位置。
 
 ## 2026-11-09 每日采集记录（v0.5.1）
+
+- 单条翻译和分类异常旁的「放弃处理」复用 `.reader-tool-btn.reader-action-btn--meta`。共享确认框显示原标题和放弃的影响。确认后移除对应提示，并按其余异常刷新角标。
 
 - 「全部信息／仅错误与提示」使用等宽双列和一个共享底块，按 `data-active-view` 在 200ms 内滑到所选按钮下方。切换筛选时保留按钮及键盘焦点。轮询按内容更新统计和批次列表，数据相同时原卡片、展开项及阅读位置继续保留。墨水屏以 1px 实线标出选中项。
 

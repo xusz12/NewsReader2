@@ -333,6 +333,10 @@ def source_material(row, end):
             "url": safe_url(row["url"]), "body": body[:12000], "body_excerpt": len(body) > 12000}
 
 
+def selection_policy():
+    return json.loads((ROOT / "reports/selection-rules.json").read_text(encoding="utf-8"))
+
+
 def capture(conn, report):
     """Read the formal library at snapshot time, independent of pending collection.
 
@@ -350,8 +354,7 @@ def capture(conn, report):
         if source is None or not start <= local(source["published_at"]) < end:
             continue
         sources.append({"ref": f"N{len(sources)+1:05}", **source})
-    policy = json.loads((ROOT / "reports/selection-rules.json").read_text(encoding="utf-8"))
-    return {"sources": sources, "policy": policy, "captured_at": stamp(now()),
+    return {"sources": sources, "policy": selection_policy(), "captured_at": stamp(now()),
             "period_start": report["period_start"], "period_end": report["period_end"], "kind": report["kind"]}
 
 

@@ -70,7 +70,7 @@ def enqueue(conn: sqlite3.Connection) -> int:
         title=excluded.title,title_hash=excluded.title_hash,rule_version=excluded.rule_version,
         status='pending',category=NULL,topic=NULL,china_probability=NULL,probabilities_json=NULL,
         confidence=NULL,needs_review=0,model=NULL,usage_json=NULL,attempts=0,next_attempt_at=0,
-        lease_token=NULL,lease_until=0,last_error=NULL,updated_at=excluded.updated_at
+        lease_token=NULL,lease_until=0,last_error=NULL,abandoned=0,updated_at=excluded.updated_at
         WHERE item_classifications.title<>excluded.title OR item_classifications.rule_version<>excluded.rule_version""",
         [(r[0], r[1], fingerprint(r[1]), RULE_VERSION, time.time()) for r in rows]).rowcount
     conn.execute("DELETE FROM item_classifications WHERE item_id NOT IN (SELECT id FROM items)")
@@ -420,8 +420,34 @@ def finish(conn: sqlite3.Connection, job: dict, result: dict | None, error: Clas
 def retry_failed(conn: sqlite3.Connection, *, unread_only: bool = False) -> int:
     with conn:
         return conn.execute("""UPDATE item_classifications AS c SET status='pending',attempts=0,
-            next_attempt_at=0,last_error=NULL,updated_at=? WHERE status='failed'"""
+            next_attempt_at=0,last_error=NULL,updated_at=? WHERE status='failed' AND abandoned=0"""
             + (UNREAD_SCOPE_SQL if unread_only else ""), (time.time(),)).rowcount
+
+
+CLASSIFICATION_ISSUE = """c.abandoned=0 AND (c.status='failed' OR c.last_error IS NOT NULL)
+    AND c.status<>'done' AND c.rule_version=?"""
+
+
+def issue_page(conn, unread_only, page):
+    size = 30
+    rows = conn.execute("""SELECT c.item_id,c.title,c.updated_at,c.last_error FROM item_classifications c
+        JOIN items i ON i.id=c.item_id AND i.title=c.title WHERE """ + CLASSIFICATION_ISSUE
+        + (UNREAD_SCOPE_SQL if unread_only else "") + " ORDER BY c.updated_at DESC,c.item_id LIMIT ? OFFSET ?",
+        (RULE_VERSION, size + 1, (page-1)*size)).fetchall()
+    if page > 1 and not rows:
+        return issue_page(conn, unread_only, 1)
+    return {"classification_items": [dict(row) for row in rows[:size]], "classification_page": page,
+            "classification_has_more": len(rows) > size}
+
+
+def abandon_issue(conn, item_id, updated_at, unread_only):
+    changed = conn.execute("""UPDATE item_classifications AS c SET status='failed',abandoned=1,
+        lease_token=NULL,lease_until=0,next_attempt_at=0,updated_at=? WHERE c.item_id=? AND c.updated_at=?
+        AND EXISTS (SELECT 1 FROM items i WHERE i.id=c.item_id AND i.title=c.title) AND """ + CLASSIFICATION_ISSUE
+        + (UNREAD_SCOPE_SQL if unread_only else ""), (time.time(), item_id, updated_at, RULE_VERSION)).rowcount
+    if changed:
+        conn.execute("DELETE FROM task_progress_notices WHERE source='classification' AND item_key=?", (item_id,))
+    return changed
 
 
 def completed_revision(conn: sqlite3.Connection) -> float:
@@ -439,7 +465,7 @@ def batch_items(unread_only):
     scope, args = _batch_scope(unread_only)
     return ("""FROM classification_progress_items b
         JOIN item_classifications c ON c.item_id=b.item_id AND c.title_hash=b.title_hash AND c.rule_version=b.rule_version
-        JOIN items i ON i.id=c.item_id AND i.title=c.title WHERE c.rule_version=?"""
+        JOIN items i ON i.id=c.item_id AND i.title=c.title WHERE c.rule_version=? AND c.abandoned=0"""
         + scope, [RULE_VERSION, *args])
 
 
@@ -454,7 +480,7 @@ def progress_batch_counts(conn, *, unread_only=False):
 def _eligible_progress_items(unread_only):
     scope, args = _batch_scope(unread_only)
     return (""" FROM item_classifications c JOIN items i ON i.id=c.item_id AND i.title=c.title
-        WHERE c.rule_version=? AND c.status<>'done'""" + scope, [RULE_VERSION, *args])
+        WHERE c.rule_version=? AND c.status<>'done' AND c.abandoned=0""" + scope, [RULE_VERSION, *args])
 
 
 def _current_progress_batch(conn, unread_only):
@@ -482,7 +508,7 @@ def sync_progress_batch(conn, *, unread_only=False):
         SELECT 1 FROM item_classifications c JOIN items i ON i.id=c.item_id AND i.title=c.title
         WHERE c.item_id=classification_progress_items.item_id
           AND c.title_hash=classification_progress_items.title_hash
-          AND c.rule_version=classification_progress_items.rule_version AND c.rule_version=?"""
+          AND c.rule_version=classification_progress_items.rule_version AND c.rule_version=? AND c.abandoned=0"""
         + scope + ")", [RULE_VERSION, *args])
     counts = progress_batch_counts(conn, unread_only=unread_only)
     eligible, eligible_args = _eligible_progress_items(unread_only)
@@ -532,14 +558,14 @@ def _status_with_batch(conn, unread_only, batch):
 
 
 def _status(conn: sqlite3.Connection, *, unread_only: bool = False) -> dict:
-    rows = conn.execute("""SELECT c.status,COUNT(*) AS n FROM item_classifications c
+    rows = conn.execute("""SELECT CASE WHEN c.abandoned=1 THEN 'abandoned' ELSE c.status END AS state,COUNT(*) AS n FROM item_classifications c
         JOIN items i ON i.id=c.item_id AND i.title=c.title WHERE c.rule_version=?"""
-        + (UNREAD_SCOPE_SQL if unread_only else "") + " GROUP BY c.status", (RULE_VERSION,)).fetchall()
-    counts = {s: 0 for s in ("pending", "running", "done", "failed")}
+        + (UNREAD_SCOPE_SQL if unread_only else "") + " GROUP BY c.status,c.abandoned", (RULE_VERSION,)).fetchall()
+    counts = {s: 0 for s in ("pending", "running", "done", "failed", "abandoned")}
     counts.update({r[0]: r[1] for r in rows})
     errors = [dict(row) for row in conn.execute("""SELECT c.last_error AS code,c.status,COUNT(*) AS count
         FROM item_classifications c JOIN items i ON i.id=c.item_id AND i.title=c.title
-        WHERE c.rule_version=? AND c.status<>'done' AND c.last_error IS NOT NULL"""
+        WHERE c.rule_version=? AND c.abandoned=0 AND c.status<>'done' AND c.last_error IS NOT NULL"""
         + (UNREAD_SCOPE_SQL if unread_only else "") + " GROUP BY c.last_error,c.status ORDER BY c.last_error,c.status",
         (RULE_VERSION,))]
     # Coverage always includes the entire library, even in unread-only mode.
@@ -564,7 +590,7 @@ def attach(conn: sqlite3.Connection, items: list[dict]) -> None:
             current = bool(row and row["title"] == item.get("title") and row["rule_version"] == RULE_VERSION)
             category = row["category"] if current and row["status"] == "done" else None
             item.update(category=category, category_label=CATEGORIES.get(category, ""),
-                        classification_status=row["status"] if current else "pending")
+                        classification_status=("abandoned" if row["abandoned"] else row["status"]) if current else "pending")
 
 
 class Service:

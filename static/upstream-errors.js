@@ -5,6 +5,12 @@ import { dismissOnOutsidePress } from "./outside-dismiss.js?v=report-layout-1";
 import { classificationStatus } from "./classification-progress.js?v=0.6.4";
 import { CollectionHeatmap, heatStatus } from "./collection-heatmap.js?v=0.5.18";
 import { sourceDetailsSummary, sourceURL } from "./reader-sources.js?v=0.5.18";
+import { confirmAction } from "./confirm-dialog.js";
+
+const classificationReasons = { http_401: "鉴权失败（HTTP 401）", http_403: "无调用权限（HTTP 403）", http_429: "请求限流（HTTP 429）",
+  http_529: "服务过载（HTTP 529）", network_error: "网络连接失败", invalid_response: "模型返回格式异常",
+  insufficient_quota: "账户额度不足", decision_refused: "模型拒绝回答，未保存判断结果",
+  unsupported_decision_model: "判断模型不受支持", classification_failed: "模型调用失败", worker_unavailable: "分类服务暂不可用", interrupted: "分类任务中断" };
 
 const recordsFrom = data => (data.records || (data.days || []).flatMap(day => day.groups.flatMap(group =>
   (group.entries || (group.labels || []).map(label => ({ label: label.replace(/ error$/, "") })))
@@ -133,13 +139,15 @@ export class UpstreamErrors {
       dismiss: () => this.close(true),
     });
     document.addEventListener("keydown", event => {
-      if (this.open && event.key === "Escape") {
+      if (this.open && event.key === "Escape" && !document.querySelector("#appConfirmDialog[open]")) {
         event.preventDefault(); event.stopImmediatePropagation();
         if (this.datePicker.open) this.datePicker.close(true);
         else this.close(true);
       }
     }, true);
-    document.addEventListener("topbar:popover-open", event => { if (event.detail !== this.panel.id) this.close(); });
+    document.addEventListener("topbar:popover-open", event => {
+      if (event.detail !== this.panel.id && !(this.confirmingAbandon && event.detail === "appConfirmDialog")) this.close();
+    });
     window.addEventListener("resize", () => this.position());
     window.visualViewport?.addEventListener("resize", () => this.position());
     window.visualViewport?.addEventListener("scroll", () => this.position());
@@ -166,12 +174,14 @@ export class UpstreamErrors {
       const view = event.target.closest("[data-upstream-view]");
       const copy = event.target.closest("[data-upstream-copy]");
       const action = event.target.closest("[data-upstream-action]");
+      const abandon = event.target.closest("[data-upstream-abandon]");
       const classification = event.target.closest("[data-upstream-classification]");
       if (view) {
         this.view = view.dataset.upstreamView;
         this.render();
         if (this.view === "attention" && this.loadedDay === this.today) void this.markViewed(this.loadedAlertView);
       } else if (copy) this.copyLog(copy);
+      else if (abandon) void this.abandonNotice(abandon);
       else if (action) void this.retryNotice(action);
       else if (classification) void this.classificationAction(classification);
     };
@@ -329,27 +339,30 @@ export class UpstreamErrors {
     const { progress: p, error } = this.classificationSnapshot || {};
     if (p?.enabled === false) return null;
     if (error) return { readError: true, message: error, retry: false };
-    if (!p || !(p.pending || p.running || p.failed || p.error)) return null;
+    if (!p || !(p.pending || p.running || p.failed || (p.error && !p.abandoned))) return null;
     const errors = p.errors || [];
     if (p.configured && !p.waiting_for_service && !p.error && !p.failed && !p.throttle?.rate_limited && !errors.length) return null;
     const codes = [...new Set([p.error, ...errors.map(row => row.code)].filter(Boolean))];
-    const reasons = { http_401: "鉴权失败（HTTP 401）", http_403: "无调用权限（HTTP 403）", http_429: "请求限流（HTTP 429）",
-      http_529: "服务过载（HTTP 529）", network_error: "网络连接失败", invalid_response: "模型返回格式异常",
-      insufficient_quota: "账户额度不足", decision_refused: "模型拒绝回答，未保存判断结果",
-      unsupported_decision_model: "判断模型不受支持", classification_failed: "模型调用失败", worker_unavailable: "分类服务暂不可用", interrupted: "分类任务中断" };
     const status = p.configured && !p.waiting_for_service && !p.error && errors.length && !p.failed && !p.throttle?.rate_limited
       ? "分类请求失败，正在自动重试" : classificationStatus(p);
     const key = JSON.stringify([p.database_token, p.batch?.id, p.provider_label, p.configured, !!p.waiting_for_service,
       !!p.throttle?.rate_limited, p.error, p.notices?.classification, !!p.failed, [...codes].sort()]);
     return { key, message: [status, p.failed ? `${p.failed} 条新闻分类失败` : "",
-      ...codes.map(code => reasons[code] || code)].filter(Boolean).join("；"), retry: !!(p.failed || p.error) };
+      ...codes.map(code => classificationReasons[code] || code)].filter(Boolean).join("；"), retry: !!(p.failed || p.error) };
   }
 
   updateClassification(snapshot) {
+    const previous = this.classificationSnapshot?.progress;
     if (!snapshot.error) this.classificationReadSeen = false;
     this.classificationSnapshot = snapshot;
     this.renderBadge();
-    if (this.open && this.records && !this.datePicker.open && document.activeElement !== $("#upstreamErrorDate")) this.render();
+    if (this.open && this.records && !this.confirmingAbandon && !this.datePicker.open && document.activeElement !== $("#upstreamErrorDate")) {
+      this.render();
+      const current = snapshot.progress;
+      if (previous && current && (previous.failed !== current.failed || previous.unread_only !== current.unread_only ||
+          previous.notices?.classification !== current.notices?.classification ||
+          JSON.stringify(previous.errors) !== JSON.stringify(current.errors))) void this.refreshRecords();
+    }
   }
 
   renderBadge() {
@@ -381,6 +394,16 @@ export class UpstreamErrors {
       <div class="section-stack section-stack--compact"><div class="muted">${e(issue.message)}</div>
       <div class="button-row"><button class="reader-tool-btn" type="button" data-upstream-classification="settings">检查分类设置</button>
       <button class="reader-tool-btn" type="button" data-upstream-classification="${issue.retry ? "retry" : "refresh"}" aria-busy="${!!this.classificationBusy}"${this.classificationBusy ? " disabled" : ""}>${issue.retry ? "重试分类" : "刷新状态"}</button></div>
+      ${(this.classificationItems || []).map(item => {
+        const key = "classification:" + item.item_id;
+        return `<div class="field-item collection-record-notice"><strong class="field-label">${e(item.title)}</strong>
+          <div class="button-row"><span class="muted">${e(classificationReasons[item.last_error] || item.last_error || "分类失败")}</span>
+          ${this.abandonButton("classification", item, key)}</div>${this.feedback(key)}</div>`;
+      }).join("")}
+      ${this.classificationPage > 1 || this.moreClassification ? `<div class="button-row">
+        <button type="button" class="reader-tool-btn reader-action-btn--meta" data-upstream-classification="previous" aria-label="上一页分类异常"${this.classificationPage === 1 ? " disabled" : ""}>上一页</button>
+        <span class="muted">第 ${this.classificationPage} 页</span>
+        <button type="button" class="reader-tool-btn reader-action-btn--meta" data-upstream-classification="next" aria-label="下一页分类异常"${this.moreClassification ? "" : " disabled"}>下一页</button></div>` : ""}
       ${this.classificationFeedback ? `<div class="inline-error" role="alert">${e(this.classificationFeedback)}</div>` : ""}</div>
     </article>`;
   }
@@ -388,6 +411,10 @@ export class UpstreamErrors {
   async classificationAction(button) {
     const action = button.dataset.upstreamClassification;
     if (action === "settings") { this.close(); await this.onClassificationSettings?.(); return; }
+    if (action === "previous" || action === "next") {
+      await this.load(this.loadedDay, false, this.classificationPage + (action === "next" ? 1 : -1));
+      return;
+    }
     if (this.classificationBusy) return;
     const restoreFocus = document.activeElement === button;
     this.classificationBusy = true;
@@ -421,12 +448,12 @@ export class UpstreamErrors {
   }
 
   refreshRecords() {
-    if (!this.open || !this.loadedDay || this.retrying.size || this.content.getAttribute("aria-busy") === "true" || this.datePicker.open
+    if (!this.open || !this.loadedDay || this.confirmingAbandon || this.retrying.size || this.content.getAttribute("aria-busy") === "true" || this.datePicker.open
       || $("#upstreamErrorDate").value !== this.loadedDay || document.activeElement === $("#upstreamErrorDate")) return;
     return this.load(this.loadedDay);
   }
 
-  async load(day = $("#upstreamErrorDate").value, markViewed = false) {
+  async load(day = $("#upstreamErrorDate").value, markViewed = false, classificationPage = this.classificationPage || 1) {
     const sequence = ++this.sequence;
     const dateRevision = this.datePicker.inputRevision;
     this.requestedDay = day;
@@ -439,6 +466,7 @@ export class UpstreamErrors {
     try {
       const params = new URLSearchParams({ details: "1" });
       if (day) params.set("day", day);
+      if (classificationPage > 1) params.set("classification_page", classificationPage);
       const data = await api(`/api/error-stats?${params}`);
       if (sequence !== this.sequence || !this.open) return;
       this.today = data.today || this.today;
@@ -446,13 +474,16 @@ export class UpstreamErrors {
       else this.datePicker.selectedDay = data.day;
       this.updateDateControls();
       this.records = recordsFrom(data);
+      this.classificationItems = data.classification_items || [];
+      this.classificationPage = data.classification_page || 1;
+      this.moreClassification = data.classification_has_more;
+      this.loadedAlertView = data.alert_view;
       const shownNotices = new Set(this.records.flatMap(record => noticesFrom(record).map(notice => actionKey(record, notice.stage))));
       this.activeNotices = (data.active_notices || []).filter(record =>
         noticesFrom(record).some(notice => !shownNotices.has(actionKey(record, notice.stage))));
       this.stats = data.stats || {};
       this.heatmap.update(data.heatmap, data.day, this.today);
       this.render();
-      this.loadedAlertView = data.alert_view;
       if (this.loadedDay !== data.day) this.content.scrollTop = 0;
       this.loadedDay = data.day;
       this.content.setAttribute("aria-label", `${data.day} 的采集记录`);
@@ -572,19 +603,73 @@ export class UpstreamErrors {
     return `<div class="field-item collection-record-notice">
       ${item ? `<strong class="field-label">${e(item.title)}</strong>` : ""}
       <div class="button-row"><span class="muted"><strong>提示</strong> · ${e(message)}</span>
-        ${!item || item.status === "failed" ? `<button type="button" class="reader-tool-btn" data-upstream-action="${notice.stage}" data-upstream-action-key="${e(key)}" data-upstream-record="${record.index}" ${item ? `data-upstream-item="${e(item.item_id)}"` : ""} aria-label="${e(ariaLabel)}" aria-busy="${pending}"${pending ? " disabled" : ""}>${pending ? "正在提交…" : label}</button>` : ""}</div>
+        ${!item || item.status === "failed" ? `<button type="button" class="reader-tool-btn" data-upstream-action="${notice.stage}" data-upstream-action-key="${e(key)}" data-upstream-record="${record.index}" ${item ? `data-upstream-item="${e(item.item_id)}"` : ""} aria-label="${e(ariaLabel)}" aria-busy="${pending}"${pending ? " disabled" : ""}>${pending ? "正在提交…" : label}</button>` : ""}
+        ${translation && item ? this.abandonButton("translation", item, key, record.index) : ""}</div>
       ${translation ? `<div class="muted">${e(reason)}${item ? "其他新闻可继续入库。" : ""}</div>
         ${link ? `<div class="muted">${link}</div>` : ""}
         ${error ? `<details data-upstream-details="${e(key)}">
           ${sourceDetailsSummary("技术详情")}<div class="upstream-log-box"><pre>${e(error)}</pre></div></details>` : ""}`
         : `<div class="muted">${e(error).replace(/\n/g, "<br>")}</div>`}
-      ${this.actionFeedback.has(key) ? `<div class="inline-error" role="alert">${e(this.actionFeedback.get(key))}</div>` : ""}
+      ${this.feedback(key)}
     </div>`;
   }
 
-  async retryNotice(button) {
+  feedback(key) {
+    return this.actionFeedback.has(key) ? `<div class="inline-error" role="alert">${e(this.actionFeedback.get(key))}</div>` : "";
+  }
+
+  abandonButton(stage, item, key, index = "") {
+    if (!this.loadedAlertView?.receipt?.database_token) return "";
+    return `<button type="button" class="reader-tool-btn reader-action-btn--meta" data-upstream-abandon="${stage}"
+      data-upstream-record="${index}" data-upstream-item="${e(item.item_id)}" data-upstream-action-key="abandon:${e(key)}"
+      aria-label="放弃处理 · ${e(item.title)}"${this.retrying.has(key) ? " disabled" : ""}>放弃处理</button>`;
+  }
+
+  noticeRecord(button) {
     const index = button.dataset.upstreamRecord;
-    const record = index.startsWith("active-") ? this.activeNotices[Number(index.slice(7))] : this.records[Number(index)];
+    return index.startsWith("active-") ? this.activeNotices[Number(index.slice(7))] : this.records[Number(index)];
+  }
+
+  async abandonNotice(button) {
+    const stage = button.dataset.upstreamAbandon, itemId = button.dataset.upstreamItem;
+    const translation = stage === "translation";
+    const record = translation && this.noticeRecord(button);
+    const items = translation ? noticesFrom(record).find(entry => entry.stage === stage)?.items : this.classificationItems;
+    const item = items?.find(row => row.item_id === itemId);
+    const key = translation ? actionKey(record, stage, itemId) : "classification:" + itemId;
+    if (!item || this.confirmingAbandon || this.retrying.has(key)) return;
+    const body = {database_token:this.loadedAlertView.receipt.database_token, stage, item_id:itemId,
+      ...(translation ? {run_id:record.run_id, source_id:record.source_id, attempts:item.attempts} : {updated_at:item.updated_at})};
+    this.confirmingAbandon = true;
+    const confirmed = await confirmAction({title:"放弃处理这条新闻？", action:"放弃处理", trigger:button,
+      message:`《${item.title}》\n${translation ? "这条新闻将跳过入库，以后再次采集到同一链接也会跳过。" : "停止这条新闻当前的分类任务，新闻仍可阅读。"}`});
+    this.confirmingAbandon = false;
+    if (!confirmed) return;
+    this.retrying.add(key);
+    this.actionFeedback.delete(key);
+    this.render();
+    try {
+      const data = await api("/api/collection/abandon", {method:"POST", body});
+      toast(data.abandoned ? "已放弃处理这条新闻" : "这条新闻的处理状态已变化");
+      if (!translation) await this.onClassificationRefresh?.();
+      if (this.open) await this.load(this.requestedDay);
+      ++this.badgeRevision;
+      await this.badgeRequest;
+      await this.refreshBadge();
+      document.dispatchEvent(new Event("collection:changed"));
+    } catch (error) {
+      this.actionFeedback.set(key, errorText(error));
+    } finally {
+      this.retrying.delete(key);
+      this.render();
+      if (this.open && (document.activeElement === document.body || document.activeElement === button))
+        (this.content.querySelector(`[data-upstream-action-key="${CSS.escape("abandon:" + key)}"]`) ||
+          this.content.querySelector(`[data-upstream-view="${this.view}"]`))?.focus({preventScroll:true});
+    }
+  }
+
+  async retryNotice(button) {
+    const record = this.noticeRecord(button);
     const stage = button.dataset.upstreamAction;
     const itemId = button.dataset.upstreamItem;
     const notice = record && noticesFrom(record).find(entry => entry.stage === stage);

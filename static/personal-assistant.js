@@ -30,7 +30,9 @@ export class PersonalAssistant {
       <div class="agent-context" id="personalAssistantHistory" hidden><button type="button" class="reader-tool-btn" data-personal-main>返回主对话</button></div>
       <div class="agent-body agent-message-area"><div class="agent-chat-stream" id="personalAssistantMessages" role="log" aria-label="个人助手讨论" aria-live="off" tabindex="0"></div>
         <button type="button" class="agent-btn agent-jump-latest" id="personalAssistantJump" aria-controls="personalAssistantMessages" aria-label="回到底部" title="回到底部" hidden>${icon("arrowDown")}</button></div>
-      <div class="agent-context"><p id="personalAssistantStatus" role="status" aria-live="polite"></p><button type="button" class="reader-tool-btn" id="personalAssistantReload" hidden>重新读取</button><button type="button" class="reader-tool-btn" id="personalAssistantRetry" hidden>重试本轮</button></div>
+      <div class="agent-context"><div class="button-row"><p id="personalAssistantStatus" role="status" aria-live="polite"></p>
+        <button type="button" class="reader-tool-btn reader-action-btn--meta" id="personalAssistantQuoteSelection" disabled>引用并追问</button></div>
+        <button type="button" class="reader-tool-btn" id="personalAssistantReload" hidden>重新读取</button><button type="button" class="reader-tool-btn" id="personalAssistantRetry" hidden>重试本轮</button></div>
       <div class="agent-context" id="personalAssistantQuote" hidden></div>
       <div class="agent-input-row"><textarea class="agent-input agent-input--auto" rows="1" enterkeyhint="enter" id="personalAssistantInput" aria-label="与个人助手对话" aria-describedby="personalAssistantInputHint" placeholder="聊聊新闻，或继续之前的想法…" maxlength="20000"></textarea><span class="sr-only" id="personalAssistantInputHint">电脑按 Enter 发送，Shift Enter 换行；手机按发送按钮或 Ctrl / Command Enter 发送。</span><button type="button" class="agent-send-btn" id="personalAssistantSend" aria-label="发送消息">${icon("send")}</button></div></div>
       <div class="personal-assistant-view settings-detail" id="personalAssistantPreferences" hidden></div>`;
@@ -40,6 +42,19 @@ export class PersonalAssistant {
     $("#personalAssistantSettingsBtn").onclick = () => this.openSettings();
     this.input = $("#personalAssistantInput");
     this.stream = $("#personalAssistantMessages");
+    this.quoteSelectionButton = $("#personalAssistantQuoteSelection");
+    document.addEventListener("selectionchange", () => this.updateQuoteSelection());
+    this.quoteSelectionButton.onmousedown = event => event.preventDefault();
+    this.quoteSelectionButton.onblur = () => this.updateQuoteSelection();
+    this.quoteSelectionButton.onclick = () => {
+      if (!this.selectedQuote) return;
+      const quote = this.selectedQuote;
+      getSelection()?.removeAllRanges();
+      this.selectedQuote = null;
+      this.quoteSelectionButton.disabled = true;
+      void this.attachQuote(quote);
+      this.input.focus({preventScroll:true});
+    };
     this.jump = $("#personalAssistantJump");
     this.input.value = draft?.text || "";
     this.renderQuote();
@@ -113,6 +128,7 @@ export class PersonalAssistant {
     clearTimeout(this.timer);
     this.chat.inert = true;
     this.preferences.hidden = false;
+    this.updateQuoteSelection();
     this.panel.setAttribute("aria-labelledby", "personalAssistantSettingsTitle");
     if (!this.settings.host) this.settings.mount(this.preferences, () => this.backToChat());
     this.settings.selectTab(tab);
@@ -164,6 +180,7 @@ export class PersonalAssistant {
     this.trigger.setAttribute("aria-expanded", "false");
     if (focus || this.panel.contains(document.activeElement)) this.trigger.focus({preventScroll:true});
     this.panel.inert = true;
+    this.updateQuoteSelection();
     this.jump.hidden = true;
     this.renderReplyBadge();
     clearTimeout(this.timer);
@@ -200,6 +217,19 @@ export class PersonalAssistant {
       : e(quote.title || quote.item_id);
     const label = quoteSourceLabel(quote.quote_source, quote.quote_paragraph);
     return `<blockquote class="thought-quote${removable ? " draft-quote" : ""}"><div><strong>${title} · ${e(label)}</strong><p>${e(quote.quote_text)}</p></div>${removable ? '<button class="note-delete-btn" type="button" data-personal-remove-quote aria-label="移除引文" title="移除引文">×</button>' : ""}</blockquote>`;
+  }
+  updateQuoteSelection() {
+    const selection = getSelection();
+    const range = this.chatVisible && selection?.rangeCount === 1 && !selection.isCollapsed && selection.getRangeAt(0);
+    const ancestor = range && range.commonAncestorContainer;
+    const bubble = ancestor && this.stream.contains(ancestor) &&
+      (ancestor.nodeType === Node.ELEMENT_NODE ? ancestor : ancestor.parentElement).closest("[data-personal-quote-source]");
+    const previousQuote = bubble && bubble.querySelector(".thought-quote");
+    const text = bubble && !(previousQuote && range.intersectsNode(previousQuote)) && selection.toString().trim();
+    if (this.chatVisible && selection?.isCollapsed && document.activeElement === this.quoteSelectionButton && this.selectedQuote) return;
+    this.selectedQuote = text ? {item_id:"message:" + bubble.closest("[data-message-id]").dataset.messageId,
+      title:"个人助手对话", url:"", quote_text:text, quote_source:bubble.dataset.personalQuoteSource, quote_paragraph:null} : null;
+    this.quoteSelectionButton.disabled = !this.selectedQuote;
   }
   renderQuote() {
     const host = $("#personalAssistantQuote");
@@ -404,7 +434,9 @@ export class PersonalAssistant {
       const retry = canRetryHere && message === latestChat && ["failed","stopped"].includes(message.status);
       const signature=JSON.stringify([text,caption,message.status,message.quote,retry]);
       if(node.signature !== signature) {
-        node.innerHTML=`<span class="agent-caption">${e(caption)}</span><div class="agent-bubble">${message.quote ? this.quoteCard(message.quote) : ""}${markdown(text)}</div>`;
+        const source = message.status === "done" && Number.isInteger(message.id) && message.content
+          ? ` data-personal-quote-source="${message.role === "user" ? "user_message" : "assistant_message"}"` : "";
+        node.innerHTML=`<span class="agent-caption">${e(caption)}</span><div class="agent-bubble"${source}>${message.quote ? this.quoteCard(message.quote) : ""}${markdown(text)}</div>`;
         if (retry) {
           const button = document.createElement("button");
           button.type = "button"; button.className = "reader-tool-btn reader-action-btn--meta";

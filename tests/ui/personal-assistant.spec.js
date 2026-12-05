@@ -32,6 +32,95 @@ async function openAssistantSettings(page, name="测试助手") {
   await expect(page.locator('[data-personal-field="name"]')).toHaveValue(name);
 }
 
+for (const width of [390, 1440]) test.describe(`引用对话 · ${width}`, () => {
+  test.use({viewport:{width, height:850}, hasTouch:width === 390, isMobile:width === 390});
+  const appearances = [
+    ["light", "light", "standard"], ["dark", "dark", "large"],
+    ["system", "light", "small"], ["system", "dark", "extra-large"], ["eink", "light", "extra-large"],
+  ];
+  for (const [theme, colorScheme, fontSize] of appearances) test(`选中和取消选中原句时保持阅读位置 · ${theme}/${colorScheme}/${fontSize}`, async ({page}) => {
+    await page.emulateMedia({colorScheme});
+    await ready(page);
+    await chooseTheme(page, theme);
+    const sizeLabel = await page.locator(`#fontSizeSelect-native option[value="${fontSize}"]`).textContent();
+    await page.getByRole("combobox", {name:"阅读字号", exact:true}).click();
+    await page.getByRole("option", {name:sizeLabel, exact:true}).click();
+    await open(page);
+    await send(page, Array.from({length:45}, (_, i) => `讨论第 ${i + 1} 段的进展。`).join("\n\n"));
+    const stream = page.locator("#personalAssistantMessages");
+    const action = page.getByRole("button", {name:"引用并追问"});
+    const jump = page.getByRole("button", {name:"回到底部"});
+    const latest = stream.locator(".assistant .agent-bubble p").last();
+    const earlier = stream.locator(".user .agent-bubble p").nth(15);
+    for (const paragraph of [latest, earlier]) {
+      if (paragraph === earlier) await paragraph.evaluate(el => el.scrollIntoView({block:"center"}));
+      await expect(jump).toBeVisible({visible:paragraph === earlier});
+      const layout = () => paragraph.evaluate(async el => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const stream = el.closest('[role="log"]');
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return {top:stream.getBoundingClientRect().top, height:stream.clientHeight, scroll:stream.scrollTop,
+          textTop:range.getBoundingClientRect().top, inputTop:document.getElementById("personalAssistantInput").getBoundingClientRect().top};
+      });
+      const before = await layout();
+      await paragraph.evaluate(el => getSelection().selectAllChildren(el));
+      await expect(action).toBeVisible();
+      expect((await action.boundingBox()).y).toBeGreaterThanOrEqual(before.top + before.height);
+      expect(await layout()).toEqual(before);
+      await page.evaluate(() => getSelection().removeAllRanges());
+      await expect(action).toBeHidden();
+      expect(await layout()).toEqual(before);
+    }
+  });
+  test("选中对话原句引用并追问，发送和刷新保留出处", async ({page, request}) => {
+    await ready(page);
+    await open(page);
+    await send(page, "这周有哪些重要进展？");
+    const input = page.locator("#personalAssistantInput"), draft = page.locator("#personalAssistantQuote");
+    const action = page.getByRole("button", {name:"引用并追问"});
+    await input.fill("可以举个例子吗？");
+    for (const [role, fragment, label] of [["user","重要进展","你的消息"], ["assistant","独立工作区","助手回复"]]) {
+      const bubble = page.locator(`#personalAssistantMessages .${role} .agent-bubble`).first();
+      await bubble.evaluate((node, fragment) => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const text = walker.currentNode, start = text.data.indexOf(fragment);
+          if (start < 0) continue;
+          const range = document.createRange();
+          range.setStart(text, start);
+          range.setEnd(text, start + fragment.length);
+          const selection = getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          return;
+        }
+        throw new Error("找不到待选择的原句");
+      }, fragment);
+      await expect(action).toBeVisible();
+      if (width === 390) await action.tap();
+      else await action.press("Enter");
+      await expect(draft.locator("p")).toHaveText(fragment);
+      await expect(draft.locator("strong")).toContainText(label);
+      await expect(input).toHaveValue("可以举个例子吗？");
+      if (role === "user") {
+        await draft.getByRole("button", {name:"移除引文"}).click();
+        await expect(draft).toBeHidden();
+      }
+    }
+    await page.reload();
+    await open(page);
+    await expect(draft.locator("p")).toHaveText("独立工作区");
+    await page.locator("#personalAssistantSend").click();
+    const saved = page.locator("#personalAssistantMessages .user").last();
+    await expect(saved.locator(".thought-quote p")).toHaveText("独立工作区");
+    await expect(saved).toContainText("可以举个例子吗？");
+    const {messages} = await (await request.get("/api/personal-assistant/threads/main")).json();
+    expect(messages.at(-2).quote).toMatchObject({item_id:"message:" + messages[1].id,
+      quote_source:"assistant_message", quote_text:"独立工作区", url:""});
+  });
+});
+
 test("Control+Q 连续开合，切换新闻保留讨论和草稿", async ({page}) => {
   await ready(page);
   const panel = page.locator("#personalAssistantPanel");

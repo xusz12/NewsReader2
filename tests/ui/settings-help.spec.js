@@ -151,3 +151,13 @@ test('help stays readable when configuration cannot be loaded', async ({ page })
   await section(page, 'help');
   await expect(page.locator('#help-collection-schedule')).toHaveAttribute('aria-expanded', 'true');
 });
+
+test('报告帮助展示三种期别的取舍和生成时使用的完整选稿规则', async ({page, request}) => {
+  await start(page);
+  await page.locator('#help-research-report-selection').click();
+  const scope = page.locator('#help-research-report-selection-content');
+  for (const term of ['发布时间','隐藏来源','彭博视频','晚报','周末','全部收录','背景']) await expect(scope).toContainText(term);
+  const policy = await (await request.get('/api/reports/selection-rules')).json();
+  await page.locator('#help-research-report-policy').click();
+  await expect(page.locator('#help-research-report-policy-content p')).toHaveText([policy.selection, ...policy.rules]);
+});

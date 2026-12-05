@@ -5,6 +5,7 @@ export function classificationStatus(progress) {
   const p = progress, throttle = p.throttle;
   if (p.enabled === false) return p.running ? "自动分类已关闭，正在处理的请求会继续完成" : "自动分类已关闭，保留现有进度";
   if (!p.total) return "当前范围暂无新闻";
+  if (!p.pending && !p.running && !p.failed && p.abandoned) return `当前范围已放弃 ${p.abandoned} 条分类，其余已完成`;
   if (!p.pending && !p.running && !p.failed && !p.error) return "当前范围已全部分类完成";
   if (p.waiting_for_service) return "两家判断服务暂不可用，等待恢复或配置密钥";
   if (!p.configured) return `等待在「API 密钥与连接」中配置 ${p.provider_label || "Jev"}`;

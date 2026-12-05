@@ -46,6 +46,7 @@ GET /api/reports api_reports
 GET /api/reports/<report_id> api_report_detail
 GET /api/reports/manual-options api_report_manual_options
 GET /api/reports/schedule-status api_report_schedule_status
+GET /api/reports/selection-rules api_report_selection_rules
 GET /api/search api_search
 GET /api/settings api_settings
 GET /api/settings/access-address api_settings_access_address
@@ -70,6 +71,7 @@ POST /api/agent/notifications/read api_agent_notifications_read
 POST /api/browser-push/device browser_push_device
 POST /api/browser-push/seen browser_push_seen
 POST /api/collection api_collection_request
+POST /api/collection/abandon api_collection_abandon
 POST /api/collection/environment/check api_collection_environment_check
 POST /api/collection/retry-translation api_collection_retry
 POST /api/error-stats/seen api_error_stats_seen

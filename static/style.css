@@ -1736,6 +1736,8 @@ button.news-card { width: 100%; text-align: left; color: var(--fg); flex-shrink:
   overflow-wrap: anywhere;
 }
 .agent-context p { margin: 0; }
+.agent-context .button-row > [role="status"] { flex: 1; min-width: 0; }
+#personalAssistantQuoteSelection:disabled { visibility: hidden; }
 .agent-context p:first-child {
   color: var(--fg);
   display: -webkit-box;

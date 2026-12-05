@@ -97,7 +97,11 @@ def register(app, db, jobs):
                 raise ValueError()
         except ValueError:
             return jsonify({"ok": False, "error": "invalid_day"}), 400
-        return jsonify(jobs.collection.errors(day, details=request.args.get("details") != "0"))
+        page = request.args.get("classification_page", "1")
+        if not page.isascii() or not page.isdecimal() or len(page) > 9 or int(page) < 1:
+            return jsonify(ok=False, error="invalid_classification_page"), 400
+        return jsonify(jobs.collection.errors(day, details=request.args.get("details") != "0", classification_page=int(page),
+            classification_unread_only=jobs.classification.unread_only if jobs.classification.enabled else None))
 
     @app.post("/api/error-stats/seen")
     def api_error_stats_seen():
@@ -158,6 +162,29 @@ def register(app, db, jobs):
             code = str(exc) if isinstance(exc, ValueError) else "collection_retry_invalid"
             return jsonify({"ok": False, "error": code}), 404 if code == "collection_retry_target_missing" else 400
         return jsonify({"ok": True, "retried": count}), 202
+
+    @app.post("/api/collection/abandon")
+    def api_collection_abandon():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(ok=False, error="collection_abandon_invalid"), 400
+        fields = {"database_token", "item_id", "stage"}
+        if body.get("stage") == "translation":
+            fields.update(("run_id", "source_id"))
+            valid = set(body) == fields | {"attempts"} and type(body["attempts"]) is int and 0 <= body["attempts"] < 2**63
+        elif body.get("stage") == "classification":
+            valid = set(body) == fields | {"updated_at"} and type(body["updated_at"]) in (int, float) and 0 <= body["updated_at"] < 2**63
+        else:
+            valid = False
+        if not valid or not all(isinstance(body.get(key), str) and body[key] for key in fields):
+            return jsonify(ok=False, error="collection_abandon_invalid"), 400
+        try:
+            count = jobs.collection.abandon(body, unread_only=jobs.classification.unread_only)
+        except ValueError as exc:
+            if str(exc) != "collection_database_changed":
+                raise
+            return jsonify(ok=False, error=str(exc)), 409
+        return jsonify(ok=True, abandoned=count)
 
     @app.get("/api/tasks/progress")
     def api_task_progress():
