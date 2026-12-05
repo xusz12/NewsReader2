@@ -28,6 +28,9 @@ def pi_runtime(tmp_path):
             answer = responses.pop(0) if responses else 'fixture-answer'
             if callable(answer):
                 answer = answer(calls[-1])
+            if isinstance(answer, dict) and "http_error" in answer:
+                self.send_error(answer["http_error"])
+                return
             if isinstance(answer, tuple):
                 name, args = answer
                 delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': f'call-{len(calls)}',

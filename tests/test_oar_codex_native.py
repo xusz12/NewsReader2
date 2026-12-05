@@ -34,13 +34,16 @@ def native_runtime(tmp_path):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             calls.append(body)
+            queued = calls.responses.pop(0) if calls.responses else None
+            if isinstance(queued, dict) and "http_error" in queued:
+                self.send_error(queued["http_error"])
+                return
             answer = f'Local response {len(calls)}'
             if body.get('text', {}).get('format', {}).get('type') == 'json_schema':
                 answer = json.dumps({'summary': answer})
             item = {'id': f'msg_{len(calls)}', 'type': 'message', 'role': 'assistant',
                     'status': 'completed', 'phase': 'final_answer',
                     'content': [{'type': 'output_text', 'text': answer, 'annotations': []}]}
-            queued = calls.responses.pop(0) if calls.responses else None
             if isinstance(queued, tuple):
                 name, arguments = queued
                 item = {'id': f'fc_{len(calls)}', 'type': 'function_call', 'call_id': f'call_{len(calls)}',

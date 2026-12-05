@@ -179,7 +179,7 @@ def test_scoped_tools_isolated_session_and_replay(scenario):
     def lookup(**args):
         assert args["state_dir"] == s.root / "runtime" / "_reminders" / args["job_id"]
         args["state_dir"].mkdir(parents=True)
-        assert all(text in args["prompt"] for text in ("请跟进会议", QUOTE["quote_text"], "长期记忆"))
+        assert all(text in args["build_prompt"](False) for text in ("请跟进会议", QUOTE["quote_text"], "长期记忆"))
         server = scenario.tools(args["job_id"])
         names = {t["name"] for t in server.tools}
         assert {"reminder_cancel","reminder_update","reminder_list"} <= names
@@ -207,7 +207,7 @@ def test_scoped_tools_isolated_session_and_replay(scenario):
     assert not list((s.root/"runtime"/"_reminders").iterdir())
     prompts = []
     def chat(**args):
-        prompts.append(args["resume_prompt"])
+        prompts.append(args["build_prompt"](True))
         return "已核对。"
     s.runner = chat
     for text in ["刚才查到了什么？","明白了"]:
@@ -215,7 +215,7 @@ def test_scoped_tools_isolated_session_and_replay(scenario):
         assert wait_done(s,thread)["job"]["status"] == "done"
     assert "公告尚未发布。" in prompts[0] and "公告尚未发布。" not in prompts[1]
     def close(**args):
-        assert "公告尚未发布" in args["prompt"]
+        assert "公告尚未发布" in args["build_prompt"](False)
         scenario.tools(args["job_id"]).call("reminder_cancel",{"reminder_id":own,"outcome":"completed"})
         return "公告已发布，跟进结束。"
     s.runner = close
@@ -237,6 +237,7 @@ def test_inflight_revision_discards_and_queue_has_priority(scenario, action):
             assert release.wait(5)
             return "迟到汇报"
         assert args["profile"]["runtime"] == "codex"
+        assert "「排队后改名」" in args["system_instructions"]
         return "优先回复"
     s.runner = run
     scenario.at = rules.local_input("2026-11-27 09:02")
@@ -265,7 +266,7 @@ def test_inflight_revision_discards_and_queue_has_priority(scenario, action):
         assert s.stop("main")["cancelled_request_id"] == next_request
         req = str(uuid.uuid4())
         s.send("main","排队提问",req,quote=QUOTE)
-        s.save_profile(s.profile() | {"runtime":"pi","pi":{"model":"a","provider":"b"}})
+        s.save_profile(s.profile() | {"name":"排队后改名","runtime":"pi","pi":{"model":"a","provider":"b"}})
         s.manage_reminder(own,action)
     finally:
         release.set()
@@ -330,7 +331,7 @@ def test_chat_operations_commit_together(scenario, outcome):
 def test_event_confirmation_capacity_and_manual_snooze_until_deadline(scenario):
     s = scenario.service
     def chat(**kwargs):
-        assert "先询问是否截止" in kwargs["prompt"]
+        assert "先询问是否截止" in kwargs["system_instructions"]
         server = scenario.tools(kwargs["job_id"])
         for options in [{},{"until":"2026-12-01 09:01"}]:
             with pytest.raises(ValueError,match="截止"):

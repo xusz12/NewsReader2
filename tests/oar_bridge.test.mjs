@@ -282,19 +282,33 @@ test('partial private config is removed when preparation itself fails', async t 
   assert.equal((await fs.readdir(request.state_dir)).some(name => name.startsWith('config-')), false);
 });
 
-test('personal assistant registers its MCP through OAR and migrates an old mapping', async t => {
+test('personal assistant binds its instructions and accepts one prompt per native turn', async t => {
   const request = {...await fixture(t), task: 'personal_assistant',
+    system_instructions:'NR rules', web_tools:{command:'/usr/bin/python3', args:['/local/web.py']},
     nr_tools: {command:'/usr/bin/python3',args:['/local/nr-tools.py']}}, runtime = fakeRuntime();
+  assert.throws(() => validateRequest(request), /oar_invalid_request/);
+  delete request.resume_prompt;
   const mapping = path.join(request.state_dir, 'session.json');
-  await fs.writeFile(mapping, JSON.stringify({id: 'old-assistant', runtime: 'cli'}));
-  await fs.writeFile(path.join(request.state_dir, 'route.json'), JSON.stringify({runtime: 'cli'}));
   await execute(request, runtime, {}, () => {}, undefined, completed);
-  assert.deepEqual(runtime.calls[0].mcpServers, [{name: 'nr_assistant', ...request.nr_tools}]);
+  assert.deepEqual(runtime.calls[0].mcpServers, [{name:'nr_assistant', ...request.nr_tools}, {name:'nr_web', ...request.web_tools}]);
   assert.ok(runtime.calls[0].disallowedTools.includes('bash'));
-  assert.equal(runtime.calls[0].resume, 'old-assistant');
-  assert.equal(JSON.parse(await fs.readFile(mapping)).runtime, 'oar');
-  await assert.rejects(fs.access(path.join(request.state_dir, 'route.json')), {code: 'ENOENT'});
+  const followup = {...request, resume_prompt:'next question'};
+  delete followup.prompt;
+  await execute(followup, runtime, {}, () => {}, undefined, completed);
+  assert.equal(runtime.calls[1].resume, JSON.parse(await fs.readFile(mapping)).id);
+  assert.match(runtime.calls[1].appendSystemPrompt, /NR rules[\s\S]*web_search/);
+  assert.equal(runtime.calls[0].appendSystemPrompt, runtime.calls[1].appendSystemPrompt);
+  await assert.rejects(execute({...followup, system_instructions:'updated'}, runtime, {}, () => {}, undefined, completed), /oar_invalid_session/);
+  const saved = await fs.readFile(mapping);
+  await fs.writeFile(mapping, JSON.stringify({...JSON.parse(saved), id:'other-assistant'}));
+  await assert.rejects(execute(followup, runtime, {}, () => {}, undefined, completed), /oar_invalid_session/);
+  await fs.writeFile(mapping, saved);
+  await fs.unlink(path.join(request.state_dir, 'instructions.sha256'));
+  await assert.rejects(execute(followup, runtime, {}, () => {}, undefined, completed), /oar_invalid_session/);
+  assert.equal(runtime.calls.length, 2);
   assert.throws(() => validateRequest({...request, nr_tools: undefined}), /oar_invalid_request/);
+  assert.throws(() => validateRequest({...request, system_instructions:42}), /oar_invalid_request/);
+  assert.throws(() => validateRequest({...request, task:'news_chat', nr_tools:undefined, resume_prompt:'next'}), /oar_invalid_request/);
 });
 
 test('installed Pi MCP client connects to the NR server and executes library and memory tools', async t => {

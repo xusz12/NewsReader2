@@ -24,7 +24,12 @@ def invocation(tmp_path, monkeypatch, request):
     monkeypatch.setattr(runtime, '_pi_subprocess_env', lambda: os.environ.copy())
     profile = {'runtime': mode, 'codex': {'model': '', 'reasoning_effort': '', 'sandbox': 'read-only'},
                'pi': {'provider': 'fixture', 'model': 'fixture'}, 'dsh': {'provider': 'fixture', 'model': 'fixture'}}
-    args = dict(profile=profile, prompt='private question', resume_prompt='follow-up', state_dir=state,
+    def build_prompt(resumed, *, compact_before_turn):
+        if compact_before_turn:
+            assert resumed
+            return 'follow-up with memory'
+        return 'follow-up' if resumed else 'private question'
+    args = dict(profile=profile, system_instructions='fixed rules', build_prompt=build_prompt, state_dir=state,
                 workspace=workspace, db=tmp_path / 'news.sqlite3', state_db=tmp_path / 'assistant.sqlite3',
                 emit=lambda value: None, stopped=lambda: False, job_id='job', timeout=3)
     prefix = '''import sys,json,os,time,signal,subprocess
@@ -102,6 +107,10 @@ def test_compaction_budget_and_single_cancellable_rebuild(invocation, tmp_path, 
     attempts = tmp_path / "attempts"
     script.write_text(prefix + '''
 attempts=Path(''' + repr(str(attempts)) + ''')
+resumed = bool(request.get("compact_before_turn"))
+assert request["system_instructions"] == "fixed rules"
+assert ("resume_prompt" in request) == resumed and ("prompt" in request) != resumed
+assert request.get("resume_prompt", request.get("prompt")) == ("follow-up with memory" if resumed else "private question")
 with attempts.open('a') as stream: stream.write(str(request.get("compact_before_turn", False))+"\\n")
 if request.get("compact_before_turn"):
     print(json.dumps({"type":"oar_progress","phase":"compacting"}),flush=True)

@@ -10,15 +10,21 @@ const request = {runtime: 'codex', cwd: os.tmpdir(), prompt: 'first question', r
 
 test('assistant attaches its NR MCP on every new or resumed OAR session', () => {
   const nr_tools = {command: '/usr/bin/python3', args: ['/nr/personal_assistant_tools.py', '--job-id', 'current']};
+  const assistant = {...request, task: 'personal_assistant', nr_tools, state_dir: os.tmpdir(), system_instructions: 'NR rules'};
   for (const resume of ['', id]) {
-    const options = codexOptions({...request, task: 'personal_assistant', nr_tools, resume});
+    const turn = {...assistant, resume};
+    delete turn[resume ? 'prompt' : 'resume_prompt'];
+    const options = codexOptions(turn);
     assert.deepEqual(options.mcpServers, [{name: 'nr_assistant', ...nr_tools}]);
+    assert.equal(options.appendSystemPrompt, assistant.system_instructions);
     assert.ok(options.launchArgs.includes('project_doc_max_bytes=0'));
     assert.ok(options.launchArgs.includes('sandbox_mode="read-only"'));
     assert.equal(options.nrEphemeral, undefined);
   }
+  assert.throws(() => codexOptions(assistant), /codex_session_invalid/);
+  assert.throws(() => codexOptions({...request, system_instructions:'outside assistant'}), /codex_session_invalid/);
   for (const tools of [undefined, null, {}, {command: 'relative', args: []}, {command: '/bin/python', args: [1]}]) {
-    assert.throws(() => codexOptions({...request, task: 'personal_assistant', nr_tools: tools}), /codex_session_invalid/);
+    assert.throws(() => codexOptions({...assistant, resume_prompt:undefined, nr_tools: tools}), /codex_session_invalid/);
   }
   assert.throws(() => codexOptions({...request, nr_tools}), /codex_session_invalid/);
 });

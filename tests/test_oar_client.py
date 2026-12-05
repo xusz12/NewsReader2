@@ -200,7 +200,7 @@ def test_installed_pi_runs_tools_and_resumes_across_bridge_processes(tmp_path, r
                'resume_prompt': 'Continue the same conversation.', 'reasoning_effort': 'off', 'task': 'news_chat'}
     request['web_tools'] = {'command':sys.executable, 'args':[str(oar_client.ROOT / 'tests/fixtures/pi_news_mcp.py'), '--managed']}
     if nr_tools:
-        request.update(nr_tools=nr_tools, task='personal_assistant')
+        request.update(nr_tools=nr_tools, task='personal_assistant', system_instructions='Use the NR assistant tools.')
     if route == 'news':
         request['task'] = 'news_chat'
     command = [node, str(oar_client.ROOT / 'scripts/oar_bridge.mjs')]
@@ -220,10 +220,16 @@ def test_installed_pi_runs_tools_and_resumes_across_bridge_processes(tmp_path, r
             (state / 'session.json').write_text(json.dumps(saved))
             original_config = {file.name: file.read_bytes() for file in source.iterdir() if file.is_file()}
         else:
-            assert oar_client.run_once(command, request, env, 20) == 'first-answer'
+            first = request.copy()
+            if nr_tools:
+                del first['resume_prompt']
+            assert oar_client.run_once(command, first, env, 20) == 'first-answer'
             saved = json.loads((state / 'session.json').read_text())
             assert saved['runtime'] == 'oar'
-        assert oar_client.run_once(command, request, env, 20) == 'resumed-answer'
+        followup = request.copy()
+        if nr_tools:
+            del followup['prompt']
+        assert oar_client.run_once(command, followup, env, 20) == 'resumed-answer'
         assert json.loads((state / 'session.json').read_text())['id'] == saved['id']
         if route in ('news', 'migrate_cli'):
             assert json.loads((state / 'session.json').read_text())['runtime'] == 'oar'

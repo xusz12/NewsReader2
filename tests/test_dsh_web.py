@@ -262,20 +262,19 @@ def test_dsh_interrupt_reaps_tools_and_preserves_last_turn(external_dsh, monkeyp
     from test_oar_assistant import assert_stopped_processes
 
     state, request, calls, responses, home = external_dsh
-    responses.append("已完成的第一轮")
-    request.update(web_tools=managed_tools())
-    assert oar_client.run_once(oar_client.bridge_command("test"), request, os.environ.copy(), 25) == "已完成的第一轮"
-    mapping = (state / "session.json").read_bytes()
     pids = home / "running-tool"
     original = oar_client.bridge_request
     def slow(**kwargs):
         return {**original(**kwargs), "web_tools":managed_tools("--pid-file", pids)}
     monkeypatch.setattr(oar_client, "bridge_request", slow)
+    turn = dict(profile={"runtime":"dsh","dsh":{"provider":"nr-fixture","model":"fixture"}}, system_instructions="测试助手规则",
+                state_dir=state, workspace=Path(request["cwd"]), db=service.db_path(), state_db=service.state_db, emit=lambda event:None)
+    responses.append("已完成的第一轮")
+    assert personal_assistant_runtime.run(**turn, build_prompt=lambda resumed, compact_before_turn:"first question", stopped=lambda:False, timeout=25) == "已完成的第一轮"
+    mapping = (state / "session.json").read_bytes()
     responses.append(("mcp__nr_web__web_search", {"query":"pending"}))
     with pytest.raises(RuntimeError, match="assistant_stopped" if stop else "assistant_timeout"):
-        personal_assistant_runtime.run(profile={"runtime":"dsh","dsh":{"provider":"nr-fixture","model":"fixture"}},
-            prompt="pending", resume_prompt="pending", state_dir=state, workspace=Path(request["cwd"]), db=service.db_path(),
-            state_db=service.state_db, emit=lambda event:None, stopped=lambda:stop and pids.exists(), timeout=15 if stop else 6)
+        personal_assistant_runtime.run(**turn, build_prompt=lambda resumed, compact_before_turn:"pending", stopped=lambda:stop and pids.exists(), timeout=15 if stop else 6)
     assert pids.is_file()
     assert_stopped_processes(pids)
     assert (state / "session.json").read_bytes() == mapping

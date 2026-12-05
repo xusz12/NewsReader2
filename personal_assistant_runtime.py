@@ -23,7 +23,7 @@ def tool_config(db, workspace, state_db, job_id=None):
             "--db", str(db), "--workspace", str(workspace), "--state-db", str(state_db), *(["--job-id", job_id] if job_id else [])]}
 
 
-def run(*, profile, prompt, resume_prompt, state_dir, workspace, db, state_db, emit, stopped, job_id=None, timeout=300):
+def run(*, profile, system_instructions, build_prompt, state_dir, workspace, db, state_db, emit, stopped, job_id=None, timeout=300):
     deadline = time.monotonic() + timeout
     compact_start = None
 
@@ -47,8 +47,10 @@ def run(*, profile, prompt, resume_prompt, state_dir, workspace, db, state_db, e
         if stopped():
             raise RuntimeError("assistant_stopped")
         had_mapping = mapping.exists()
+        if not had_mapping and state_dir.exists():
+            shutil.rmtree(state_dir)
         try:
-            return _run_turn(profile, prompt, resume_prompt, state_dir, workspace, db, state_db, job_id,
+            return _run_turn(profile, system_instructions, build_prompt, had_mapping, state_dir, workspace, db, state_db, job_id,
                              progress, stopped, remaining, lambda: compact_start is not None)
         except RuntimeError as exc:
             if stopped():
@@ -61,8 +63,11 @@ def run(*, profile, prompt, resume_prompt, state_dir, workspace, db, state_db, e
                 raise RuntimeError("assistant_timeout") from None
 
 
-def _run_turn(profile, prompt, resume_prompt, state_dir, workspace, db, state_db, job_id, emit, stopped, remaining, compacting):
+def _run_turn(profile, system_instructions, build_prompt, resumed, state_dir, workspace, db, state_db, job_id, emit, stopped, remaining, compacting):
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    marker = state_dir / "compact-next"
+    compact_before_turn = resumed and marker.exists()
+    prompt = build_prompt(resumed, compact_before_turn=compact_before_turn)
     config = tool_config(db, workspace, state_db, job_id)
     runtime = profile["runtime"]
     request = None
@@ -70,21 +75,24 @@ def _run_turn(profile, prompt, resume_prompt, state_dir, workspace, db, state_db
         native_id = codex_client.read_thread(state_dir, profile["codex"])
         parser = codex_client.OarEventParser(native_id)
         request = codex_client.oar_request(profile["codex"], prompt, state_dir=state_dir,
-            thread_id=native_id, cwd=workspace, resume_prompt=resume_prompt)
+            thread_id=native_id, cwd=workspace, resume_prompt="")
         parse = parser.parse
     else:
         choice = profile[runtime]
         if not choice.get("provider") or not choice.get("model"):
             raise RuntimeError(f"{runtime}_model_not_selected")
-        request = oar_client.bridge_request(prompt=prompt, resume_prompt=resume_prompt, state_dir=state_dir,
+        request = oar_client.bridge_request(prompt=prompt, resume_prompt="", state_dir=state_dir,
             runtime=runtime, task="personal_assistant", provider=choice["provider"], model=choice["model"], reasoning_effort=choice.get("reasoning_effort", ""))
         parse = oar_client.parse_event
-    request.update(task="personal_assistant", cwd=str(workspace), nr_tools=config)
-    marker = state_dir / "compact-next"
-    if marker.exists():
+    if resumed:
+        request["resume_prompt"] = request.pop("prompt")
+    else:
+        del request["resume_prompt"]
+    request.update(task="personal_assistant", system_instructions=system_instructions, cwd=str(workspace), nr_tools=config)
+    if compact_before_turn:
         request["compact_before_turn"] = True
     argv = oar_client.bridge_command(state_dir.parent.name)
-    pending = json.dumps(request, ensure_ascii=False).encode()
+    pending = memoryview(json.dumps(request, ensure_ascii=False).encode())
     if len(pending) > MAX_BYTES:
         raise RuntimeError("assistant_prompt_too_long")
     process = None

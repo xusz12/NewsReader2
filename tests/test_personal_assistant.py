@@ -64,7 +64,7 @@ def test_reply_notice_survives_restart_and_acknowledges_only_the_seen_job(servic
 
 def test_discussion_quote_keeps_original_role_and_message_id(service):
     prompts = []
-    service.runner = lambda **args: prompts.append(args["prompt"]) or "需求变化的依据"
+    service.runner = lambda **args: prompts.append(args["build_prompt"](False)) or "需求变化的依据"
     thread = send(service)
     user, reply = wait_done(service, thread)["messages"]
     quote = {"quote_text":"变化的依据", "quote_source":"assistant_message", "quote_paragraph":None,
@@ -88,7 +88,7 @@ def test_unnamed_first_send_creates_main_and_preserves_identity(service, tmp_pat
     profile = client.get("/api/personal-assistant/profile").json["profile"]
     assert profile["name"] == ""
     prompts = []
-    assistant.runner = lambda **args: prompts.append(args["prompt"]) or "你好"
+    assistant.runner = lambda **args: prompts.append(args["system_instructions"]) or "你好"
     assert client.get("/api/personal-assistant/threads/main").json["thread"] is None
     assert client.post("/api/personal-assistant/threads/main/messages", json={"text":" ", "request_id":str(uuid.uuid4())}).status_code == 400
     with assistant.connect() as conn:
@@ -202,8 +202,8 @@ def test_persistent_identity_threads_memory_and_runtime_switch(service):
     assert restarted.snapshot(first)["messages"] == result["messages"]
     second = send(restarted, "同一讨论的新模型")
     assert wait_done(restarted, second)["job"]["status"] == "done"
-    assert "notes/偏好.md" in invocations[-1]["prompt"]
-    assert "我更关注政策的长期影响" in invocations[-1]["prompt"]
+    assert "notes/偏好.md" in invocations[-1]["build_prompt"](False)
+    assert "我更关注政策的长期影响" in invocations[-1]["build_prompt"](False)
     assert invocations[-1]["profile"]["runtime"] == "pi"
     assert invocations[-1]["state_dir"] != invocations[0]["state_dir"]
     assert first == second == restarted.snapshot("main")["thread"]["id"]
@@ -215,7 +215,7 @@ def test_resumed_discussions_refresh_only_changed_memory(service):
     received = []
 
     def runner(**args):
-        received.append(args["resume_prompt"])
+        received.append(args["build_prompt"](True))
         if received[-1].endswith("修正关注方向"):
             current = service.memory.read(note)
             service.memory.write(note, "修改后的专题内容", current["revision"])
@@ -234,7 +234,7 @@ def test_resumed_discussions_refresh_only_changed_memory(service):
 
     unchanged = ask(first, "修正关注方向")
     assert "<memory>" not in unchanged and note not in unchanged
-    assert "本轮用户消息（ID " in unchanged and unchanged.endswith("修正关注方向")
+    assert "｜消息 3\n" in unchanged and unchanged.endswith("修正关注方向")
     refreshed = ask(first)
     assert "<memory>" in refreshed and note in refreshed
     assert "修改后的专题内容" not in refreshed
@@ -291,8 +291,8 @@ def test_failed_turn_is_not_replayed_as_authoritative(service):
     assert "DO_NOT_EXPOSE" not in json.dumps(result)
     assert not list((service.root / "runtime" / thread).glob("*/broken.json"))
     def succeed(**args):
-        assert "partial private claim" not in args["prompt"]
-        assert "<memory>" in args["resume_prompt"]
+        assert "partial private claim" not in args["build_prompt"](False)
+        assert "<memory>" in args["build_prompt"](True)
         return "完成"
     service.runner = succeed
     send(service, "重试", thread=thread)
@@ -447,10 +447,18 @@ def test_codex_adapter_registers_tools_and_resumes_in_own_workspace(service, tmp
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setenv('CODEX_HOME', str(tmp_path / 'codex-home'))
     service.runner = runtime.run
+    history_reads = []
+    recent_history = service.recent_history
+    def recorded_history(thread_id, message_id):
+        history_reads.append(message_id)
+        return recent_history(thread_id, message_id)
+    monkeypatch.setattr(service, 'recent_history', recorded_history)
     thread = send(service)
     assert wait_done(service, thread)['job']['status'] == 'done'
-    send(service, '再说说', thread=thread)
+    quote = {"item_id":"n1","title":"长引文","url":"","quote_source":"original","quote_paragraph":1,"quote_text":"原" * 350_000}
+    send(service, '再说说', thread=thread, quote=quote)
     assert wait_done(service, thread)['job']['status'] == 'done'
+    assert history_reads == [1]
     with service.connect() as connection:
         connection.execute('DROP TABLE thread_memory_versions')
     service = Service(service.root, service.db_path, service.settings, runtime.run)
@@ -474,7 +482,7 @@ def test_codex_adapter_registers_tools_and_resumes_in_own_workspace(service, tmp
     turns = [r['params']['input'][0]['text'] for r in records if r['method'] == 'turn/start']
     assert ['<memory>' in turn for turn in turns] == [True, False, True, True]
     assert '同一讨论最近消息' not in turns[1]
-    assert '再说说' in turns[1]
+    assert '再说说' in turns[1] and turns[1].count(quote['quote_text']) == 1
     assert '同一讨论最近消息' not in turns[2] and '升级后继续' in turns[2]
     assert '同一讨论最近消息' in turns[3] and '重建后继续' in turns[3]
 
@@ -598,17 +606,20 @@ def test_retry_snapshot_and_edit_during_execution(service):
     service.runner = runner
     thread = send(service, "原来的问题", quote=original)
     assert started.wait(3)
-    service.save_profile(service.profile() | {"runtime":"pi","pi":{"provider":"fixture","model":"other"}})
+    service.save_profile(service.profile() | {"name":"新的名字","instructions":"先给结论。",
+                                               "runtime":"pi","pi":{"provider":"fixture","model":"other"}})
     release.set()
     failed = wait_done(service, thread)
     service.send(thread, None, str(uuid.uuid4()), failed["job"]["id"])
     retry = wait_done(service, thread)
     assert [m["id"] for m in retry["messages"]] == [m["id"] for m in failed["messages"]]
     assert retry["messages"][0]["quote"] == original
-    assert "用户递入的材料" in seen[1]["prompt"] and "原来的问题" in seen[1]["resume_prompt"]
+    assert "用户递入的材料" in seen[1]["build_prompt"](False) and "原来的问题" in seen[1]["build_prompt"](True)
     send(service, "新模型的新轮")
     assert wait_done(service, thread)["job"]["status"] == "done"
     assert [call["profile"]["runtime"] for call in seen] == ["codex","codex","pi"]
+    assert "先给结论。" not in seen[0]["system_instructions"]
+    assert all("「新的名字」" in call["system_instructions"] and "先给结论。" in call["system_instructions"] for call in seen[1:])
     assert seen[0]["state_dir"] == seen[1]["state_dir"] != seen[2]["state_dir"]
 
 
@@ -623,7 +634,7 @@ def test_pi_profile_validates_explicit_effort_and_accepts_default(service, monke
 def test_rebuild_history_budget_includes_quotes_and_search_can_page_long_originals(service):
     prompts = []
     def runner(**args):
-        prompts.append(args["prompt"])
+        prompts.append(args["build_prompt"](False))
         return "答" * 30000 if len(prompts) == 3 else "完成"
     service.runner = runner
     quote = {"item_id":"n1","title":"历史标题","url":"","quote_source":"original","quote_paragraph":None,"quote_text":"第一篇" + "甲" * 15000}

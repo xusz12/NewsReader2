@@ -1,4 +1,4 @@
-import {assistantContext} from './oar_assistant_context.mjs';
+import {assistantContext, assistantInstructionBinding, validPromptFields} from './oar_assistant_context.mjs';
 /** Codex on the shared NR JSONL bridge; OAR owns the native app-server. */
 import path from 'node:path';
 import { toolEvents, classifiedFailure } from './oar_tool_events.mjs';
@@ -9,8 +9,8 @@ const VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
 const EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 
 export function codexOptions(request) {
-  if (!request || request.runtime !== 'codex' || typeof request.prompt !== 'string' ||
-      !request.prompt.trim() || typeof request.cwd !== 'string' || !path.isAbsolute(request.cwd) ||
+  if (!request || request.runtime !== 'codex' || !validPromptFields(request) ||
+      typeof request.cwd !== 'string' || !path.isAbsolute(request.cwd) ||
       (request.resume && (typeof request.resume !== 'string' || !UUID.test(request.resume)))) {
     throw new Error('codex_session_invalid');
   }
@@ -49,7 +49,7 @@ export function codexOptions(request) {
   if (archive && (!Number.isInteger(archiveMaxLength) || archiveMaxLength < 1 || archiveMaxLength > 300)) {
     throw new Error('codex_session_invalid');
   }
-  if (request.resume && typeof request.resume_prompt !== 'string') throw new Error('codex_session_invalid');
+  if ((request.resume && typeof request.resume_prompt !== 'string') || (assistant && !request.resume && request.prompt === undefined)) throw new Error('codex_session_invalid');
   const launchArgs = [];
   // Put NR's policy after OAR's own defaults, on every open.
   launchArgs.push('-c', 'approval_policy="never"', '-c', 'sandbox_mode="read-only"',
@@ -62,6 +62,7 @@ export function codexOptions(request) {
     ...(config.model ? {model: config.model} : {}),
     ...(config.reasoning_effort ? {effort: config.reasoning_effort} : {}),
     ...(request.resume ? {resume: request.resume} : {}),
+    ...(assistant ? {appendSystemPrompt: request.system_instructions} : {}),
     ...(assistant || (report && request.nr_tools) ? {mcpServers: [{name: report ? 'newsreader_report' : 'nr_assistant', ...request.nr_tools}]} : {}),
     ...(ephemeral ? {nrEphemeral: true} : {}),
     ...(request.task === 'material_summary' ? {
@@ -124,6 +125,7 @@ export async function executeCodex(request, runtime, installation, emit, signal,
   let session;
   try {
     if (signal?.aborted) throw new Error('codex_stopped');
+    const saveInstructions = await assistantInstructionBinding(request, request.resume, options.appendSystemPrompt);
     session = await runtime.session(installation, options);
     if (!UUID.test(session.id) || (request.resume && session.id !== request.resume)) throw new Error('codex_session_invalid');
     if (signal?.aborted) throw new Error('codex_stopped');
@@ -160,6 +162,7 @@ export async function executeCodex(request, runtime, installation, emit, signal,
     await session.dispose();
     if (signal?.aborted) throw new Error('codex_stopped');
     session = undefined;
+    await saveInstructions?.(nativeId);
     emit({type: 'oar_result', outcome: 'completed', answer, native_id: nativeId, ...(context ? {compact_next: compactNext} : {}), ...reportObserver.metadata()});
     return true;
   } finally {
