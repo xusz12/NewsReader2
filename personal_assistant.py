@@ -6,7 +6,7 @@ messages and memory remain the application's source of truth.
 """
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -25,6 +25,7 @@ import codex_client
 import model_catalogs
 import oar_client
 import personal_assistant_reminders as reminders
+import personal_reminder_calendar
 from personal_assistant_scheduler import Scheduler
 import personal_assistant_runtime
 from personal_assistant_tools import Memory
@@ -177,6 +178,7 @@ class Service:
                     CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL REFERENCES threads(id),
                         job_id TEXT NOT NULL REFERENCES jobs(id), role TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL);
                     CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, id);
+                    CREATE INDEX IF NOT EXISTS messages_job_role ON messages(job_id,role);
                     CREATE TABLE IF NOT EXISTS assistant_main_thread (id INTEGER PRIMARY KEY CHECK(id=1),
                         thread_id TEXT NOT NULL UNIQUE REFERENCES threads(id));
                     CREATE TABLE IF NOT EXISTS assistant_reply_notice (id INTEGER PRIMARY KEY CHECK(id=1),
@@ -295,7 +297,7 @@ class Service:
                 state["thread"]["runtime"] = json.loads(bound["selection"])["runtime"]
             if status_only:
                 return state
-            if message_id and connection.execute("SELECT 1 FROM messages WHERE thread_id=? AND id=? AND role='assistant' AND status='done'",
+            if message_id and connection.execute("SELECT 1 FROM messages WHERE thread_id=? AND id=? AND status='done'",
                                                   (thread_id, message_id)).fetchone():
                 before = message_id + 1
             condition, params = " WHERE m.thread_id=?", [thread_id]
@@ -753,6 +755,39 @@ def register(app, db_path, settings):
         with service.connect() as conn:
             conn.execute("BEGIN")
             return jsonify(ok=True, **reminders.listing(conn))
+
+    @bp.get("/reminders/calendar")
+    def reminder_calendar():
+        exists = service.state_db.is_file()
+        if exists:
+            service.ensure()
+        with service.connect() if exists else nullcontext() as conn:
+            if conn is not None:
+                conn.execute("BEGIN")
+            if "before_time" in request.args or "before_id" in request.args:
+                return jsonify(ok=True, **personal_reminder_calendar.history(
+                    conn, request.args.get("before_time"), request.args.get("before_id")))
+            return jsonify(ok=True, **personal_reminder_calendar.view(conn, service.db_path() if exists else None,
+                           service.scheduler.clock(), request.args.get("month"), request.args.get("day")))
+
+    @bp.get("/reminders/<reminder_id>")
+    def reminder_detail(reminder_id):
+        if not service.state_db.is_file():
+            raise LookupError("提醒不存在")
+        service.ensure()
+        with service.connect() as conn:
+            conn.execute("BEGIN")
+            row = conn.execute("SELECT * FROM reminders WHERE id=?", (reminder_id,)).fetchone()
+            if not row:
+                raise LookupError("提醒不存在")
+            result = personal_reminder_calendar.execution_page(conn, row, request.args.get("before"), request.args.get("at"))
+            if "before" in request.args:
+                return jsonify(ok=True, **result)
+            source = service.source_message(conn, row["source_message_id"])
+            quote = source.get("quote") if source else None
+            library = conn.execute("SELECT library FROM threads WHERE id=?", (source["thread_id"],)).fetchone()[0] if quote and not quote["url"] else None
+        return jsonify(ok=True, **result, reminder=reminders.public(row), source=source,
+                       target=personal_reminder_calendar.quote_target(service.db_path(), quote, library))
 
     @bp.route("/reminders/<reminder_id>", methods=["PATCH", "DELETE"])
     def reminder_item(reminder_id):

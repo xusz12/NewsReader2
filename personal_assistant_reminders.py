@@ -37,6 +37,8 @@ def initialize(conn):
             status TEXT NOT NULL CHECK(status IN ('running','done','failed','missed','discarded')), attempts INTEGER NOT NULL DEFAULT 1,
             retry_at TEXT, job_id TEXT, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             UNIQUE(reminder_id,scheduled_for));
+        CREATE INDEX IF NOT EXISTS reminder_runs_calendar ON reminder_runs(scheduled_for,reminder_id)
+            WHERE status!='discarded';
         CREATE TABLE IF NOT EXISTS reminder_staged_ops (
             seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
             op TEXT NOT NULL CHECK(op IN ('create','update','cancel')), reminder_id TEXT NOT NULL, base_revision INTEGER, payload_json TEXT NOT NULL);
@@ -110,7 +112,7 @@ class CalendarUnavailable(ValueError):
     pass
 
 
-def occurrence(rule, reference, db, *, latest=False):
+def occurrence(rule, reference, db, *, latest=False, trading_years=None):
     point = reference.astimezone(BEIJING)
     until = local_input(rule["until"]) if rule.get("until") else None
     if until and point >= until:
@@ -129,7 +131,7 @@ def occurrence(rule, reference, db, *, latest=False):
         step = timedelta(days=-1 if latest else 1)
         if (latest and candidate > point) or (not latest and candidate <= point):
             candidate += step
-        years = calendar(db) if kind == "trading_day" else {}
+        years = calendar(db) if kind == "trading_day" and trading_years is None else trading_years
         while True:
             if until and candidate > until:
                 return None
@@ -211,6 +213,12 @@ def overlay(conn, job_id=None):
     return items
 
 
+def ended_rows(conn, *, before=None, limit=HISTORY_LIMIT):
+    cursor = " AND (updated_at,id)<(?,?)" if before else ""
+    return conn.execute("""SELECT * FROM reminders WHERE status NOT IN ('active','paused')""" + cursor +
+                        " ORDER BY updated_at DESC,id DESC LIMIT ?", (*(before or ()), limit))
+
+
 def listing(conn, status="all", job_id=None):
     if status not in ("all", "history", *OPEN):
         raise ValueError("提醒筛选无效")
@@ -222,8 +230,7 @@ def listing(conn, status="all", job_id=None):
     history = [r for r in items if r["status"] not in OPEN]
     total_history = len(history) + conn.execute("SELECT count(*) FROM reminders WHERE status NOT IN ('active','paused')").fetchone()[0]
     if status in ("all", "history"):
-        history.extend(dict(r) for r in conn.execute("""SELECT * FROM reminders WHERE status NOT IN ('active','paused')
-            ORDER BY updated_at DESC,id DESC LIMIT ?""", (HISTORY_LIMIT,)))
+        history.extend(dict(r) for r in ended_rows(conn))
         history.sort(key=lambda r: (r["updated_at"], r["id"]), reverse=True)
         history = history[:HISTORY_LIMIT]
     groups = {"active": active, "paused": paused, "history": history}

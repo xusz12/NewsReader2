@@ -12,6 +12,8 @@ from flask import Flask
 from personal_assistant import Service, register
 import personal_assistant_reminders as rules
 import personal_assistant_tools as tools
+import personal_reminder_calendar
+import news_versions
 from test_personal_assistant import service, send, wait_done
 
 
@@ -107,6 +109,83 @@ def test_trading_day_waits_for_local_calendar_and_resumes(scenario, tmp_path, mo
     row = scenario.reminder(key)
     assert rules.display(row["last_scheduled_for"]) == "2026-11-27 09:00"
     assert rules.display(row["next_run_at"]) == "2026-12-01 09:00" and not row["last_error"]
+
+
+def test_calendar_view_projects_only_planned_beijing_slots(scenario, tmp_path, monkeypatch):
+    trading = tmp_path / "calendar.json"
+    trading.write_text(json.dumps({"2026": {"closed_ranges": [["2026-12-01", "2026-12-01"]]}}))
+    monkeypatch.setenv("NEWS_READER_TRADING_CALENDAR_PATH", str(trading))
+    once_id, weekly, interval, market, paused = scenario.book(
+        once(at="2026-11-30 22:00", event_at="2026-12-02 10:00"),
+        once(schedule={"kind":"weekly", "time":"09:00", "weekdays":[1], "until":"2026-12-07 09:00"}),
+        once(schedule={"kind":"interval", "anchor":"2026-11-30 23:00", "hours":2, "until":"2026-12-01 05:00"}),
+        once(schedule={"kind":"trading_day", "time":"10:00", "until":"2026-12-03 10:00"}),
+        once(at="2026-12-03 12:00"))
+    service = scenario.service
+    service.manage_reminder(paused, "pause")
+    with service.connect() as conn:
+        row = rules.change(scenario.reminder(once_id), {"snooze_until":"2026-12-01 00:15"}, scenario.at, service.db_path())
+        rules.update_row(conn, once_id, row)
+    def read(month, day=None):
+        with service.connect() as conn:
+            result = personal_reminder_calendar.view(conn, service.db_path(), scenario.at, month, day)
+            assert conn.total_changes == 0
+            return result
+    result = read("2026-12")
+    assert result["today"] == "2026-11-27"
+    assert result["summary"] == {"active":4, "paused":1, "history":0}
+    dates = result["dates"]
+    assert dates["2026-11-30"].keys() == {weekly, interval, market}
+    assert dates["2026-12-01"] == {once_id:{"00:15":"snoozed"}, interval:dict.fromkeys(["01:00","03:00","05:00"], "scheduled")}
+    assert dates["2026-12-02"] == {market:{"10:00":"scheduled"}}
+    assert dates["2026-12-07"] == {weekly:{"09:00":"scheduled"}}
+    assert "2026-12-14" not in dates and all(paused not in entries for entries in dates.values())
+    assert read("2027-02", "2026-12-01")["dates"] == {"2026-12-01":dates["2026-12-01"]}
+    with pytest.raises(ValueError):
+        read("2026-13")
+    scenario.tick("2026-12-01 00:16")
+    recorded = read("2026-12")["dates"]["2026-12-01"]
+    assert recorded[once_id] == {"00:15":"done"}
+    assert list(recorded[interval]) == ["01:00","03:00","05:00"]
+
+
+def test_reminder_detail_pages_actual_deliveries_and_resolves_original_quote(scenario, monkeypatch):
+    s = scenario.service
+    key, plain = scenario.book(once(mode="agent", schedule={"kind":"daily","time":"09:00"}), once())
+    s.runner = lambda **args: "**当时的议程**"
+    for day in range(1, 16):
+        scenario.tick(f"2026-12-{day:02} 09:02")
+    with s.connect() as conn:
+        source_id = scenario.reminder(key)["source_message_id"]
+        conn.execute("UPDATE message_quotes SET item_id='old-id',url='https://example.com/news' WHERE message_id=?", (source_id,))
+        conn.execute("UPDATE reminders SET state_note='今天的核查进展' WHERE id=?", (key,))
+    with sqlite3.connect(s.db_path()) as conn:
+        news_versions.install_schema(conn)
+    monkeypatch.setenv("NEWS_READER_PERSONAL_ASSISTANT_DIR", str(s.root))
+    app = Flask(__name__)
+    register(app, s.db_path, s.settings)
+    client = app.test_client()
+    path = "/api/personal-assistant/reminders/"
+    data = client.get(path + key, query_string={"at":"2026-12-01 09:00"}).get_json()
+    assert data["reminder"]["state_note"] == "今天的核查进展"
+    assert len(data["runs"]) == personal_reminder_calendar.RUN_PAGE and data["more"]
+    assert data["selected_run"] not in data["runs"]
+    assert data["selected_run"]["content"] == "**当时的议程**" and data["selected_run"]["runtime"] == "codex"
+    assert rules.display(data["selected_run"]["delivered_at"]) == "2026-12-01 09:02"
+    assert data["source"]["id"] == source_id and data["source"]["quote"]["quote_text"] == QUOTE["quote_text"]
+    assert data["target"]["item"]["id"] == "n1" and data["target"]["kind"] == "news"
+    messages = client.get("/api/personal-assistant/threads/" + data["source"]["thread_id"], query_string={"message":source_id}).json
+    assert messages["messages"][-1]["id"] == source_id and messages["messages"][-1]["role"] == "user"
+    more = client.get(path + key, query_string={"before":data["runs"][-1]["scheduled_for"]}).json
+    assert len(more["runs"]) == 3 and not more["more"] and more["runs"][-1] == data["selected_run"]
+    assert client.get(path + key, query_string={"at":"2026-12-31 09:00"}).json["selected_run"] is None
+    assert client.get(path + plain).json["runs"][0]["runtime"] is None
+    assert client.get(path + "missing").status_code == 404
+    assert client.get(path + key + "?before=bad").status_code == 400
+    assert personal_reminder_calendar.quote_target(s.db_path(), QUOTE) is None
+    id_only = QUOTE | {"url":""}
+    assert personal_reminder_calendar.quote_target(s.db_path(), id_only, str(s.db_path()))["item"]["id"] == "n1"
+    assert personal_reminder_calendar.quote_target(s.db_path(), id_only, "another library") is None
 
 
 def test_direct_catchup_receipts_and_missed_once(scenario):
@@ -268,6 +347,9 @@ def test_inflight_revision_discards_and_queue_has_priority(scenario, action):
         s.send("main","排队提问",req,quote=QUOTE)
         s.save_profile(s.profile() | {"name":"排队后改名","runtime":"pi","pi":{"model":"a","provider":"b"}})
         s.manage_reminder(own,action)
+        with s.connect() as conn:
+            calendar = personal_reminder_calendar.view(conn, s.db_path(), scenario.at, "2026-11", None)
+            assert calendar["dates"]["2026-11-27"] == {other: {"09:01": "scheduled"}}
     finally:
         release.set()
         worker.join(5)
@@ -301,6 +383,21 @@ assert ready.wait(3) and not root.exists()
 assert sum(t.name=='personal-assistant-scheduler' for t in threading.enumerate()) == 1
 """
     subprocess.run([sys.executable,"-c",code,str(tmp_path/"personal-assistant")],check=True,timeout=8)
+
+
+def test_opening_empty_calendar_keeps_assistant_uninitialized(tmp_path, monkeypatch):
+    root = tmp_path / "unused-assistant"
+    monkeypatch.setenv("NEWS_READER_PERSONAL_ASSISTANT_DIR", str(root))
+    app = Flask(__name__)
+    register(app, lambda: tmp_path / "news.sqlite3", lambda: {})
+    client = app.test_client()
+    url = "/api/personal-assistant/reminders/calendar"
+    data = client.get(url).json
+    assert data["month"] == data["today"][:7] and data["dates"] == {} and data["reminders"] == []
+    assert client.get(url + "?month=2026-13").status_code == 400
+    assert client.get(url + "?day=2026-02-30").status_code == 400
+    assert client.get(url + "?before_id=id").status_code == 400
+    assert not root.exists()
 
 
 
@@ -560,6 +657,13 @@ def test_listing_and_purge_keep_delivered_messages_and_push_targets(scenario, mo
     for data in (client.get(api).json, scenario.tools(None).call("reminder_list", {})):
         assert data["summary"] == {"active": 1, "paused": 0, "history": 56}
         assert [r["id"] for r in data["reminders"]] == [future] + [f"archive-{i:02}" for i in range(54, 4, -1)]
+    calendar = client.get(api + "/calendar?month=2026-11").get_json()
+    assert calendar["dates"]["2026-11-27"][sent] == {"09:00": "done"}
+    assert calendar["historical"][sent]["message_text"] == "带上资料。"
+    last = calendar["reminders"][-1]
+    older = client.get(api + "/calendar", query_string={"before_time": last["updated_at"], "before_id": last["id"]}).json
+    assert not older["more"]
+    assert [r["id"] for r in older["reminders"]] == [f"archive-{i:02}" for i in range(4, -1, -1)] + [sent]
     response = client.delete(api + "/" + sent)
     assert response.status_code == 200 and response.json["summary"]["history"] == 55
     assert not scenario.rows("SELECT * FROM reminder_runs WHERE reminder_id=?", sent)

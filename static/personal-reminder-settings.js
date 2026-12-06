@@ -2,8 +2,26 @@ import { api, escapeHTML as e, errorText } from "./ui.js";
 import { confirmAction } from "./confirm-dialog.js";
 
 const base = "/api/personal-assistant/reminders";
-const labels = {active:"已启用", paused:"已暂停", completed:"已完成", cancelled:"已删除", missed:"已错过", failed:"未完成", done:"已送达"};
-const beijing = new Intl.DateTimeFormat("sv-SE", {timeZone:"Asia/Shanghai", dateStyle:"short", timeStyle:"short"});
+export const reminderLabels = {active:"已启用", paused:"已暂停", completed:"已完成", cancelled:"已删除", missed:"已错过", failed:"未完成", done:"已送达", running:"执行中", snoozed:"已顺延"};
+export const reminderTime = new Intl.DateTimeFormat("sv-SE", {timeZone:"Asia/Shanghai", dateStyle:"short", timeStyle:"short"});
+
+export function confirmReminderChange(item, action, trigger) {
+  if (action !== "delete" && action !== "purge") return true;
+  const purge = action === "purge";
+  const message = purge ? `彻底删除「${item.title}」及其执行记录？此操作无法撤销。已送达的消息仍可在主对话查看。` :
+    `删除「${item.title}」后将结束后续提醒。已送达的消息仍可在主对话查看。`;
+  return confirmAction({title:purge ? "彻底删除提醒" : "删除提醒", message, action:purge ? "彻底删除" : "确认删除", trigger});
+}
+
+export async function changeReminder(item, action) {
+  const remove = action === "delete" || action === "purge";
+  const removalAction = ["active","paused"].includes(item.status) ? "delete" : "purge";
+  if (remove && action !== removalAction) throw new Error("提醒状态已变化，请刷新后重试。");
+  const data = await api(base + "/" + encodeURIComponent(item.id), {method:remove ? "DELETE" : "PATCH",
+    body:remove ? {expected_status:item.status} : {action, expected_status:item.status}});
+  document.dispatchEvent(new Event("personal-assistant:reminders-changed"));
+  return data;
+}
 
 export class PersonalReminderSettings {
   constructor() {
@@ -59,12 +77,12 @@ export class PersonalReminderSettings {
     const action = item.status === "active" ? "pause" : "resume";
     const note = item.instruction || item.message_text || "";
     const button = (op, label) => `<button type="button" class="reader-tool-btn reader-action-btn--meta" data-reminder="${e(item.id)}" data-action="${op}">${label}</button>`;
-    const local = value => e(beijing.format(new Date(value)));
+    const local = value => e(reminderTime.format(new Date(value)));
     return `<article class="settings-section-card settings-section-card--compact section-stack">
-      <div class="section-card-title"><strong>${e(item.title)}</strong><span class="muted">${item.status === "active" && item.running ? "执行中" : labels[item.status]}</span></div>
+      <div class="section-card-title"><strong>${e(item.title)}</strong><span class="muted">${item.status === "active" && item.running ? "执行中" : reminderLabels[item.status]}</span></div>
       <p class="muted">${e(item.schedule_text)}${item.schedule.until ? " · 截至 " + e(item.schedule.until) : item.schedule.kind !== "once" ? " · 无固定截止" : ""}${item.event_at ? " · 事项 " + e(item.event_at) : ""}</p>
       ${item.next_run_at ? `<p>下次${item.snooze_until ? "（顺延）" : ""} · ${local(item.next_run_at)}</p>` : ""}
-      ${item.last_run_at ? `<p class="muted">上次 · ${local(item.last_run_at)} · ${labels[item.last_status] || ""}</p>` : ""}
+      ${item.last_run_at ? `<p class="muted">上次 · ${local(item.last_run_at)} · ${reminderLabels[item.last_status] || ""}</p>` : ""}
       ${item.last_error ? `<p class="muted">${e(item.last_error)}</p>` : ""}
       <p>${e(note.length > 160 ? note.slice(0,160)+"…" : note)}</p>
       <div class="button-row">${live ? button(action, action === "pause" ? "暂停" : "恢复") + button("delete","删除") : button("purge","彻底删除")}</div></article>`;
@@ -100,20 +118,13 @@ export class PersonalReminderSettings {
   async change(button) {
     if (this.mutating) return;
     const {action, reminder} = button.dataset;
-    const remove = action === "delete" || action === "purge";
     const item = this.items.find(row => row.id === reminder);
-    if (remove) {
-      const purge = action === "purge";
-      const message = purge ? `彻底删除「${item.title}」及其执行记录？此操作无法撤销。已送达的消息仍可在主对话查看。` :
-        `删除「${item.title}」后将结束后续提醒。已送达的消息仍可在主对话查看。`;
-      if (!await confirmAction({title:purge ? "彻底删除提醒" : "删除提醒", message, action:purge ? "彻底删除" : "确认删除", trigger:button})) return;
-    }
+    if (!await confirmReminderChange(item, action, button)) return;
     this.mutating = true;
     this.revision++;
     button.setAttribute("aria-busy","true");
     try {
-      const data = await api(base+"/"+encodeURIComponent(reminder), remove ? {method:"DELETE",body:{expected_status:item.status}} : {method:"PATCH",body:{action}});
-      this.show(data);
+      this.show(await changeReminder(item, action));
     } catch (error) {
       this.notice.textContent = errorText(error);
     } finally {

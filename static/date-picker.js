@@ -30,8 +30,8 @@ function dayGrid({month, today, max = today, selectedDay, focusedDay, rangeEnd =
 // Embedded calendar for forms. Uses the same day grid and theme as DatePicker;
 // a plain text input allows direct date/year entry without a second picker.
 export class Calendar {
-  constructor({panel, input, getToday, getMax, rangeDays = 1, mode = "date", onSelect}) {
-    Object.assign(this, {panel, input, getToday, getMax, rangeDays, mode, onSelect});
+  constructor({panel, input, getToday, getMax, rangeDays = 1, mode = "date", showToday = false, onSelect, onMonthChange}) {
+    Object.assign(this, {panel, input, getToday, getMax, rangeDays, mode, showToday, onSelect, onMonthChange});
     this.sync();
     panel.addEventListener("click", event => {
       const day = event.target.closest("[data-calendar-day]");
@@ -40,6 +40,7 @@ export class Calendar {
       if (day && !day.disabled) this.choose(day.dataset.calendarDay);
       if (month && !month.disabled) this.choose(month.dataset.calendarValue);
       if (move && !move.disabled) this.move(Number(move.dataset.calendarMonth));
+      if (event.target.closest("[data-calendar-today]")) this.moveCursor(getToday());
     });
     panel.addEventListener("keydown", event => {
       const cell = event.target.closest("[role=gridcell]");
@@ -54,19 +55,41 @@ export class Calendar {
       else date.setDate(date.getDate()+offsets[event.key]);
       const next = mode === "month" ? dateKey(date).slice(0,7) : dateKey(date);
       if (!localDate(dateKey(date)) || next > getMax()) return;
-      this.cursor = next; this.month = next.slice(0,7); this.render(); this.focus();
+      this.moveCursor(next);
     });
   }
   sync() {
-    const value = this.input.value, valid = localDate(this.mode === "month" ? value+"-01" : value);
+    const value = this.input?.value ?? this.selection, valid = localDate(this.mode === "month" ? value+"-01" : value);
     if (valid && value <= this.getMax()) this.cursor = value;
-    else this.cursor ||= this.getMax();
+    else this.cursor ||= this.input ? this.getMax() : this.getToday();
     this.month = this.cursor.slice(0,7);
     this.render();
   }
   choose(value) {
-    this.input.value = value; this.cursor = value; this.month = value.slice(0,7);
-    this.onSelect(value); this.render(); this.focus();
+    if (this.input) this.input.value = value;
+    else this.selection = this.selection === value ? "" : value;
+    this.cursor = value; this.setMonth(value.slice(0,7));
+    this.onSelect(this.input?.value ?? this.selection); this.render(); this.focus();
+  }
+  setMonth(month) {
+    if (this.month === month) return;
+    this.month = month;
+    this.onMonthChange?.(month);
+  }
+  moveCursor(value) {
+    this.cursor = value;
+    this.setMonth(monthKey(value));
+    this.render();
+    this.focus();
+  }
+  setDayCounts(counts) {
+    this.counts = counts;
+    if (!counts) return;
+    for (const cell of this.panel.querySelectorAll("[data-calendar-day]")) {
+      const day = cell.dataset.calendarDay, count = counts[day] || 0;
+      cell.classList.toggle("calendar-has-entries", count > 0);
+      cell.setAttribute("aria-label", `${day}，${count} 次提醒`);
+    }
   }
   focus() {
     this.panel.querySelector(`[${this.mode === "month" ? "data-calendar-value" : "data-calendar-day"}="${this.cursor}"]`)?.focus({preventScroll:true});
@@ -74,7 +97,7 @@ export class Calendar {
   move(offset) {
     const date = localDate(this.month+"-01");
     date.setMonth(date.getMonth()+offset*(this.mode === "month" ? 12 : 1));
-    this.month = dateKey(date).slice(0,7);
+    this.setMonth(dateKey(date).slice(0,7));
     this.cursor = this.mode === "month" ? this.month : this.month+"-01";
     this.render();
     this.panel.querySelector(`[data-calendar-month="${offset}"]`)?.focus({preventScroll:true});
@@ -85,14 +108,17 @@ export class Calendar {
     const atMin = monthly ? year === "0001" : this.month === "0001-01";
     const unit = monthly ? "年" : "个月";
     const heading = monthly ? `${Number(year)}年` : `${Number(year)}年${Number(this.month.slice(5))}月`;
-    const selectedDay = this.input.value;
-    this.panel.innerHTML = `<div class="calendar-heading"><button type="button" data-calendar-month="-1" aria-label="上一${unit}" ${atMin?'disabled':''}>‹</button><strong aria-live="polite">${heading}</strong><button type="button" data-calendar-month="1" aria-label="下一${unit}" ${atMax?'disabled':''}>›</button></div>` + (monthly
+    const selectedDay = this.input?.value ?? this.selection;
+    const today = this.getToday();
+    const shortcut = this.showToday && this.month !== monthKey(today) ? '<button type="button" class="reader-tool-btn reader-action-btn--meta" data-calendar-today title="返回本月">今天</button>' : "";
+    this.panel.innerHTML = `<div class="calendar-heading"><button type="button" data-calendar-month="-1" aria-label="上一${unit}" ${atMin?'disabled':''}>‹</button><span class="reader-action-toolbar"><strong aria-live="polite">${heading}</strong>${shortcut}</span><button type="button" data-calendar-month="1" aria-label="下一${unit}" ${atMax?'disabled':''}>›</button></div>` + (monthly
       ? `<div class="calendar-month-grid" role="grid" aria-label="${Number(year)}年月份">${Array.from({length:12}, (_,index) => {
         const value = `${year}-${String(index+1).padStart(2,"0")}`;
         return `${index%3===0?'<div class="calendar-row" role="row">':''}<button type="button" role="gridcell" data-calendar-value="${value}" aria-label="${value}" aria-selected="${value === selectedDay}" tabindex="${value === this.cursor?'0':'-1'}" ${value>max?'disabled':''}>${index+1}月</button>${index%3===2?'</div>':''}`;
       }).join("")}</div>`
-      : dayGrid({month:this.month, today:this.getToday(), max, selectedDay, focusedDay:this.cursor,
+      : dayGrid({month:this.month, today, max, selectedDay, focusedDay:this.cursor,
         rangeEnd:this.rangeDays > 1 && localDate(selectedDay) ? moveDay(selectedDay,this.rangeDays-1) : ""}));
+    this.setDayCounts(this.counts);
   }
 }
 

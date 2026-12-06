@@ -419,8 +419,8 @@ for(const width of [390,1440]) test('研究导航统一隐藏来源，返回阅�
   await page.goto('/');await openNavigation(page);
   const section=page.locator('#navReportsBtn').locator('..');
   await expect(section.locator('.nav-title')).toHaveText('研究');
-  await expect(section.locator('[data-collection]')).toHaveCount(3);
-  for(const id of ['navReportsBtn','navTopicsBtn','navSummariesBtn']) {
+  await expect(section.locator('[data-collection] .nav-item-left span')).toHaveText(['日报','提醒日历','主题追踪','新闻总结']);
+  for(const id of ['navReportsBtn','navRemindersBtn','navTopicsBtn','navSummariesBtn']) {
     await openNavigation(page);await page.locator('#'+id).click();await openNavigation(page);
     await expect(page.locator('#sourceFilters').locator('..')).toBeHidden();
   }

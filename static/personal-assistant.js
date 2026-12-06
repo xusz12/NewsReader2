@@ -293,6 +293,7 @@ export class PersonalAssistant {
     if (unread !== this.unreadJob) {
       this.unreadJob = unread;
       this.renderReplyBadge();
+      if (unread) document.dispatchEvent(new Event("personal-assistant:reminders-changed"));
     }
     if (unread) this.scheduleMessageView();
   }
@@ -331,13 +332,14 @@ export class PersonalAssistant {
       if (this.unreadJob && this.unreadJob !== id) this.scheduleMessageView();
     }
   }
-  async openReply(threadId, messageId) {
+  openReply(threadId, messageId) { return this.openMessage(threadId, messageId, "assistant"); }
+  async openMessage(threadId, messageId, role) {
     const target = {threadId, messageId};
     this.replyTarget = target; this.snapshot = null;
     this.openDrawer(); this.displayChat(); this.renderQuote();
     await this.load(true);
     if (!this.chatVisible || this.replyTarget !== target || this.snapshot?.thread?.id !== threadId ||
-        !this.snapshot.messages.some(m=>String(m.id) === String(messageId) && m.role === "assistant" && m.status === "done")) return false;
+        !this.snapshot.messages.some(m=>String(m.id) === String(messageId) && m.role === role && m.status === "done")) return false;
     const reply = $(`#personalAssistantMessages [data-message-id="${CSS.escape(String(messageId))}"]`);
     if (!reply) return false;
     reply.tabIndex = -1;

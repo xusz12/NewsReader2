@@ -38,6 +38,8 @@ GET /api/personal-assistant/memory personal_assistant.memories
 GET /api/personal-assistant/memory/<path:name> personal_assistant.memory_file
 GET /api/personal-assistant/profile personal_assistant.profile
 GET /api/personal-assistant/reminders personal_assistant.reminders
+GET /api/personal-assistant/reminders/<reminder_id> personal_assistant.reminder_detail
+GET /api/personal-assistant/reminders/calendar personal_assistant.reminder_calendar
 GET /api/personal-assistant/reply-notice personal_assistant.reply_notice
 GET /api/personal-assistant/threads/<thread_id> personal_assistant.thread
 GET /api/reading-checkpoint api_get_reading_checkpoint

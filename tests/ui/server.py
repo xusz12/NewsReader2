@@ -52,6 +52,14 @@ module.ensure_db()
 personal_mode = {"value": "success"}
 reminder_fixture = {"book": [], "release": threading.Event(), "failure": False}
 reminder_fixture["release"].set()
+import personal_assistant_tools
+
+class ReminderFixtureTime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return module.app.extensions["personal_assistant"].scheduler.clock().astimezone(tz)
+
+personal_assistant_tools.datetime = ReminderFixtureTime
 def fixture_personal(**kwargs):
     if kwargs["state_dir"].parent.name == "_reminders":
         kwargs["emit"]({"type":"oar_progress","phase":"searching"})
@@ -123,15 +131,18 @@ def configure_personal_fixture():
     return flask.jsonify(ok=True)
 @module.app.post("/__test/personal-reminder")
 def control_fixture_reminder():
-    from personal_assistant_reminders import BEIJING
+    from personal_assistant_reminders import BEIJING, local_input
     value = flask.request.get_json()
     service = module.app.extensions["personal_assistant"]
     at = datetime.now(BEIJING)
+    if value.get("now"):
+        service.scheduler.clock = lambda: local_input(value["now"])
     if value.get("book"):
         planned = (at + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")
-        reminder_fixture["book"] = [{"title":title, "mode":"agent", "instruction":"查询会议公告和会前准备",
-                                      "schedule":{"kind":"once","at":planned}} for title in value["book"]]
-        service.send("main","请安排测试会议提醒",str(uuid.uuid4()))
+        reminder_fixture["book"] = [item if isinstance(item, dict) else
+                                    {"title":item, "mode":"agent", "instruction":"查询会议公告和会前准备",
+                                     "schedule":{"kind":"once","at":planned}} for item in value["book"]]
+        service.send("main","请安排测试会议提醒",str(uuid.uuid4()), quote=value.get("quote"))
     if "hold" in value:
         if value["hold"]:
             reminder_fixture["release"].clear()
@@ -141,8 +152,8 @@ def control_fixture_reminder():
         reminder_fixture["failure"] = value["failure"]
     if "answer" in value:
         reminder_fixture["answer"] = value["answer"]
-    if value.get("advance"):
-        service.scheduler.clock = lambda: at + timedelta(hours=2)
+    if value.get("advance") or value.get("advance_to"):
+        service.scheduler.clock = lambda: local_input(value["advance_to"]) if value.get("advance_to") else at + timedelta(hours=2)
         threading.Thread(target=service.scheduler.drain, kwargs={"wait":True}, daemon=True).start()
     return flask.jsonify(ok=True)
 

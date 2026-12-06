@@ -246,6 +246,32 @@ test("历史折叠区展示最近五十条，并更新可见范围外的清理�
   await card.getByRole("button",{name:"刷新",exact:true}).click();
   await expect(summary).toContainText("最近 50 条，共 53 条");
   await expect(card.getByRole("button",{name:"彻底删除",exact:true})).toHaveCount(50);
+  await page.goto("/");
+  await page.locator("#navRemindersBtn").click();
+  const toggle = page.locator("#toggleReminderHistory"), firstPage = page.locator("#recentCalendarReminders .news-card");
+  await expect(page.locator("#reminderAgenda .news-card")).toHaveCount(1);
+  await expect(page.locator("#reminderListCount")).toHaveText("已启用 1 条");
+  await expect(toggle).toHaveAttribute("aria-expanded","false");
+  await expect(toggle).toContainText("53 条");
+  await expect(page.locator("#reminderHistory")).toBeHidden();
+  await expect(page.getByRole("button", {name:"加载更早的提醒"})).toBeHidden();
+  await toggle.click();
+  await expect(firstPage).toHaveCount(50);
+  await firstPage.first().evaluate(node => {window.firstCalendarReminder = node;});
+  await page.getByRole("button", {name:"加载更早的提醒"}).click();
+  const older = page.locator("#olderCalendarReminders .news-card");
+  await expect(older).toHaveCount(3);
+  await expect(page.locator("#reminderListCount")).toHaveText("已启用 1 条");
+  await page.locator("#refreshReminderCalendar").click();
+  await expect(toggle).toHaveAttribute("aria-expanded","true");
+  expect(await firstPage.first().evaluate(node => node === window.firstCalendarReminder)).toBe(true);
+  await expect(page.getByRole("button", {name:"加载更早的提醒"})).toBeHidden();
+  await older.last().click();
+  await expect(page.locator("#reminderDetail h1")).toHaveText(await older.last().locator(".news-card-title").innerText());
+  await toggle.click();
+  await expect(page.locator("#reminderDetail h1")).toHaveText("会前核查");
+  await toggle.click();
+  await expect(older.last()).toBeVisible();
 });
 
 for (const width of [320,390,920,921,1280,1440]) test("提醒布局与按钮可达 "+width+"px",async ({page,request}) => {

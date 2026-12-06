@@ -24,7 +24,7 @@
       media="(prefers-color-scheme: dark)"
       name="theme-color"
     />
-    <title>News Reader v0.7.3</title>
+    <title>News Reader v0.7.4</title>
     <script>
       const phoneNavigation = matchMedia("(max-width: 920px)").matches;
       let preferCompactNav = false;
@@ -51,10 +51,10 @@
         document.documentElement.dataset.fontSize = ["small", "standard", "large", "extra-large"].includes(size) ? size : "standard";
       } catch {}
     </script>
-    <link href="/static/vendor/prosemirror.css?v=0.7.3" rel="stylesheet" />
-    <link href="/static/tokens.css?v=0.7.3" rel="stylesheet" />
+    <link href="/static/vendor/prosemirror.css?v=0.7.4" rel="stylesheet" />
+    <link href="/static/tokens.css?v=0.7.4" rel="stylesheet" />
     <link
-      href="/static/style.css?v=0.7.3"
+      href="/static/style.css?v=0.7.4"
       rel="stylesheet"
     />
   </head>
@@ -101,7 +101,7 @@
                 <use href="/static/brand/header-symbols.svg#wordmark"></use>
               </svg>
             </span>
-            <span class="brand-version">v0.7.3</span>
+            <span class="brand-version">v0.7.4</span>
           </div>
         </div>
         <div class="topbar-center">
@@ -334,6 +334,9 @@
                 <div class="nav-title">研究</div>
                 <button class="nav-item" data-collection="reports" id="navReportsBtn" type="button">
                   <div class="nav-item-left"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h5"/></svg><span>日报</span></div>
+                </button>
+                <button class="nav-item" data-collection="reminders" id="navRemindersBtn" type="button">
+                  <div class="nav-item-left"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-14 5h3"/></svg><span>提醒日历</span></div>
                 </button>
                 <button class="nav-item" data-collection="topics" id="navTopicsBtn" type="button">
                   <div class="nav-item-left"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 7h14M5 17h14"/><circle cx="5" cy="7" r="2"/><circle cx="5" cy="17" r="2"/></svg><span>主题追踪</span></div>
@@ -677,10 +680,47 @@
           </section>
           <section class="detail-panel" id="detailPanelReports" aria-label="报告阅读区">
             <div class="detail-toolbar">
-              <div class="detail-toolbar-left toolbar-status"><span id="reportToolbarTitle">日报</span></div>
+              <div class="detail-toolbar-left toolbar-status"><button class="reader-tool-btn reader-action-btn--meta" id="reportReminderBackBtn" type="button" hidden>返回提醒</button><span id="reportToolbarTitle">日报</span></div>
               <div class="detail-toolbar-right"><button class="reader-tool-btn" id="markReportReadBtn" type="button" title="将本报告及来源新闻标记为已阅读" hidden>已阅读</button><button class="reader-tool-btn" id="shareReportBtn" type="button" hidden>分享</button><button class="reader-tool-btn" id="retryReportBtn" type="button" hidden>重新生成</button><button class="reader-tool-btn" id="deleteReportBtn" type="button" hidden>删除</button></div>
             </div>
             <div class="detail-scroll-area" id="reportScrollArea"><article class="detail-content" id="reportContent"><div class="reader-empty"><h2>选择一份报告</h2></div></article></div>
+          </section>
+          <section class="feed-column" id="feedColReminders" aria-labelledby="reminderPageTitle">
+            <header class="detail-toolbar">
+              <div class="detail-toolbar-left toolbar-status"><strong id="reminderPageTitle">提醒日历</strong></div>
+              <div class="detail-toolbar-right"><span class="muted">北京时间</span><button class="reader-tool-btn reader-action-btn--meta" id="refreshReminderCalendar" type="button">刷新</button></div>
+            </header>
+            <div class="news-list" id="reminderScrollArea">
+              <section aria-label="提醒月历">
+                <div class="date-calendar date-calendar--inline date-calendar--with-entries" id="reminderCalendar"></div>
+                <div class="calendar-legend muted"><span class="calendar-entry-dot" aria-hidden="true"></span>有提醒</div>
+              </section>
+              <div class="error-state" id="reminderCalendarError" role="alert" hidden></div>
+              <div class="section-card-title">
+                <h2 class="feed-date-title" id="reminderListTitle" aria-live="polite" tabindex="-1">全部提醒</h2>
+                <div class="reader-action-toolbar"><span class="feed-date-count" id="reminderListCount"></span><button class="reader-tool-btn reader-action-btn--meta" id="clearReminderDate" type="button" hidden>查看全部</button></div>
+              </div>
+              <div class="feed-date-cards" id="reminderAgenda"></div>
+              <section class="feed-date-group" id="reminderHistoryGroup" hidden>
+                <button class="feed-date-heading feed-group-toggle" type="button" id="toggleReminderHistory" aria-expanded="false" aria-controls="reminderHistory">
+                  <span class="feed-date-title">已结束</span><span class="feed-date-count" id="reminderHistoryCount"></span>
+                </button>
+                <div class="feed-date-cards" id="reminderHistory" hidden>
+                  <div class="feed-date-cards" id="recentCalendarReminders"></div>
+                  <div class="feed-date-cards" id="olderCalendarReminders" hidden></div>
+                  <div class="button-row"><button class="reader-tool-btn reader-action-btn--meta" type="button" id="moreCalendarReminders" hidden>加载更早的提醒</button></div>
+                </div>
+              </section>
+            </div>
+          </section>
+          <section class="detail-panel" id="detailPanelReminders" aria-label="提醒详情">
+            <header class="detail-toolbar">
+              <div class="detail-toolbar-left toolbar-status"><span id="reminderStatus">提醒详情</span></div>
+              <div class="detail-toolbar-right" id="reminderActions"></div>
+            </header>
+            <div class="detail-scroll-area" id="reminderDetailScroll">
+              <article class="detail-content" id="reminderDetail" tabindex="-1"><div class="reader-empty"><h2>选择一条提醒</h2></div></article>
+            </div>
           </section>
           <section class="feed-column has-list-search" id="feedColTopics" aria-label="追踪主题列表">
             <div class="feed-header">
@@ -969,9 +1009,9 @@
         </button>
       </div>
     </div>
-    <script src="/static/error_ui.js?v=0.7.3"></script>
+    <script src="/static/error_ui.js?v=0.7.4"></script>
     <script
-      src="/static/app.js?v=0.7.3"
+      src="/static/app.js?v=0.7.4"
       type="module"
     ></script>
     <section class="anchored-popover" id="reportSharePopover" role="dialog" aria-label="分享报告" hidden>

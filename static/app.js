@@ -23,6 +23,7 @@ import { SettingsPanel } from "./settings-panel.js?v=0.6.15";
 import { SummaryPanel } from "./summary-panel.js?v=0.6.12";
 import { TopicPanel } from "./topic-panel.js?v=0.6.16";
 import { ReportPanel } from "./report-panel.js?v=0.6.16";
+import { ReminderCalendar } from "./reminder-calendar.js";
 import { SelectControls } from "./select-control.js?v=report-layout-1";
 import { AgentPanel } from "./agent-panel.js?v=0.6.16";
 import { PersonalAssistant } from "./personal-assistant.js?v=0.6.16";
@@ -87,7 +88,10 @@ const labels = {
   summaries: "新闻总结",
   topics: "主题追踪",
   reports: "日报",
+  reminders: "提醒日历",
 };
+const researchCollections = new Set(["reports", "reminders", "topics", "summaries"]);
+const hasNewsFeed = collection => collection !== "notes" && !researchCollections.has(collection);
 const stateLabels = {
   read: "已读",
   important: "重要",
@@ -175,6 +179,16 @@ const personalAssistant = new PersonalAssistant({
     trackFeedReading();
   },
 });
+const reminderCalendar = new ReminderCalendar({
+  enterReader, exitReader, onViewChange:syncDetailPanels, closeArticle:closeSourceArticle,
+  openArticle:item => selectNews(item, true, true, {bodyMode:"bilingual"}),
+  openMessage:(threadId, messageId, role) => personalAssistant.openMessage(threadId, messageId, role),
+  openReport:item => {
+    switchCollection("reports", {restoreReader:false});
+    $("#reportReminderBackBtn").hidden = false;
+    void reports.openRecord(item.id,item.kind);
+  },
+});
 const settings = new SettingsPanel({
   personalAssistant,
   appearanceControls,
@@ -199,6 +213,10 @@ const settings = new SettingsPanel({
     if (state.collection === "reports") {
       if (settings.open) reports.deactivate();
       else reports.load({quiet:true});
+    }
+    if (state.collection === "reminders") {
+      if (settings.open) reminderCalendar.suspend();
+      else reminderCalendar.open(false);
     }
   },
   onSaved: () => {
@@ -319,7 +337,7 @@ const notifications = new AgentNotifications({
       reply?.scrollIntoView({block:"center",behavior:"instant"});
       return !!reply;
     }
-    if (["notes", "summaries", "topics", "reports"].includes(state.collection)) switchCollection("feed", { restoreReader: false });
+    if (!hasNewsFeed(state.collection)) switchCollection("feed", { restoreReader: false });
     settings.close({ restoreFocus: false });
     const loaded = await selectNews(target.item, true, false, { notificationAgent: target.agent, navigationCurrent: current, retryNotification: () => notifications.openNotice(target.notification.id) });
     if (!loaded || !current() || agent.payload.session?.id !== target.agent.session.id) return false;
@@ -382,16 +400,13 @@ const summaries = new SummaryPanel({
   enterReader,
   onViewChange: syncDetailPanels,
   openArticle: item => selectNews(item,true,true),
-  closeArticle: () => {
-    rememberReader(); clearTimeout(detailTimer); state.detailSequence++; state.detailRequestSequence++;
-    readerHighlights.hide(); agent.suspend();
-  },
+  closeArticle: closeSourceArticle,
   cardAction, toggleState,
   beginStateRead,
   openSettings: () => settings.show("catchup"),
   onCompleted: () => {
     refreshBadges();
-    if (!["notes", "summaries", "topics", "reports"].includes(state.collection)) {
+    if (hasNewsFeed(state.collection)) {
       loadFeed();
       if (state.selected) selectNews(state.selected, false);
     }
@@ -428,15 +443,22 @@ const reports = new ReportPanel({
   onRead: mountReportReader,
   onViewChange: syncDetailPanels,
   openArticle: item => selectNews(item,true,true),
-  closeArticle: () => {
-    rememberReader(); clearTimeout(detailTimer); state.detailSequence++; state.detailRequestSequence++;
-    readerHighlights.hide(); agent.suspend();
-  },
+  closeArticle: closeSourceArticle,
   cardAction, toggleState,
   markRead: items => Promise.all(items.map(item=>setReadState(item,true,true))).then(saved=>saved.every(Boolean)),
   beginStateRead,
 });
-$("#topicReaderBackBtn").onclick = () => state.collection === "reports" ? reports.returnFromArticle() : state.collection === "summaries" ? summaries.returnFromArticle() : topics.returnFromArticle();
+function closeSourceArticle() {
+  rememberReader(); clearTimeout(detailTimer); state.detailSequence++; state.detailRequestSequence++;
+  readerHighlights.hide(); agent.suspend();
+}
+$("#topicReaderBackBtn").onclick = () => state.collection === "reminders" ? reminderCalendar.returnFromArticle() : state.collection === "reports" ? reports.returnFromArticle() : state.collection === "summaries" ? summaries.returnFromArticle() : topics.returnFromArticle();
+function returnToReminder() {
+  switchCollection("reminders", {restoreReminders:true});
+  if (reminderCalendar.detail.item) enterReader();
+  reminderCalendar.detail.paper.querySelector("[data-quote-open]")?.focus({preventScroll:true});
+}
+$("#reportReminderBackBtn").onclick = returnToReminder;
 function mountReportReader(report, rendered = false) {
   if (state.collection !== "reports" || settings.open || reports.reading) return;
   const reader = report?.reader;
@@ -724,6 +746,7 @@ async function clearFavorites() {
   }
 }
 async function loadFeed(append = false) {
+  if (state.collection === "reminders") return reminderCalendar.load();
   if (state.collection === "reports") return reports.load();
   if (state.collection === "topics") return topics.refresh();
   if (state.collection === "summaries") return summaries.load();
@@ -1059,7 +1082,7 @@ async function updateBadges() {
   const scope = filterCountScope();
   const dateScope = countScope();
   const params = new URLSearchParams({ ...feedParams(), count_only: "1", feed_filters: "1", include_facets: "1", date_counts: "1" });
-  const hasFeed = needsFeed && !["notes", "summaries", "topics", "reports"].includes(state.collection);
+  const hasFeed = needsFeed && hasNewsFeed(state.collection);
   const updateDates = data => {
     if (!countsAreCurrent(snapshot) || feedSequence !== state.sequence || dateScope !== countScope()) return;
     state.dateCounts = data.date_counts || {};
@@ -1111,8 +1134,8 @@ function invalidateSourceCatalog() {
 }
 async function loadSources() {
   const currentCollection = state.collection;
-  if (["reports", "topics", "summaries"].includes(currentCollection)) return;
-  const collection = ["summaries", "topics", "reports"].includes(currentCollection) ? "feed" : currentCollection, sequence = ++sourcesSequence;
+  if (researchCollections.has(currentCollection)) return;
+  const collection = currentCollection, sequence = ++sourcesSequence;
   const readFilter = ["feed", "read_later"].includes(collection) ? "unread" : "all";
   const snapshot = countSnapshot();
   try {
@@ -1131,7 +1154,7 @@ async function loadSources() {
   }
 }
 function renderSources() {
-  $("#sourceFilters").closest(".nav-section").hidden = ["topics", "reports", "summaries"].includes(state.collection);
+  $("#sourceFilters").closest(".nav-section").hidden = researchCollections.has(state.collection);
   const groups = sourceGroups?.length ? sourceGroups : settings.saved?.feed_source_subkeys?.groups || [];
   const sourceCounts = sourceCountsByCollection.get(state.collection) || [];
   const showCount = ["feed", "read_later", "favorites"].includes(state.collection) && sourceCountsByCollection.has(state.collection);
@@ -1151,7 +1174,7 @@ function renderSources() {
   }).join("");
   if (focused) list.querySelector(`[data-source="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
 }
-function switchCollection(collection, { restoreReader = true } = {}) {
+function switchCollection(collection, { restoreReader = true, restoreReminders = false } = {}) {
   if (!labels[collection]) return;
   if (mobileViewport.matches) personalAssistant.close();
   topics.deactivate();
@@ -1159,12 +1182,15 @@ function switchCollection(collection, { restoreReader = true } = {}) {
   topics.reading = false;
   reports.reading = false;
   summaries.reading = false;
+  reminderCalendar.reading = false;
+  $("#reportReminderBackBtn").hidden = true;
   state.collectionSequence++;
   state.ideaSequence++;
   ideasController?.abort();
   clearTimeout(ideasSearchTimer);
   state.ideasLoading = false;
   settings.close({ restoreFocus: false });
+  reminderCalendar.suspend();
   rememberReader();
   clearTimeout(detailTimer);
   state.detailSequence++;
@@ -1188,7 +1214,8 @@ function switchCollection(collection, { restoreReader = true } = {}) {
   const summary = collection === "summaries";
   const topic = collection === "topics";
   const report = collection === "reports";
-  $("#feedColFeed").classList.toggle("active", !ideas && !summary && !topic && !report);
+  $("#feedColFeed").classList.toggle("active", hasNewsFeed(collection));
+  $("#feedColReminders").classList.toggle("active", collection === "reminders");
   $("#feedColIdeas").classList.toggle("active", ideas);
   $("#feedColSummaries").classList.toggle("active", summary);
   $("#feedColTopics").classList.toggle("active", topic);
@@ -1200,7 +1227,10 @@ function switchCollection(collection, { restoreReader = true } = {}) {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
-  if (report) {
+  if (collection === "reminders") {
+    agent.suspend();
+    reminderCalendar.open(!restoreReminders);
+  } else if (report) {
     agent.suspend();
     reports.load();
   } else if (topic) {
@@ -1227,7 +1257,7 @@ function switchCollection(collection, { restoreReader = true } = {}) {
   renderFilters();
 }
 function readingArticle() {
-  return (state.collection !== "summaries" || summaries.reading) && (state.collection !== "reports" || reports.reading) && (state.collection !== "topics" || topics.reading) &&
+  return (state.collection !== "reminders" || reminderCalendar.reading) && (state.collection !== "summaries" || summaries.reading) && (state.collection !== "reports" || reports.reading) && (state.collection !== "topics" || topics.reading) &&
     (state.collection !== "notes" || state.idea?.idea_type === "article_note");
 }
 function syncDetailPanels() {
@@ -1236,10 +1266,12 @@ function syncDetailPanels() {
   $("#detailPanelSummaries").classList.toggle("active", state.collection === "summaries" && !summaries.reading);
   $("#detailPanelTopics").classList.toggle("active", state.collection === "topics" && !topics.reading);
   $("#detailPanelReports").classList.toggle("active", state.collection === "reports" && !reports.reading);
+  $("#detailPanelReminders").classList.toggle("active", state.collection === "reminders" && !reminderCalendar.reading);
+  const reminderArticle = state.collection === "reminders" && reminderCalendar.reading;
   const reportArticle = state.collection === "reports" && reports.reading;
   const summaryArticle = state.collection === "summaries" && summaries.reading;
-  $("#topicReaderBackBtn").hidden = !reportArticle && !summaryArticle && (state.collection !== "topics" || !topics.reading);
-  $("#topicReaderBackBtn").textContent = reportArticle ? "返回日报" : summaryArticle ? "返回总结" : "返回主题";
+  $("#topicReaderBackBtn").hidden = !reminderArticle && !reportArticle && !summaryArticle && (state.collection !== "topics" || !topics.reading);
+  $("#topicReaderBackBtn").textContent = reminderArticle ? "返回提醒" : reportArticle ? "返回日报" : summaryArticle ? "返回总结" : "返回主题";
   agent.setHome($(state.collection === "reports" && !reports.reading ? "#detailPanelReports" : "#detailPanelFeed"));
   $("#agentDock").hidden = state.collection === "reports" && !reports.reading ? !reports.details?.reader : !readingArticle() || !state.selected;
   syncMobileLayers();
@@ -1248,7 +1280,7 @@ function rememberReader() {
   if (!state.selected || !state.detail || !$("#detailPanelFeed").classList.contains("active")) return;
   state.readerViews.set(state.selected.id, { mode: state.bodyMode, scroll: $("#detailScrollArea").scrollTop });
 }
-async function selectNews(item, mobile = true, openedByUser = false, { skipRemember = false, notificationAgent = null, navigationCurrent = () => true, retryNotification = null } = {}) {
+async function selectNews(item, mobile = true, openedByUser = false, { skipRemember = false, notificationAgent = null, navigationCurrent = () => true, retryNotification = null, bodyMode } = {}) {
   if (!item) return;
   // Only opening an already-readable card completes it. Default selection and
   // a fetch finishing in the open reader must leave the article pending.
@@ -1260,7 +1292,7 @@ async function selectNews(item, mobile = true, openedByUser = false, { skipRemem
   state.selected = item;
   state.detail = null;
   const view = state.readerViews.get(item.id);
-  state.bodyMode = view?.mode || "translated";
+  state.bodyMode = bodyMode || view?.mode || "translated";
   const sequence = ++state.detailSequence;
   const requestSequence = ++state.detailRequestSequence;
   renderFeed();
@@ -1792,22 +1824,26 @@ function selectIdea(idea, mobile = true) {
   renderIdeas();
 }
 function enterReader() {
-  $("#mobileReaderBackBtn").setAttribute("aria-label", state.collection === "topics" ? (topics.reading ? "返回主题" : "返回主题列表") : state.collection === "reports" ? (reports.reading ? "返回日报" : "返回报告列表") : state.collection === "summaries" ? (summaries.reading ? "返回总结" : "返回总结列表") : state.collection === "notes" ? "返回想法列表" : "返回新闻列表");
+  $("#mobileReaderBackBtn").setAttribute("aria-label", state.collection === "reminders" ? (reminderCalendar.reading ? "返回提醒" : "返回提醒列表") : state.collection === "topics" ? (topics.reading ? "返回主题" : "返回主题列表") : state.collection === "reports" ? (reports.reading ? "返回日报" : !$("#reportReminderBackBtn").hidden ? "返回提醒" : "返回报告列表") : state.collection === "summaries" ? (summaries.reading ? "返回总结" : "返回总结列表") : state.collection === "notes" ? "返回想法列表" : "返回新闻列表");
   if (singlePane.matches)
     $("#feedView").classList.add("mobile-reader-active");
   syncMobileLayers();
   trackFeedReading();
 }
 function exitReader() {
+  if (state.collection === "reminders" && reminderCalendar.returnFromArticle()) return;
   if (state.collection === "reports" && reports.returnFromArticle()) return;
+  if (state.collection === "reports" && !$("#reportReminderBackBtn").hidden) return returnToReminder();
   if (state.collection === "summaries" && summaries.returnFromArticle()) return;
   if (state.collection === "topics") {
     if (topics.returnFromArticle()) return;
     topics.leaveDetail();
   }
+  const returnToCard = state.collection === "reminders" && mobileReaderOpen();
   resetEdgeSwipe();
   $("#feedView").classList.remove("mobile-reader-active");
   syncMobileLayers();
+  if (returnToCard) $("#reminderScrollArea .news-card.is-active")?.focus({preventScroll:true});
   requestAnimationFrame(trackFeedReading);
   requestAnimationFrame(loadMoreIdeasIfNeeded);
 }
@@ -1817,8 +1853,8 @@ function mobileReaderOpen() {
 function syncMobileLayers() {
   const open = mobileReaderOpen() && !settings.open;
   $("#mobileReaderBackBtn").hidden = !open;
-  for (const list of $$("#feedColFeed, #feedColIdeas, #feedColSummaries, #feedColTopics, #feedColReports")) list.inert = open;
-  for (const panel of $$("#detailPanelFeed, #detailPanelIdeas, #detailPanelSummaries, #detailPanelTopics, #detailPanelReports"))
+  for (const list of $$("#feedColFeed, #feedColIdeas, #feedColSummaries, #feedColTopics, #feedColReports, #feedColReminders")) list.inert = open;
+  for (const panel of $$("#feedView > .detail-panel:not(#detailPanelSettings)"))
     panel.inert = singlePane.matches && (!open || !panel.classList.contains("active"));
   if ($("#detailPanelReports").inert) reports.share.close();
   const settingsDetail = settings.open && $("#feedView").classList.contains("settings-detail-active");
@@ -1894,7 +1930,7 @@ function bindEdgeBack(panel, enabled, back) {
     if (close) back();
   }
 }
-for (const panel of $$("#detailPanelFeed, #detailPanelIdeas, #detailPanelSummaries, #detailPanelTopics, #detailPanelReports, #detailPanelSettings")) {
+for (const panel of $$("#feedView > .detail-panel")) {
   bindEdgeBack(panel, () => canSwipeDetail(panel), panel.id === "detailPanelSettings" ? () => settings.showCategories() : exitReader);
 }
 bindEdgeBack(personalAssistant.panel, () => mobileViewport.matches && personalAssistant.chatVisible, () => personalAssistant.close(true));
@@ -1910,6 +1946,7 @@ singlePane.addEventListener("change", event => {
         reports: reports.selected,
         summaries: summaries.selected,
         topics: topics.selected || topics.page === "new",
+        reminders: reminderCalendar.detail.item,
       }[state.collection];
       if (selected) return enterReader();
     }
@@ -1962,7 +1999,7 @@ document.addEventListener("click", (event) => {
     loadIdeas();
   }
   if (button?.dataset.source) {
-    if (settings.open || ["summaries", "topics", "reports"].includes(state.collection)) switchCollection("feed");
+    if (settings.open || researchCollections.has(state.collection)) switchCollection("feed");
     state.source = button.dataset.source;
     renderSources();
     closeNav();
@@ -2134,6 +2171,8 @@ document.addEventListener("keydown", (event) => {
   if (action === "settings") {
     event.preventDefault();
     settings.toggle();
+  } else if (state.collection === "reminders" && (!reminderCalendar.reading || ["search","next","prev"].includes(action))) {
+    return;
   } else if (action === "agent" && state.collection === "reports" && reports.details?.reader) {
     event.preventDefault(); agent.toggle();
   } else if (state.collection === "reports" && !reports.reading) {
@@ -2212,7 +2251,9 @@ syncMobileLayers();
 mobileViewport.addEventListener("change", closeNav);
 singlePane.addEventListener("change", () => {
   if (singlePane.matches || settings.open) return;
-  if (state.collection === "reports") {
+  if (state.collection === "reminders") {
+    if (reminderCalendar.data) reminderCalendar.reconcile();
+  } else if (state.collection === "reports") {
     if (!reports.selected && reports.entries.length) reports.select(reports.entries[0].id);
   } else if (state.collection === "summaries") {
     if (!summaries.selected && summaries.entries.length) summaries.select(summaries.entries[0].id);
@@ -2220,7 +2261,7 @@ singlePane.addEventListener("change", () => {
     if (!state.idea && state.ideas.length) selectIdea(state.ideas[0]);
   } else if (state.collection === "topics") {
     if (!topics.selected && topics.page !== "new" && topics.visibleEntries().length) topics.select(topics.visibleEntries()[0].id, false);
-  } else if (!state.selected && state.items.length) selectNews(state.items[0], false);
+  } else if (hasNewsFeed(state.collection) && !state.selected && state.items.length) selectNews(state.items[0], false);
 });
 state.loading = true;
 renderFeed();
