@@ -10,6 +10,7 @@ personal-assistant/
 
 # Local design and experiment artifacts
 /AGENTS.md
+/GEMINI.md
 .impeccable/
 tmp/
 scripts/experiment_*.py

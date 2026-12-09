@@ -33,10 +33,10 @@ def select_page(conn, joins, where, args, *, category="all", categories=False,
     args = list(args)
     category_sql = "NULL"
     if categories or category != "all":
-        joins += """ LEFT JOIN item_classifications facet ON facet.item_id=items.id
-            AND facet.status='done' AND facet.title=items.title AND facet.rule_version=?"""
-        args.insert(0, news_classification.RULE_VERSION)
-        category_sql = "facet.category"
+        joins += f""" LEFT JOIN item_classifications c ON c.item_id=items.id
+            AND c.title=items.title AND {news_classification.COMPLETED_RESULT_SQL}"""
+        args[:0] = news_classification.RETAINED_RULE_VERSIONS
+        category_sql = "c.category"
     scope = "filtered"
     category_scope = ""
     if category != "all":

@@ -26,6 +26,10 @@ from settings import DEFAULT_CLASSIFICATION_CONCURRENCY, classification_concurre
 
 RULES = json.loads((Path(__file__).parent / "classification/rules.json").read_text())
 RULE_VERSION = RULES["version"]
+RETAINED_RULE_VERSIONS = (RULE_VERSION, *RULES.get("compatible_versions", ()))
+_VERSION_SLOTS = ",".join("?" for _ in RETAINED_RULE_VERSIONS)
+COMPLETED_RESULT_SQL = f"c.status='done' AND c.abandoned=0 AND c.rule_version IN ({_VERSION_SLOTS})"
+_VISIBLE_STATE_SQL = f"(c.rule_version=? OR c.abandoned=1 OR ({COMPLETED_RESULT_SQL}))"
 CATEGORIES = {
     "china": "中国", "ai": "AI", "politics": "政治与国际",
     "economy": "经济与金融", "business": "商业", "science": "科技与科学", "other": "其他",
@@ -55,24 +59,27 @@ def filter_sql(category: str) -> tuple[str, list]:
     category = parse_category(category)
     if category == "all":
         return "", []
-    return ("""EXISTS (SELECT 1 FROM item_classifications nc WHERE nc.item_id=items.id
-              AND nc.status='done' AND nc.title=items.title AND nc.rule_version=? AND nc.category=?)""",
-            [RULE_VERSION, category])
+    return (f"""EXISTS (SELECT 1 FROM item_classifications c WHERE c.item_id=items.id
+              AND c.title=items.title AND {COMPLETED_RESULT_SQL} AND c.category=?)""",
+            [*RETAINED_RULE_VERSIONS, category])
 
 
 def enqueue(conn: sqlite3.Connection) -> int:
     """Backfill only missing, edited or outdated rows; retain successful results on full reindex."""
-    rows = conn.execute("""SELECT i.id, i.title FROM items i
+    outdated = f"""(c.abandoned=0 AND c.rule_version<>? AND
+        (c.status<>'done' OR c.rule_version NOT IN ({_VERSION_SLOTS})))"""
+    versions = (RULE_VERSION, *RETAINED_RULE_VERSIONS)
+    rows = conn.execute(f"""SELECT i.id, i.title FROM items i
         LEFT JOIN item_classifications c ON c.item_id=i.id
-        WHERE c.item_id IS NULL OR c.title<>i.title OR c.rule_version<>?""", (RULE_VERSION,)).fetchall()
-    changed = conn.executemany("""INSERT INTO item_classifications(item_id,title,title_hash,rule_version,updated_at)
+        WHERE c.item_id IS NULL OR c.title<>i.title OR {outdated}""", versions).fetchall()
+    changed = conn.executemany(f"""INSERT INTO item_classifications AS c(item_id,title,title_hash,rule_version,updated_at)
         VALUES (?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET
         title=excluded.title,title_hash=excluded.title_hash,rule_version=excluded.rule_version,
         status='pending',category=NULL,topic=NULL,china_probability=NULL,probabilities_json=NULL,
         confidence=NULL,needs_review=0,model=NULL,usage_json=NULL,attempts=0,next_attempt_at=0,
         lease_token=NULL,lease_until=0,last_error=NULL,abandoned=0,updated_at=excluded.updated_at
-        WHERE item_classifications.title<>excluded.title OR item_classifications.rule_version<>excluded.rule_version""",
-        [(r[0], r[1], fingerprint(r[1]), RULE_VERSION, time.time()) for r in rows]).rowcount
+        WHERE c.title<>excluded.title OR {outdated}""",
+        [(r[0], r[1], fingerprint(r[1]), RULE_VERSION, time.time(), *versions) for r in rows]).rowcount
     conn.execute("DELETE FROM item_classifications WHERE item_id NOT IN (SELECT id FROM items)")
     return changed
 
@@ -558,9 +565,9 @@ def _status_with_batch(conn, unread_only, batch):
 
 
 def _status(conn: sqlite3.Connection, *, unread_only: bool = False) -> dict:
-    rows = conn.execute("""SELECT CASE WHEN c.abandoned=1 THEN 'abandoned' ELSE c.status END AS state,COUNT(*) AS n FROM item_classifications c
-        JOIN items i ON i.id=c.item_id AND i.title=c.title WHERE c.rule_version=?"""
-        + (UNREAD_SCOPE_SQL if unread_only else "") + " GROUP BY c.status,c.abandoned", (RULE_VERSION,)).fetchall()
+    rows = conn.execute(f"""SELECT CASE WHEN c.abandoned=1 THEN 'abandoned' ELSE c.status END AS state,COUNT(*) AS n FROM item_classifications c
+        JOIN items i ON i.id=c.item_id AND i.title=c.title WHERE {_VISIBLE_STATE_SQL}"""
+        + (UNREAD_SCOPE_SQL if unread_only else "") + " GROUP BY state", (RULE_VERSION, *RETAINED_RULE_VERSIONS)).fetchall()
     counts = {s: 0 for s in ("pending", "running", "done", "failed", "abandoned")}
     counts.update({r[0]: r[1] for r in rows})
     errors = [dict(row) for row in conn.execute("""SELECT c.last_error AS code,c.status,COUNT(*) AS count
@@ -570,9 +577,9 @@ def _status(conn: sqlite3.Connection, *, unread_only: bool = False) -> dict:
         (RULE_VERSION,))]
     # Coverage always includes the entire library, even in unread-only mode.
     # Unqueued, changed-title and outdated-rule items are not yet classified.
-    coverage = conn.execute("""SELECT COUNT(*) AS total, COUNT(c.item_id) AS done FROM items i
+    coverage = conn.execute(f"""SELECT COUNT(*) AS total, COUNT(c.item_id) AS done FROM items i
         LEFT JOIN item_classifications c ON c.item_id=i.id AND c.title=i.title
-          AND c.rule_version=? AND c.status='done'""", (RULE_VERSION,)).fetchone()
+          AND {COMPLETED_RESULT_SQL}""", RETAINED_RULE_VERSIONS).fetchone()
     return {**counts, "total": sum(counts.values()), "errors": errors, "rule_version": RULE_VERSION, "unread_only": unread_only,
             "coverage": {"total": coverage[0], "done": coverage[1]},
             "completed_revision": completed_revision(conn),
@@ -582,15 +589,18 @@ def _status(conn: sqlite3.Connection, *, unread_only: bool = False) -> dict:
 def attach(conn: sqlite3.Connection, items: list[dict]) -> None:
     for offset in range(0, len(items), 400):
         batch = items[offset:offset + 400]
-        rows = {r["item_id"]: dict(r) for r in conn.execute(
-            "SELECT * FROM item_classifications WHERE item_id IN (" + ",".join("?" for _ in batch) + ")",
-            [item["id"] for item in batch])}
+        slots = ",".join("?" for _ in batch)
+        rows = {r["item_id"]: r for r in conn.execute(
+            f"""SELECT c.item_id,c.title,c.status,c.abandoned,c.category FROM item_classifications c
+                WHERE c.item_id IN ({slots}) AND {_VISIBLE_STATE_SQL}""",
+            [*(item["id"] for item in batch), RULE_VERSION, *RETAINED_RULE_VERSIONS])}
         for item in batch:
             row = rows.get(item["id"])
-            current = bool(row and row["title"] == item.get("title") and row["rule_version"] == RULE_VERSION)
-            category = row["category"] if current and row["status"] == "done" else None
-            item.update(category=category, category_label=CATEGORIES.get(category, ""),
-                        classification_status=("abandoned" if row["abandoned"] else row["status"]) if current else "pending")
+            state = "pending"
+            if row and row["title"] == item.get("title"):
+                state = "abandoned" if row["abandoned"] else row["status"]
+            category = row["category"] if state == "done" else None
+            item.update(category=category, category_label=CATEGORIES.get(category, ""), classification_status=state)
 
 
 class Service:

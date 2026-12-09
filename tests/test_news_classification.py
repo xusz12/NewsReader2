@@ -32,6 +32,13 @@ def insert(conn, ident="a", title="标题", source="Reuters"):
     conn.commit()
 
 
+def insert_classification(conn, ident, version, status, category=None, *, abandoned=False):
+    insert(conn, ident, title=ident)
+    conn.execute("""INSERT INTO item_classifications
+        (item_id,title,title_hash,rule_version,status,category,abandoned,attempts,updated_at)
+        VALUES (?,?,?,?,?,?,?,2,100)""", (ident, ident, nc.fingerprint(ident), version, status, category, int(abandoned)))
+
+
 @pytest.fixture
 def conn(tmp_path):
     with closing(sqlite3.connect(tmp_path / "index.sqlite3")) as conn:
@@ -191,6 +198,39 @@ def test_rule_change_and_deleted_item(conn):
     assert nc.status(conn)["total"] == 0
 
 
+def test_upgrade_requeues_only_changed_or_unfinished_classifications(conn):
+    previous = "news-category-v2"
+    with conn:
+        insert_classification(conn, "retained", previous, "done", "ai")
+        insert_classification(conn, "skipped", previous, "failed", abandoned=True)
+        insert_classification(conn, "current-failure", nc.RULE_VERSION, "failed")
+        for status in ("pending", "running", "failed"):
+            insert_classification(conn, status, previous, status)
+        insert_classification(conn, "obsolete", "old", "done", "economy")
+        insert_classification(conn, "edited", previous, "done", "politics")
+        insert_classification(conn, "edited-skip", previous, "failed", abandoned=True)
+        insert(conn, "new", title="new")
+        conn.execute("UPDATE items SET title=title || '!' WHERE id IN ('edited','edited-skip')")
+        preserved_sql = "SELECT * FROM item_classifications WHERE item_id IN ('retained','skipped','current-failure') ORDER BY item_id"
+        preserved = conn.execute(preserved_sql).fetchall()
+        queued = {"pending", "running", "failed", "obsolete", "edited", "edited-skip", "new"}
+        assert nc.enqueue(conn) == len(queued)
+        assert nc.enqueue(conn) == 0
+        assert conn.execute(preserved_sql).fetchall() == preserved
+    rows = conn.execute("""SELECT item_id,title,title_hash FROM item_classifications WHERE rule_version=?
+        AND status='pending' AND category IS NULL AND abandoned=0 AND attempts=0""", (nc.RULE_VERSION,)).fetchall()
+    assert {row["item_id"] for row in rows} == queued
+    assert all(row["title_hash"] == nc.fingerprint(row["title"]) for row in rows)
+    assert nc.claim(conn, item_id="retained") is None
+    assert nc.claim(conn, item_id="skipped") is None
+    progress = nc.status(conn)
+    assert (progress["done"], progress["abandoned"], progress["failed"], progress["pending"]) == (1, 1, 1, 7)
+    items = [{"id": ident, "title": ident} for ident in ("retained", "skipped", "current-failure", "obsolete")]
+    nc.attach(conn, items)
+    assert [(item["classification_status"], item["category"]) for item in items] == [
+        ("done", "ai"), ("abandoned", None), ("failed", None), ("pending", None)]
+
+
 def test_full_reindex_reuses_labels_and_preserves_user_state(conn, tmp_path):
     daily = tmp_path / "daily"
     daily.mkdir()
@@ -227,8 +267,7 @@ def test_native_request_and_http_error_sanitization(monkeypatch):
     assert captured["headers"]["Authorization"] == "Bearer secret-for-test"
 
 
-@pytest.fixture
-def api(tmp_path, monkeypatch):
+def classification_api(tmp_path, monkeypatch):
     for key, path in {"DB_PATH": "news.sqlite3", "AGENT_DB_PATH": "agent.sqlite3",
                       "APP_SETTINGS_PATH": "settings.json", "MEDIA_CACHE_DIR": "media",
                       "DAILY_NEWS_DIR": "daily"}.items():
@@ -237,6 +276,12 @@ def api(tmp_path, monkeypatch):
     module = importlib.reload(app)
     module.ensure_db()
     monkeypatch.setattr(preferences, 'provider_has_configured_key', lambda _: False)
+    return module, module.app.test_client()
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    module, client = classification_api(tmp_path, monkeypatch)
     with closing(module.runtime.db.connect()) as conn:
         for i in range(36):
             insert(conn, f"n{i:02}", "模型发布" if i < 12 else "市场新闻")
@@ -246,7 +291,46 @@ def api(tmp_path, monkeypatch):
             job = nc.claim(conn)
             category = "AI" if int(job["item_id"][1:]) < 12 else "经济与金融"
             nc.finish(conn, job, nc.parse_response(response(category)))
-    return module, module.app.test_client()
+    return module, client
+
+
+def test_retained_v2_labels_in_coverage_filters_facets_and_bulk_read(tmp_path, monkeypatch):
+    module, client = classification_api(tmp_path, monkeypatch)
+    with closing(module.runtime.db.connect()) as conn, conn:
+        insert_classification(conn, "read", "news-category-v2", "done", "ai")
+        insert_classification(conn, "unread", "news-category-v2", "done", "economy")
+        conn.execute("INSERT INTO item_state(item_id,read_at,updated_at) VALUES ('read','before','before')")
+    module.ensure_db()
+    progress = client.get("/api/news/classification").json
+    assert progress["coverage"] == {"done": 2, "total": 2}
+    assert progress["done"] == 2 and progress["batch"]["total"] == 0
+    assert client.put("/api/settings", json={"classification": {"unread_only": True}}).status_code == 200
+    progress = client.get("/api/news/classification").json
+    assert progress["unread_only"] is True and progress["done"] == 1
+    assert progress["coverage"]["done"] == 2 and progress["batch"]["total"] == 0
+    for endpoint in ("/api/news", "/api/search"):
+        params = {"q": "分类共同测试词", "read_filter": "all", "feed_filters": 1, "category": "economy"}
+        legacy = client.get(endpoint, query_string=params).json
+        combined = client.get(endpoint, query_string={**params, "include_facets": 1}).json
+        assert combined["category_counts"] == dict.fromkeys(nc.CATEGORIES, 0) | {"ai": 1, "economy": 1}
+        assert combined["filter_total"] == 2 and combined["total"] == legacy["total"] == 1
+        assert [(item["id"], item["category_label"], item["classification_status"]) for item in combined["items"]] == [
+            ("unread", "经济与金融", "done")]
+        assert combined["items"] == legacy["items"]
+    with closing(module.runtime.db.connect()) as conn, conn:
+        assert nc.claim(conn) is None
+        insert_classification(conn, "other-unread", nc.RULE_VERSION, "done", "ai")
+    progress = client.get("/api/news/classification").json
+    assert (progress["coverage"]["done"], progress["done"]) == (3, 2)
+    counts = client.get("/api/news?read_filter=all&category_counts=1&count_only=1").json["category_counts"]
+    assert (counts["ai"], counts["economy"]) == (2, 1)
+    assert confirm_all_read(client, json={"read_filter": "unread", "category": "economy"}).json["marked"] == 1
+    remaining = client.get("/api/news?read_filter=unread").json
+    assert [item["id"] for item in remaining["items"]] == ["other-unread"]
+    with closing(module.runtime.db.connect()) as conn:
+        assert [tuple(row) for row in conn.execute("""SELECT rule_version,status,category,updated_at
+            FROM item_classifications WHERE item_id IN ('read','unread') ORDER BY item_id""")] == [
+            ("news-category-v2", "done", "ai", 100), ("news-category-v2", "done", "economy", 100)]
 
 
 def test_filtered_pagination_search_counts_and_scoped_mark_read(api):
