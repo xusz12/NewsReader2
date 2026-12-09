@@ -73,9 +73,10 @@ for (const width of [1440, 390]) test(`auto paging and saving keep every loaded 
       const label = await page.locator(`#fontSizeSelect-native option[value="${size}"]`).textContent();
       await page.getByRole('combobox', { name: '阅读字号', exact: true }).click();
       await page.getByRole('option', { name: label, exact: true }).click();
-      const before = await position(page);
       await page.locator('#ideaNote').fill(`保存后的内容 ${theme} ${colorScheme} ${size}`);
-      await page.locator('#saveIdeaBtn').click();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const before = await position(page);
+      await expect(page.locator('#ideaToolbarTime')).toHaveText('待保存');
       await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
       expect(await ids(page)).toEqual(loaded);
       await expectPosition(page, before);
@@ -139,7 +140,6 @@ test('saving during an in-flight append keeps the page and never rolls back the 
       for (let i = 0; i < 5; i++) node.dispatchEvent(new Event('scroll'));
     });
     await page.locator('#ideaNote').fill('续页期间保存的新内容');
-    await page.locator('#saveIdeaBtn').click();
     await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
     expect(await ids(page)).toEqual(loaded);
     expect(appends).toBe(1);
@@ -166,7 +166,6 @@ test('an older first-page response cannot overwrite a save acknowledged during t
     await page.locator('[data-idea-type="standalone"]').click();
     await reached.promise;
     await page.locator('#ideaNote').fill('请求开始后保存的新内容');
-    await page.locator('#saveIdeaBtn').click();
     await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
   } finally { held.release(); }
   await expect(cards(page)).toHaveCount(30);
@@ -199,7 +198,6 @@ test('creating an idea above the viewport preserves its visible anchor and older
   await page.locator('#ideaNote').fill('新增后保留已经加载的分页');
   const before = await position(page);
   const response = page.waitForResponse(response => response.url().endsWith('/api/standalone-ideas') && response.request().method() === 'POST');
-  await page.locator('#saveIdeaBtn').click();
   const saved = (await (await response).json()).idea;
   created.push(saved);
   await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');

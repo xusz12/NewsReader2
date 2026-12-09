@@ -1,5 +1,6 @@
 """Lightweight standalone editing and linked idea list contracts."""
 import pytest
+import uuid
 from legacy_news_seed import seed_legacy_note
 from api_fixtures import _setup_agent_api_fixture
 
@@ -23,6 +24,32 @@ def test_title_round_trip_and_older_client_preserves_title(fixture):
     listed = client.get("/api/ideas?type=standalone").json["items"][0]
     assert listed == updated
     assert client.patch(path, json={"title": "", "note": "无标题"}).json["idea"]["title"] == ""
+
+
+def test_autosave_retries_change_each_record_once(fixture):
+    app, client, *_ = fixture
+    with app.runtime.db.connect() as conn:
+        conn.executescript("""
+            CREATE TABLE idea_writes(kind TEXT);
+            CREATE TRIGGER idea_insert AFTER INSERT ON standalone_ideas BEGIN INSERT INTO idea_writes VALUES ('insert'); END;
+            CREATE TRIGGER idea_update AFTER UPDATE ON standalone_ideas BEGIN INSERT INTO idea_writes VALUES ('update'); END;
+        """)
+    data = {"title": "只有标题", "note": "", "request_id": str(uuid.uuid4())}
+    url = "/api/standalone-ideas"
+    created = client.post(url, json=data).json["idea"]
+    assert created["title"] == "只有标题" and created["note"] == ""
+    assert client.post(url, json=data).json["idea"] == created
+    path = f"{url}/{created['standalone_id']}"
+    edited = client.patch(path, json={"title": "", "note": "补充正文"}).json["idea"]
+    assert client.patch(path, json={"note": " 补充正文 "}).json["idea"] == edited
+    assert client.post(url, json=data).json["idea"] == edited
+    assert client.post(url, json={**data, "request_id": "invalid"}).status_code == 400
+    with app.runtime.db.connect() as conn:
+        assert [row[0] for row in conn.execute("SELECT kind FROM idea_writes")] == ["insert", "update"]
+    renamed = client.patch(path, json={"title": "仅改标题"}).json["idea"]
+    assert renamed["note"] == edited["note"] and renamed["title"] == "仅改标题"
+    cleared = client.patch(path, json={"title": "", "note": ""}).json["idea"]
+    assert cleared["standalone_id"] == created["standalone_id"] and cleared["note"] == ""
 
 
 @pytest.mark.parametrize("title", [None, 123, [], "x" * 201])
@@ -82,6 +109,18 @@ def test_retired_research_data_survives_restart_and_trend_notes_remain_readable(
             "trend:42", "人工智能 · 看空", "库存仍高", "2026-06-02")
     assert client.get("/api/ideas?type=standalone").json["items"] == []
     assert client.get("/api/ideas?type=article").json["items"] == []
+
+    with app.runtime.db.connect() as conn:
+        conn.execute("INSERT INTO standalone_ideas(id,title,note,created_at,updated_at) VALUES (42,'另一条','同编号独立想法','old','old')")
+        conn.execute("INSERT INTO market_trend_notes VALUES (43,'2026-06-02','ai','bullish','另一条板块想法','old','old')")
+    path = "/api/ideas/trend/42"
+    assert client.delete(path).status_code == 200
+    assert client.delete(path).status_code == 404
+    app.ensure_db()
+    assert {row["idea_id"] for row in client.get("/api/ideas?type=unlinked").json["items"]} == {"standalone:42", "trend:43"}
+    with app.runtime.db.connect() as conn:
+        for name in ("market_tag_definitions", "tracked_topics", "review_chains", "news_reminders"):
+            assert [tuple(row) for row in conn.execute(f"SELECT * FROM {name} ORDER BY rowid")] == before[name]
 
 
 def test_linked_preview_uses_last_entry_without_splitting_legacy_text(fixture):

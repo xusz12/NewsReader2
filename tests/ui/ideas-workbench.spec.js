@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { clearArticleNotes, chooseTheme, openNavigation } from './helpers.js';
+import { answerConfirm, clearArticleNotes, chooseTheme, openNavigation } from './helpers.js';
 
 const path = '/api/news/ui-064';
 const linked = page => page.locator('[data-idea-id="article:ui-064"]');
@@ -17,7 +17,8 @@ async function start(page, width = 1440) {
 const standaloneCard = page => page.locator(`[data-idea-id="${standalone.idea_id}"]`);
 
 for (const width of [390, 1440]) {
-  test(`历史趋势笔记支持搜索并以只读方式打开 ${width}`, async ({ page }) => {
+  test(`历史板块想法支持搜索、引用和确认删除 ${width}`, async ({ page, request }) => {
+    await request.post('/__test/seed-trend-note');
     await page.addInitScript(() => localStorage.setItem('newsreader_workbench_font_size', 'extra-large'));
     await start(page, width);
     const card = page.locator('[data-idea-id="trend:73"]');
@@ -32,21 +33,43 @@ for (const width of [390, 1440]) {
     await expect(body.getByRole('heading')).toHaveText('历史板块 · 看空');
     await expect(body.locator('time')).toHaveText('2026-06-01');
     await expect(body.locator('.standalone-body')).toContainText('观察库存变化。');
-    await expect(body.locator('.standalone-body')).toHaveCSS('font-size', '20.8px');
+    const fontSize = await body.locator('.standalone-body').evaluate(node => parseFloat(getComputedStyle(node).fontSize));
+    expect(fontSize).toBeCloseTo(20.8, 3);
     await expect(page.locator('#ideaToolbarTime')).toHaveText('只读');
     await expect(body.locator('input, textarea, [contenteditable=true]')).toHaveCount(0);
     await expect(page.locator('#saveIdeaBtn')).toBeHidden();
-    await expect(page.locator('#deleteIdeaBtn')).toBeHidden();
+    const remove = page.locator('#deleteIdeaBtn');
+    await expect(remove).toBeVisible();
+    await expect(page.locator('#detailPanelIdeas .detail-toolbar-right button:visible').last()).toHaveText('删除');
     for (const theme of ['light', 'dark', 'eink', 'system']) {
       await chooseTheme(page, theme);
       await expect(body).toBeVisible();
       expect(await body.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     }
-    if (width === 390) await page.locator('#mobileReaderBackBtn').click();
+    await page.locator('#quoteIdeaBtn').click();
+    const quote = page.locator('#personalAssistantQuote');
+    await expect(quote).toContainText('历史板块 · 看空 · 引用想法');
+    await expect(quote.locator('p')).toContainText('观察库存变化。');
+    await page.locator('#personalAssistantBtn').click();
+    await remove.click();
+    await answerConfirm(page, false);
+    await expect(remove).toBeEnabled();
+    const endpoint = '**/api/ideas/trend/73';
+    await page.route(endpoint, route => route.fulfill({status:503, json:{ok:false, error:'request_failed'}}));
+    await remove.click();
+    await answerConfirm(page);
+    await expect(body.getByRole('alert')).toBeVisible();
+    await page.unroute(endpoint);
+    if (width === 390) expect((await request.delete('/api/ideas/trend/73')).ok()).toBe(true);
+    await remove.click();
+    await answerConfirm(page);
+    await expect(card).toHaveCount(0);
+    expect((await (await request.get('/api/ideas?type=trend')).json()).items).toHaveLength(0);
+    await expect(page.locator('#ideasSearchInput')).toBeVisible();
     await page.locator('#ideasSearchInput').fill('');
     await standaloneCard(page).click();
     await expect(page.locator('#ideaNote')).toBeEditable();
-    await expect(page.locator('#saveIdeaBtn')).toBeVisible();
+    await expect(page.locator('#saveIdeaBtn')).toBeHidden();
     await expect(page.locator('#deleteIdeaBtn')).toBeVisible();
   });
 }
@@ -65,6 +88,55 @@ test.beforeEach(async ({ request }) => {
   const highlights = (await (await request.get(path + '/highlights')).json()).highlight_surfaces;
   for (const surface of Object.values(highlights))
     for (const entry of surface.highlights) await request.delete(path + `/highlights/${entry.id}`);
+});
+
+test('独立想法引用当前输入，撤销的修改不发起保存', async ({ page, request }) => {
+  await request.post('/__test/personal-assistant', {data:{reset:true}});
+  await start(page);
+  await standaloneCard(page).click();
+  const title = page.locator('#ideaTitle'), status = page.locator('#ideaToolbarTime');
+  const writes = [];
+  page.on('request', req => { if (req.url().includes('/api/standalone-ideas')) writes.push(req.method()); });
+  await expect(page.locator('#saveIdeaBtn')).toHaveCount(0);
+  await title.fill('标题草稿');
+  await expect(status).toHaveText('待保存');
+  await expect(page.locator('#detailPanelIdeas .detail-toolbar-right button:visible').last()).toHaveText('删除');
+  await title.fill(standalone.title);
+  await expect(status).toHaveText('已保存');
+  const editor = page.locator('#ideaNote');
+  await editor.press('End');
+  await editor.press('x');
+  await expect(status).toHaveText('待保存');
+  await editor.press('ControlOrMeta+z');
+  await expect(status).toHaveText('已保存');
+  await page.waitForTimeout(850);
+  expect(writes).toEqual([]);
+  await title.fill('待讨论的标题');
+  await editor.fill('暂未保存的判断');
+  await page.locator('#quoteIdeaBtn').click();
+  const quote = page.locator('#personalAssistantQuote');
+  await expect(quote.locator('strong')).toHaveText('待讨论的标题 · 引用想法');
+  await expect(quote.locator('p')).toHaveText('暂未保存的判断');
+  await expect(page.locator('#personalAssistantMessages .user')).toHaveCount(0);
+  await page.locator('#personalAssistantInput').fill('有哪些反例？');
+  await page.locator('#personalAssistantSend').click();
+  await expect(page.locator('#personalAssistantMessages .user .thought-quote')).toContainText('暂未保存的判断');
+  const {messages} = await (await request.get('/api/personal-assistant/threads/main')).json();
+  expect(messages[0].quote).toMatchObject({item_id:standalone.idea_id, title:'待讨论的标题', quote_text:'暂未保存的判断', quote_source:'idea'});
+  await page.locator('#personalAssistantBtn').click();
+  await expect(status).toHaveText('已保存');
+  expect(writes).toEqual(['PATCH']);
+  const [saved] = (await (await request.get('/api/ideas?type=standalone')).json()).items;
+  expect(saved).toMatchObject({title:'待讨论的标题', note:'暂未保存的判断'});
+  await page.locator('#newIdeaBtn').click();
+  await expect(page.locator('#quoteIdeaBtn')).toBeDisabled();
+  await expect(status).toHaveText('新想法');
+  await expect(page.locator('#deleteIdeaBtn')).toBeHidden();
+  await editor.fill('新想法的正文');
+  await page.locator('#quoteIdeaBtn').click();
+  await expect(quote.locator('p')).toHaveText('新想法的正文');
+  await quote.getByRole('button', {name:'移除引文'}).click();
+  await expect(quote).toBeHidden();
 });
 
 test('linked idea reuses full reader, retains highlights and authorship, and archives in place', async ({ page, request }) => {
@@ -123,7 +195,7 @@ test('lightweight editor keeps drafts and retries without overwriting newer inpu
   await start(page);
   await standaloneCard(page).click();
   await expect(page.locator('#ideaNote')).toBeVisible();
-  await expect(page.locator('#saveIdeaBtn')).toBeDisabled();
+  await expect(page.locator('#saveIdeaBtn')).toHaveCount(0);
   await page.locator('#ideaTitle').fill('我的标题');
   await page.locator('#ideaNote').fill('**第一稿**\n\n<script>不会执行</script>');
   await linked(page).click();
@@ -134,17 +206,19 @@ test('lightweight editor keeps drafts and retries without overwriting newer inpu
   await expect(page.locator('#detailPanelSettings')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#ideaTitle')).toHaveValue('我的标题');
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
   const url = `**/api/standalone-ideas/${standalone.standalone_id}`;
-  await page.route(url, route => route.fulfill({ status: 500, json: { ok: false, error: 'request_failed' } }));
-  await page.locator('#ideaNote').press('Control+Enter');
-  await expect(page.locator('#ideaSaveError')).toBeVisible();
-  await expect(page.locator('#ideaToolbarTime')).toHaveText('尚未保存');
-  await page.unroute(url);
-  let release;
+  let release, requests = 0;
   const gate = new Promise(resolve => { release = resolve; });
-  await page.route(url, async route => { await gate; await route.continue(); });
-  await page.locator('#saveIdeaBtn').click();
-  await expect(page.locator('#saveIdeaBtn')).toBeDisabled();
+  await page.route(url, async route => {
+    if (++requests === 1) return route.fulfill({status:503, json:{ok:false, error:'request_failed'}});
+    await gate;
+    await route.continue();
+  });
+  await page.locator('#ideaNote').fill('需要重试的第一稿');
+  await expect(page.locator('#ideaSaveError')).toBeVisible();
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('等待重试');
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('保存中…');
   await page.locator('#ideaNote').fill('请求期间写入的第二稿');
   await linked(page).click();
   release();
@@ -152,9 +226,8 @@ test('lightweight editor keeps drafts and retries without overwriting newer inpu
   await expect(page.locator('#detailPanelFeed')).toBeVisible();
   await standaloneCard(page).click();
   await expect(page.locator('#ideaNote')).toHaveText('请求期间写入的第二稿');
-  await expect(page.locator('#ideaToolbarTime')).toHaveText('尚未保存');
-  await page.locator('#saveIdeaBtn').click();
   await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
+  expect(requests).toBe(3);
   const saved = (await (await request.get('/api/ideas?type=standalone')).json()).items[0];
   expect(saved.note).toBe('请求期间写入的第二稿');
   expect(saved.title).toBe('我的标题');
@@ -167,8 +240,7 @@ test('new idea resolves to one saved record even when the selection changes duri
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   await page.route('**/api/standalone-ideas', async route => { await gate; await route.continue(); });
-  await page.locator('#saveIdeaBtn').click();
-  await expect(page.locator('#saveIdeaBtn')).toBeDisabled();
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('保存中…');
   await standaloneCard(page).click();
   release();
   const created = page.locator('#ideasCardList .news-card').filter({ hasText: '无标题的新想法' });
@@ -176,11 +248,136 @@ test('new idea resolves to one saved record even when the selection changes duri
   await expect(page.locator('#ideaTitle')).toHaveValue('研究备忘');
   await created.click();
   await page.locator('#ideaNote').fill('无标题的新想法，继续补充');
-  await page.locator('#saveIdeaBtn').click();
   await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
   const saved = (await (await request.get('/api/ideas?type=standalone')).json()).items;
   expect(saved).toHaveLength(2);
   expect(saved.filter(idea => idea.note.startsWith('无标题的新想法'))).toHaveLength(1);
+});
+
+test('快速新建两条想法时，迟到的创建响应保留各自的标题和正文', async ({ page, request }) => {
+  await start(page);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/standalone-ideas', async route => {
+    if (route.request().postDataJSON().title === '第一条') await gate;
+    await route.continue();
+  });
+  const add = page.locator('#newIdeaBtn'), title = page.locator('#ideaTitle');
+  try {
+    await add.click();
+    await title.fill('第一条');
+    await add.click();
+    await expect(title).toHaveValue('');
+    await page.locator('#ideaNote').fill('第二条的正文');
+    await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
+  } finally { release(); }
+  const first = page.locator('#ideasCardList [data-idea-id]').filter({hasText:'第一条'});
+  await expect(first).toHaveAttribute('data-idea-id', /^standalone:\d+$/);
+  await expect(page.locator('#ideaNote')).toHaveText('第二条的正文');
+  const {items} = await (await request.get('/api/ideas?type=standalone')).json();
+  expect(items).toHaveLength(3);
+  expect(items).toEqual(expect.arrayContaining([
+    expect.objectContaining({title:'第一条', note:''}), expect.objectContaining({title:'', note:'第二条的正文'}),
+  ]));
+});
+
+test('手机离线返回列表后能继续编辑同一草稿，联网后自动保存', async ({ page, context, request }) => {
+  await start(page, 390);
+  await page.locator('#newIdeaBtn').click();
+  const note = page.locator('#ideaNote'), status = page.locator('#ideaToolbarTime');
+  await expect(note).toBeEditable();
+  await context.setOffline(true);
+  try {
+    await note.fill('途中写下的想法');
+    await page.locator('#mobileReaderBackBtn').click();
+    const card = page.locator('#ideasCardList [data-idea-id]').filter({hasText:'途中写下的想法'});
+    await card.click();
+    await expect(note).toHaveText('途中写下的想法');
+    await expect(status).toHaveText('等待联网');
+    await note.fill('途中补全的想法');
+  } finally { await context.setOffline(false); }
+  await expect(status).toHaveText('已保存');
+  const {items} = await (await request.get('/api/ideas?type=standalone')).json();
+  expect(items.map(row => row.note)).toContain('途中补全的想法');
+});
+
+test('连续输入合并保存，长时间输入也会提交，修改标题只发送标题', async ({ page }) => {
+  await start(page);
+  await page.locator('#newIdeaBtn').click();
+  const writes = [];
+  page.on('request', req => {
+    if (req.url().includes('/api/standalone-ideas')) writes.push({method:req.method(), body:req.postDataJSON()});
+  });
+  const note = page.locator('#ideaNote'), title = page.locator('#ideaTitle'), status = page.locator('#ideaToolbarTime');
+  await note.pressSequentially('abcd'.repeat(10), {delay:20});
+  await expect(status).toHaveText('已保存');
+  const card = page.locator('#ideasCardList [data-idea-id].is-active');
+  const originalCard = await card.elementHandle();
+  await title.pressSequentially('abc'.repeat(10) + ' ', {delay:15});
+  await expect(status).toHaveText('已保存');
+  await expect(title).toHaveValue('abc'.repeat(10) + ' ');
+  expect(writes.map(write => write.method)).toEqual(['POST','PATCH']);
+  expect(Object.keys(writes[1].body)).toEqual(['title']);
+  expect(await card.evaluate((node, original) => node === original, originalCard)).toBe(true);
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 300));
+  for (let i = 0; i < 12; i++) {
+    await title.press('x');
+    await page.clock.runFor(500);
+  }
+  await expect.poll(() => writes.length).toBe(3);
+  await page.clock.runFor(700);
+  await expect(status).toHaveText('已保存');
+  expect(writes).toHaveLength(4);
+});
+
+test('创建响应丢失后刷新标签页会补存最新输入，数据库只有一条新记录', async ({ page, request }) => {
+  await start(page);
+  const keys = new Set();
+  let loseResponse = true;
+  await page.route('**/api/standalone-ideas', async route => {
+    keys.add(route.request().postDataJSON().request_id);
+    const response = await route.fetch();
+    if (loseResponse) return route.abort('failed');
+    return route.fulfill({response});
+  });
+  await page.locator('#newIdeaBtn').click();
+  await page.locator('#ideaNote').fill('第一次发出的正文');
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('等待重试');
+  await page.locator('#ideaNote').fill('刷新前的最新正文');
+  page.on('dialog', dialog => dialog.accept());
+  await page.reload();
+  loseResponse = false;
+  await page.locator('#navNotesBtn').click();
+  const card = page.locator('#ideasCardList [data-idea-id]').filter({hasText:'刷新前的最新正文'});
+  await expect(card).toHaveAttribute('data-idea-id', /^standalone:\d+$/);
+  await card.click();
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
+  expect(keys.size).toBe(1);
+  const {items} = await (await request.get('/api/ideas?type=standalone')).json();
+  expect(items).toHaveLength(2);
+  expect(items.map(row => row.note)).toContain('刷新前的最新正文');
+});
+
+test('删除确认期间暂停自动保存，取消后恢复，确认后不再写回', async ({ page, request }) => {
+  await start(page);
+  await standaloneCard(page).click();
+  const requests = [];
+  page.on('request', req => { if (req.url().includes('/api/standalone-ideas/')) requests.push(req.method()); });
+  const note = page.locator('#ideaNote'), remove = page.locator('#deleteIdeaBtn');
+  await note.fill('取消删除后应保存');
+  await remove.click();
+  await page.waitForTimeout(850);
+  expect(requests).toEqual([]);
+  await answerConfirm(page, false);
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
+  await note.fill('随后删除这条想法');
+  await remove.click();
+  await answerConfirm(page);
+  await expect(standaloneCard(page)).toHaveCount(0);
+  await page.waitForTimeout(850);
+  expect(requests).toEqual(['PATCH','DELETE']);
+  expect((await (await request.get('/api/ideas?type=standalone')).json()).items).toHaveLength(0);
 });
 
 test('missing article body retains notes and late article responses cannot replace standalone editing', async ({ page }) => {
@@ -206,7 +403,7 @@ test('missing article body retains notes and late article responses cannot repla
   await response;
   await expect(page.locator('#detailPanelFeed')).toBeHidden();
   await expect(page.locator('#ideaNote')).toHaveText('迟到响应不应覆盖此草稿');
-  await expect(page.locator('#ideaToolbarTime')).toHaveText('尚未保存');
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
 });
 
 for (const width of [1440, 390, 360]) {
@@ -219,7 +416,7 @@ for (const width of [1440, 390, 360]) {
       await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme);
       await expect(page.locator('#ideaToolbarTime')).toBeVisible();
       expect(await page.locator('#detailPanelIdeas').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-      expect(await page.locator('#saveIdeaBtn').evaluate(node => {
+      expect(await page.locator('#quoteIdeaBtn').evaluate(node => {
         const r = node.getBoundingClientRect();
         return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
       })).toBe(true);

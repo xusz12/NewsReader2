@@ -43,9 +43,8 @@ test('stored Markdown renders in the editor without dirtying or rewriting an unt
   await expect(editor(page).locator('pre code')).toHaveText('const risk = 1;');
   await expect(editor(page).locator('a')).toHaveAttribute('href', 'https://example.com/research');
   await expect(page.locator('#previewIdeaBtn, #copyIdeaBtn')).toHaveCount(0);
-  await expect(page.locator('#saveIdeaBtn')).toBeDisabled();
+  await expect(page.locator('#saveIdeaBtn')).toHaveCount(0);
   await page.locator('#ideaTitle').fill('仅修改标题');
-  await page.locator('#saveIdeaBtn').click();
   await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
   expect((await readSaved(request)).note).toBe(sample);
 });
@@ -57,7 +56,7 @@ test('syntax reference copies raw Markdown for direct paste without changing the
   await page.getByRole('button', { name: '复制粗体语法', exact: true }).click();
   await expect(page.locator('#toast')).toHaveText('已复制粗体语法，可粘贴到编辑区');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('**粗体文字**');
-  await expect(page.locator('#saveIdeaBtn')).toBeDisabled();
+  await expect(page.locator('#saveIdeaBtn')).toHaveCount(0);
   await page.getByRole('button', { name: '复制代码块语法', exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('```\n代码内容\n```');
   await page.locator('#newIdeaBtn').click();
@@ -124,11 +123,23 @@ test('reselecting a refreshed idea loads external edits while preserving unsaved
   await refresh('其他窗口已更新', '## 新的研究方向\n\n**新的依据**');
   await expect(editor(page).locator('h2')).toHaveText('新的研究方向');
   await expect(editor(page).locator('strong')).toHaveText('新的依据');
-  await expect(page.locator('#saveIdeaBtn')).toBeDisabled();
-  await editor(page).fill('本地尚未保存的补充');
-  await refresh('其他窗口再次更新', '另一份正文');
-  await expect(editor(page)).toHaveText('本地尚未保存的补充');
-  await expect(page.locator('#ideaToolbarTime')).toHaveText('尚未保存');
+  await expect(page.locator('#saveIdeaBtn')).toHaveCount(0);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/standalone-ideas/*', async route => { await gate; await route.continue(); });
+  try {
+    await editor(page).fill('本地尚未保存的补充');
+    await refresh('其他窗口再次更新', '另一份正文');
+    await expect(editor(page)).toHaveText('本地尚未保存的补充');
+    await expect(page.locator('#ideaToolbarTime')).toHaveText('保存中…');
+  } finally { release(); }
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
+  await expect(page.locator('#ideaTitle')).toHaveValue('其他窗口再次更新');
+  await request.patch(`/api/standalone-ideas/${idea.standalone_id}`, {data:{note:'另一窗口刚修改的正文'}});
+  await page.locator('#ideaTitle').fill('本地只改标题');
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
+  await expect(editor(page)).toHaveText('另一窗口刚修改的正文');
+  await expect(page.locator('#ideaTitle')).toBeFocused();
 });
 
 test('typing Markdown transforms inline, list continuation works, and formatted content round-trips', async ({ page, request }) => {
@@ -223,7 +234,6 @@ test('overlong paste is rejected without losing content, while a 5000-character 
   await expect(editor(page)).toHaveText('保留原稿');
   await editor(page).press('ControlOrMeta+Alt+0');
   await editor(page).fill('文'.repeat(5000));
-  await page.locator('#saveIdeaBtn').click();
   await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
   expect((await readSaved(request)).note).toBe('文'.repeat(5000));
 });
@@ -235,6 +245,8 @@ test('Chinese composition keeps its caret and saving from a code block preserves
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: '中文输入', selectionStart: 4, selectionEnd: 4 });
   await expect(editor(page)).toHaveText('中文输入');
+  await page.waitForTimeout(800);
+  await expect(page.locator('#deleteIdeaBtn')).toBeHidden();
   await cdp.send('Input.insertText', { text: '中文输入' });
   await editor(page).pressSequentially('**重点**');
   await expect(editor(page).locator('strong')).toHaveText('重点');

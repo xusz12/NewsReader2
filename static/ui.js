@@ -15,6 +15,7 @@ export function updateMarkup(element, html) {
   return true;
 }
 export const quoteSourceLabel = (source, paragraph) =>
+  source === "idea" ? "引用想法" :
   source === "user_message" ? "引用你的消息" : source === "assistant_message" ? "引用助手回复" :
   source === "conclusion" ? "引用精读结论" : source === "points" ? `引用精读要点${paragraph ? `第 ${paragraph} 条` : ""}` :
     `引用${source === "translated" ? "译文" : "原文"}${paragraph ? `第 ${paragraph} 段` : ""}`;
@@ -80,10 +81,13 @@ export class ListSearch {
     if (open && focus) this.input.focus({ preventScroll: true });
   }
 }
-export async function api(path, { method = "GET", body, signal } = {}) {
+export const requestId = () => crypto.randomUUID?.() || "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c =>
+  (Number(c) ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> Number(c) / 4).toString(16));
+export async function api(path, { method = "GET", body, signal, keepalive = false } = {}) {
   const response = await fetch(path, {
     method,
     signal,
+    keepalive,
     cache: "no-store",
     ...(body === undefined
       ? {}

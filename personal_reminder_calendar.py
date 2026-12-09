@@ -131,7 +131,7 @@ def execution_page(conn, row, before=None, selected=None):
 
 
 def quote_target(db, quote, source_library=None):
-    if not quote or quote["quote_source"] in ("user_message", "assistant_message") or not db.is_file():
+    if not quote or quote["quote_source"] in ("idea", "user_message", "assistant_message") or not db.is_file():
         return None
     key, url = quote["item_id"], quote["url"]
     if not url and source_library != str(db.resolve()):

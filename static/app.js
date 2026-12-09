@@ -254,11 +254,12 @@ const settings = new SettingsPanel({
 });
 const researchNotes = new ResearchNotes({ onUpdate: updateResearchNotes });
 const standaloneIdeas = new StandaloneIdeas({
+  onQuote: quote => personalAssistant.attachQuote(quote),
+  onDraftChange: id => updateStandaloneCard(standaloneIdeas.newDrafts.find(idea => idea.idea_id === id), id),
   onSaved: (idea, oldId) => {
-    if (oldId !== idea.idea_id) recordIdeaChange(oldId, null);
     recordIdeaChange(idea.idea_id, idea);
     if (state.idea?.idea_id === oldId || state.idea?.idea_id === idea.idea_id) state.idea = idea;
-    renderIdeas();
+    updateStandaloneCard(idea, oldId);
   },
   onDeleted: idea => {
     recordIdeaChange(idea.idea_id, null);
@@ -1756,13 +1757,24 @@ async function loadIdeas({ append = false } = {}) {
     }
   }
 }
-function visibleIdeas() {
-  const q = $("#ideasSearchInput").value.trim().toLowerCase();
-  return state.ideas.filter(idea =>
-    (state.ideaType === "all" || idea.idea_type === `${state.ideaType}_note` ||
+function matchesIdea(idea, query) {
+  return (state.ideaType === "all" || idea.idea_type === `${state.ideaType}_note` ||
      (state.ideaType === "standalone" && idea.idea_type === "trend_note")) &&
-    `${idea.title} ${idea.note}`.toLowerCase().includes(q),
-  );
+    (!query || `${idea.title} ${idea.note}`.toLowerCase().includes(query));
+}
+function updateStandaloneCard(idea, previousId) {
+  if (state.collection !== "notes") return;
+  const card = $(`#ideasCardList [data-idea-id="${CSS.escape(previousId)}"]`);
+  const visible = idea && matchesIdea(idea, $("#ideasSearchInput").value.trim().toLowerCase());
+  if (card && visible && previousId === idea.idea_id) {
+    $(".news-card-title", card).textContent = standaloneTitle(idea);
+    $(".news-card-snippet", card).textContent = idea.note;
+    $(".news-card-meta > span", card).textContent = idea.updated_at?.slice(0, 16) || "";
+  } else if (card || visible) renderIdeas();
+}
+function visibleIdeas() {
+  const query = $("#ideasSearchInput").value.trim().toLowerCase();
+  return [...standaloneIdeas.newDrafts, ...state.ideas].filter(idea => matchesIdea(idea, query));
 }
 function renderIdeasFooter() {
   const list = $("#ideasCardList");
@@ -1811,6 +1823,7 @@ function selectIdea(idea, mobile = true) {
   readerHighlights.hide();
   syncDetailPanels();
   if (idea.idea_type === "article_note") {
+    standaloneIdeas.select(null);
     selectNews(idea, mobile, false, { skipRemember: true });
   } else {
     clearTimeout(detailTimer);
@@ -1831,6 +1844,8 @@ function enterReader() {
   trackFeedReading();
 }
 function exitReader() {
+  standaloneIdeas.save();
+  if (state.collection === "notes" && mobileReaderOpen() && standaloneIdeas.newDrafts.length) renderIdeas();
   if (state.collection === "reminders" && reminderCalendar.returnFromArticle()) return;
   if (state.collection === "reports" && reports.returnFromArticle()) return;
   if (state.collection === "reports" && !$("#reportReminderBackBtn").hidden) return returnToReminder();
@@ -1886,7 +1901,7 @@ function bindEdgeBack(panel, enabled, back) {
     if (!canSwipe()) return;
     resetEdgeSwipe();
     if (event.touches.length !== 1 ||
-        event.target.closest('input,textarea,select,button,a,label,[contenteditable="true"],#agentDock,.topic-timeline')) return;
+        event.target.closest('input,textarea,select,label,[role="combobox"],[contenteditable="true"],#agentDock,.topic-timeline')) return;
     const touch = event.touches[0];
     const edge = touch.clientX - panel.getBoundingClientRect().left;
     if (edge < 0 || edge > 40) return;
@@ -1894,7 +1909,7 @@ function bindEdgeBack(panel, enabled, back) {
     edgeSwipe = { panel, listeners, id: touch.identifier, x: touch.clientX, y: touch.clientY, dx: 0, dy: 0, horizontal: false };
     for (const target of new Set([event.target, panel])) {
       target.addEventListener("touchmove", move, { passive: false, signal: listeners.signal });
-      target.addEventListener("touchend", end, { passive: true, signal: listeners.signal });
+      target.addEventListener("touchend", end, { passive: false, signal: listeners.signal });
       target.addEventListener("touchcancel", resetEdgeSwipe, { passive: true, signal: listeners.signal });
     }
   }, { passive: true });
@@ -1907,8 +1922,8 @@ function bindEdgeBack(panel, enabled, back) {
     }
     const dx = touch.clientX - edgeSwipe.x, dy = touch.clientY - edgeSwipe.y;
     if (!edgeSwipe.horizontal) {
-      if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return;
-      if (dx <= 0 || Math.abs(dx) <= Math.abs(dy) * 1.5) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) return;
+      if (dx <= 0 || Math.abs(dy) > dx * 1.5) {
         resetEdgeSwipe();
         return;
       }
@@ -1924,8 +1939,13 @@ function bindEdgeBack(panel, enabled, back) {
     panel.style.transform = `translateX(${offset}px)`;
   }
   function end(event) {
-    const close = !event.touches?.length && canSwipe() && edgeSwipe.horizontal &&
-      edgeSwipe.dx > 72 && edgeSwipe.dx > Math.abs(edgeSwipe.dy) * 1.5;
+    const touch = Array.from(event.changedTouches || []).find(point => point.identifier === edgeSwipe.id);
+    const dx = touch ? touch.clientX - edgeSwipe.x : edgeSwipe.dx;
+    const dy = touch ? touch.clientY - edgeSwipe.y : edgeSwipe.dy;
+    const finished = !event.changedTouches?.length || !!touch;
+    const close = finished && !event.touches?.length && canSwipe() &&
+      dx > 72 && dx > Math.abs(dy) * 1.5;
+    if (event.cancelable && (edgeSwipe.horizontal || close)) event.preventDefault();
     resetEdgeSwipe();
     if (close) back();
   }
@@ -2022,14 +2042,14 @@ document.addEventListener("click", (event) => {
   if (button?.id === "retryIdeasBtn") loadIdeas();
   if (button?.id === "loadMoreIdeasBtn") loadIdeas({append: true});
   if (button?.id === "newIdeaBtn")
-    selectIdea({ idea_id: "draft", idea_type: "standalone_note", title: "", note: "" });
+    selectIdea(standaloneIdeas.newIdea());
   const card = event.target.closest("#feedCardList [data-id]");
   if (card && !button)
     selectNews(state.items.find((item) => item.id === card.dataset.id), true, true);
   const ideaCard = event.target.closest("[data-idea-id]");
   if (ideaCard)
     selectIdea(
-      state.ideas.find((idea) => idea.idea_id === ideaCard.dataset.ideaId),
+      state.ideas.find((idea) => idea.idea_id === ideaCard.dataset.ideaId) || standaloneIdeas.drafts.get(ideaCard.dataset.ideaId)?.item,
     );
 });
 document.addEventListener("change", (event) => {
@@ -2231,7 +2251,7 @@ document.addEventListener("keydown", (event) => {
     selectNews(state.items.find((item) => item.id === event.target.dataset.id), true, true);
   else if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey && event.target.matches("[data-idea-id]"))
     selectIdea(
-      state.ideas.find((idea) => idea.idea_id === event.target.dataset.ideaId),
+      state.ideas.find((idea) => idea.idea_id === event.target.dataset.ideaId) || standaloneIdeas.drafts.get(event.target.dataset.ideaId)?.item,
     );
 });
 window.addEventListener("beforeunload", (event) => {

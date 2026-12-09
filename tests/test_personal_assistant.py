@@ -80,6 +80,20 @@ def test_discussion_quote_keeps_original_role_and_message_id(service):
     assert len(service.snapshot(thread)["messages"]) == 4
 
 
+@pytest.mark.parametrize("source", ["standalone:1", "trend:1", "standalone:draft"])
+def test_idea_quotes_persist_the_draft_snapshot_and_source(service, source):
+    prompts = []
+    service.runner = lambda **args: prompts.append(args["build_prompt"](False)) or "已收到"
+    quote = {"item_id": source, "title": "待讨论的想法", "url": "", "quote_text": "这是编辑中的判断。",
+             "quote_source": "idea", "quote_paragraph": None}
+    for invalid in ({"item_id": "article:1"}, {"item_id": "trend:draft"}, {"url": "https://example.test"}, {"quote_paragraph": 1}):
+        with pytest.raises(ValueError, match="想法引文出处无效"):
+            send(service, quote=quote | invalid)
+    thread = send(service, quote=quote)
+    assert wait_done(service, thread)["messages"][0]["quote"] == quote
+    assert source in prompts[0] and quote["quote_text"] in prompts[0]
+
+
 def test_unnamed_first_send_creates_main_and_preserves_identity(service, tmp_path, monkeypatch):
     monkeypatch.setenv("NEWS_READER_PERSONAL_ASSISTANT_DIR", str(tmp_path / "unnamed"))
     app = Flask(__name__)

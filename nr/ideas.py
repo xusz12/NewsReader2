@@ -212,27 +212,34 @@ def register(app, db):
         title = body.get("title", "")
         if not isinstance(title, str) or len(title.strip()) > 200:
             return jsonify(ok=False, error="invalid_idea_title", message="标题最多 200 个字符。"), 400
+        request_id = body.get("request_id")
+        if request_id is not None:
+            try:
+                request_id = uuid.UUID(str(request_id)).hex
+            except ValueError:
+                return jsonify(ok=False, error="invalid_request_id"), 400
         raw_note = body.get("note")
         if not isinstance(raw_note, str):
             return jsonify({"ok": False, "error": "invalid_note"}), 400
         note_text = raw_note.strip()
-        if not note_text:
+        if not note_text and not title.strip():
             return jsonify({"ok": False, "error": "empty_note"}), 400
         if len(note_text) > STANDALONE_IDEA_MAX_LEN:
             return jsonify({"ok": False, "error": "note_too_long"}), 400
-        ts = database.now_ts()
         conn = db.connect()
         try:
             with conn:
-                cur = conn.execute(
-                    "INSERT INTO standalone_ideas(title, note, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                    (title.strip(), note_text, ts, ts),
-                )
-            idea_id = cur.lastrowid
-            row = conn.execute(
-                "SELECT id, title, note, created_at, updated_at FROM standalone_ideas WHERE id=?",
-                (idea_id,),
-            ).fetchone()
+                row = None
+                if request_id is not None:
+                    conn.execute("BEGIN IMMEDIATE")
+                    row = conn.execute("SELECT * FROM standalone_ideas WHERE request_id=?", (request_id,)).fetchone()
+                if row is None:
+                    ts = database.now_ts()
+                    cur = conn.execute(
+                        "INSERT INTO standalone_ideas(title, note, created_at, updated_at, request_id) VALUES (?, ?, ?, ?, ?)",
+                        (title.strip(), note_text, ts, ts, request_id),
+                    )
+                    row = conn.execute("SELECT * FROM standalone_ideas WHERE id=?", (cur.lastrowid,)).fetchone()
         finally:
             conn.close()
         return jsonify({"ok": True, "idea": _serialize_standalone_idea(row)})
@@ -246,46 +253,39 @@ def register(app, db):
         if "title" in body and (not isinstance(title, str) or len(title.strip()) > 200):
             return jsonify(ok=False, error="invalid_idea_title", message="标题最多 200 个字符。"), 400
         raw_note = body.get("note")
-        if not isinstance(raw_note, str):
+        if ("note" in body or title is None) and not isinstance(raw_note, str):
             return jsonify({"ok": False, "error": "invalid_note"}), 400
-        note_text = raw_note.strip()
-        if not note_text:
+        note_text = raw_note.strip() if raw_note is not None else None
+        if note_text == "" and title is None:
             return jsonify({"ok": False, "error": "empty_note"}), 400
-        if len(note_text) > STANDALONE_IDEA_MAX_LEN:
+        if note_text and len(note_text) > STANDALONE_IDEA_MAX_LEN:
             return jsonify({"ok": False, "error": "note_too_long"}), 400
         conn = db.connect()
         try:
-            existing = conn.execute(
-                "SELECT id FROM standalone_ideas WHERE id=?",
-                (idea_id,),
-            ).fetchone()
-            if not existing:
-                return jsonify({"ok": False, "error": "idea_not_found"}), 404
             with conn:
+                title = title.strip() if title is not None else None
                 conn.execute(
-                    "UPDATE standalone_ideas SET title=COALESCE(?, title), note=?, updated_at=? WHERE id=?",
-                    (title.strip() if title is not None else None, note_text, database.now_ts(), idea_id),
+                    """UPDATE standalone_ideas SET title=COALESCE(?, title), note=COALESCE(?, note), updated_at=?
+                       WHERE id=? AND (title != COALESCE(?, title) OR note != COALESCE(?, note))""",
+                    (title, note_text, database.now_ts(), idea_id, title, note_text),
                 )
-            row = conn.execute(
-                "SELECT id, title, note, created_at, updated_at FROM standalone_ideas WHERE id=?",
-                (idea_id,),
-            ).fetchone()
+                row = conn.execute("SELECT * FROM standalone_ideas WHERE id=?", (idea_id,)).fetchone()
+                if row is None:
+                    return jsonify({"ok": False, "error": "idea_not_found"}), 404
         finally:
             conn.close()
         return jsonify({"ok": True, "idea": _serialize_standalone_idea(row)})
 
+    @app.delete("/api/ideas/trend/<int:idea_id>", defaults={"historical": True})
     @app.delete("/api/standalone-ideas/<int:idea_id>")
-    def api_standalone_idea_delete(idea_id: int):
+    def api_standalone_idea_delete(idea_id: int, historical: bool = False):
         conn = db.connect()
         try:
-            existing = conn.execute(
-                "SELECT id FROM standalone_ideas WHERE id=?",
-                (idea_id,),
-            ).fetchone()
-            if not existing:
-                return jsonify({"ok": False, "error": "idea_not_found"}), 404
+            table = "market_trend_notes" if historical else "standalone_ideas"
             with conn:
-                conn.execute("DELETE FROM standalone_ideas WHERE id=?", (idea_id,))
+                deleted = conn.execute(f"DELETE FROM {table} WHERE id=?", (idea_id,))
+            if not deleted.rowcount:
+                return jsonify({"ok": False, "error": "idea_not_found"}), 404
         finally:
             conn.close()
         return jsonify({"ok": True})

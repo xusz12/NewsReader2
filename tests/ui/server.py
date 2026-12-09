@@ -22,6 +22,7 @@ for name, path in {
     'APP_SETTINGS_PATH': RUNTIME / 'settings.json',
     'AGENT_DB_PATH': RUNTIME / 'agent.sqlite3',
     'AGENT_RUNTIME_DIR': RUNTIME / 'agent',
+    'PERSONAL_ASSISTANT_DIR': RUNTIME / 'personal-assistant',
     'UPDATER_DIR': RUNTIME / 'updater',
     'MEDIA_CACHE_DIR': RUNTIME / 'media',
     'DAILY_NEWS_DIR': RUNTIME / 'daily',
@@ -121,13 +122,10 @@ def configure_personal_fixture():
         service.ensure()
         with service.connect() as conn:
             conn.execute("UPDATE jobs SET stop_requested=1 WHERE status IN ('queued','running')")
-        until = time.monotonic() + 3
-        with service.connect() as conn:
-            while conn.execute("SELECT 1 FROM jobs WHERE status IN ('queued','running')").fetchone() and time.monotonic() < until:
-                time.sleep(.02)
         import shutil
-        shutil.rmtree(service.root)
-        service.initialized = False
+        with service.work_lock(wait=True), service.guard:
+            shutil.rmtree(service.root)
+            service.initialized = False
     return flask.jsonify(ok=True)
 @module.app.post("/__test/personal-reminder")
 def control_fixture_reminder():
@@ -211,11 +209,17 @@ def fixture_archive(**kwargs):
     return {'provider': 'pi', 'model': 'fixture', 'summary': '关注准备金与融资利率。\n传导仍待核实。'}
 module.runtime.chat.run_pi_chat_archive = fixture_archive
 news_chat.run_codex_chat_archive = fixture_archive
+@module.app.post('/__test/seed-trend-note')
+def seed_trend_note():
+    with module.runtime.db.connect() as conn:
+        conn.execute("""INSERT OR IGNORE INTO market_trend_notes(id, date_key, tag, direction, note, created_at, updated_at)
+            VALUES (73, '2026-06-01', '历史板块', 'bearish', ?, '2026-06-01', '2026-06-02')""",
+            ("观察库存变化。\n\nhttps://example.test/" + "evidence" * 30,))
+    return {"ok": True}
+
+
 fixtures = json.loads((ROOT / 'tests/ui/articles.json').read_text())
 with module.runtime.db.connect() as conn:
-    conn.execute("""INSERT INTO market_trend_notes(id, date_key, tag, direction, note, created_at, updated_at)
-        VALUES (73, '2026-06-01', '历史板块', 'bearish', ?, '2026-06-01', '2026-06-02')""",
-        ("观察库存变化。\n\nhttps://example.test/" + "evidence" * 30,))
     for index in range(65):
         item = fixtures[index % len(fixtures)]
         ident = f'ui-{index:03}'

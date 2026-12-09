@@ -1,5 +1,8 @@
 import { confirmAction } from "./confirm-dialog.js";
-import { $, api, escapeHTML as e, errorText, toast, copyText, markdown } from "./ui.js";
+import { $, api, escapeHTML as e, errorText, toast, copyText, markdown, requestId } from "./ui.js";
+const saveDelay = 700, maxSaveDelay = 5000;
+const pendingKey = "nr_pending_standalone_ideas";
+const draftPrefix = "standalone:draft:";
 let editorModule;
 const loadEditor = () => editorModule ||= import("./vendor/idea-markdown-editor.js?v=0.0.15-md1").catch(error => {
   editorModule = null;
@@ -23,10 +26,12 @@ export const standaloneTitle = idea =>
 
 // Each editor keeps its own draft and request state when the reader is reused.
 export class StandaloneIdeas {
-  constructor({ onSaved, onDeleted }) {
+  constructor({ onSaved, onDeleted, onQuote, onDraftChange }) {
     this.onSaved = onSaved;
     this.onDeleted = onDeleted;
+    this.onDraftChange = onDraftChange;
     this.drafts = new Map();
+    this.pending = new Set();
     this.markdownHelpOpen = true;
     this.element = $("#ideaDetailBody");
     this.element.addEventListener("focusin", () => this.updateHelpVisibility());
@@ -38,8 +43,15 @@ export class StandaloneIdeas {
       const draft = this.current;
       if (!draft || event.target.id !== "ideaTitle") return;
       draft.title = event.target.value;
-      draft.error = "";
-      this.updateControls();
+      this.edited(draft);
+    });
+    this.element.addEventListener("compositionstart", () => {
+      if (this.current) this.current.composing = true;
+    });
+    this.element.addEventListener("compositionend", () => {
+      if (!this.current) return;
+      this.current.composing = false;
+      if (this.pending.has(this.current)) this.schedule(this.current);
     });
     this.element.addEventListener("click", async event => {
       const button = event.target.closest("[data-markdown-example]");
@@ -55,20 +67,89 @@ export class StandaloneIdeas {
       }
       toast(copied ? `已复制${label}语法，可粘贴到编辑区` : "无法自动复制，请选中示例手动复制");
     });
-    $("#saveIdeaBtn").onclick = () => this.save();
+    $("#quoteIdeaBtn").onclick = () => {
+      const draft = this.current;
+      if (!draft || draft.deleting) return;
+      const quoteText = draft.note.trim() ? draft.note : draft.title.trim();
+      if (!quoteText) return;
+      onQuote({
+        item_id: draft.item.idea_id.startsWith(draftPrefix) ? "standalone:draft" : draft.item.idea_id,
+        title: standaloneTitle(draft), url: "", quote_text: quoteText, quote_source: "idea", quote_paragraph: null,
+      });
+    };
     $("#deleteIdeaBtn").onclick = () => this.remove();
     $("#detailPanelIdeas").addEventListener("keydown", event => {
-      if (event.isComposing || this.editor?.view.composing || !this.current) return;
+      if (event.isComposing || this.editor?.view.composing || this.current?.item.idea_type !== "standalone_note") return;
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         event.stopPropagation();
         this.save();
       }
     });
+    this.restorePending();
+    window.addEventListener("online", () => this.flushPending());
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this.flushPending();
+    });
+    window.addEventListener("pagehide", () => this.flushPending());
     this.render();
   }
+  newIdea() {
+    return { idea_id: draftPrefix + requestId(), idea_type: "standalone_note", idea_context_label: "独立想法", title: "", note: "" };
+  }
   changed(draft) {
-    return draft.title !== (draft.item.title || "") || draft.note !== (draft.item.note || "");
+    return draft.item.idea_type === "standalone_note" &&
+      (draft.title.trim() !== (draft.item.title || "").trim() || draft.note.trim() !== (draft.item.note || "").trim());
+  }
+  edited(draft) {
+    draft.error = "";
+    draft.blocked = false;
+    draft.retryDelay = 0;
+    if (this.changed(draft) || draft.unconfirmed) {
+      this.pending.add(draft);
+      draft.deadline ??= Date.now() + maxSaveDelay;
+      this.schedule(draft);
+    } else if (this.pending.delete(draft)) {
+      clearTimeout(draft.timer);
+      draft.deadline = null;
+      this.checkpoint();
+      if (!draft.item.standalone_id) this.onDraftChange(draft.item.idea_id);
+    }
+    this.updateControls();
+  }
+  schedule(draft, delay = Math.min(saveDelay, (draft.deadline ?? Infinity) - Date.now())) {
+    clearTimeout(draft.timer);
+    if (!draft.saving && !draft.deleting && !draft.confirming && !draft.composing && !draft.blocked)
+      draft.timer = setTimeout(() => this.save(draft), Math.max(0, delay));
+  }
+  checkpoint() {
+    const rows = [...this.pending].map(({ item, title, note, unconfirmed }) => ({ item, title, note, unconfirmed }));
+    const snapshot = rows.length ? JSON.stringify(rows) : "";
+    if (snapshot === this.lastCheckpoint) return;
+    try {
+      if (snapshot) sessionStorage.setItem(pendingKey, snapshot);
+      else sessionStorage.removeItem(pendingKey);
+      this.lastCheckpoint = snapshot;
+    } catch {}
+  }
+  restorePending() {
+    try {
+      this.lastCheckpoint = sessionStorage.getItem(pendingKey) || "";
+      for (const draft of JSON.parse(this.lastCheckpoint || "[]")) {
+        if (draft?.item?.idea_type !== "standalone_note" || typeof draft.title !== "string" || typeof draft.note !== "string") continue;
+        this.drafts.set(draft.item.idea_id, draft);
+        this.pending.add(draft);
+        this.schedule(draft);
+      }
+    } catch {}
+  }
+  flushPending() {
+    this.checkpoint();
+    for (const draft of this.pending) this.save(draft);
+  }
+  get newDrafts() {
+    return [...this.pending].filter(draft => !draft.item.standalone_id)
+      .map(({ item, title, note }) => ({ ...item, title, note, idea_context_label: "独立想法 · 待保存" }));
   }
   updateHelpVisibility() {
     const help = $(".standalone-markdown-help", this.element);
@@ -77,12 +158,21 @@ export class StandaloneIdeas {
     help.hidden = !this.element.contains(focused) || !focused.closest(".standalone-fields, .standalone-markdown-help");
   }
   get dirty() {
-    return [...this.drafts.values()].some(draft => draft.saving || this.changed(draft));
+    return this.pending.size > 0;
   }
   select(idea) {
     this.releaseEditor();
-    this.trendNote = idea?.idea_type === "trend_note" ? idea : null;
-    if (!idea || this.trendNote) {
+    const previous = this.current;
+    if (previous?.composing) {
+      previous.composing = false;
+      if (this.pending.has(previous)) this.schedule(previous);
+    }
+    if (previous && previous.item.idea_id !== idea?.idea_id) {
+      this.save(previous);
+      if (!previous.item.standalone_id && !this.pending.has(previous) && !previous.deleting)
+        this.drafts.delete(previous.item.idea_id);
+    }
+    if (!idea) {
       this.current = null;
       this.render();
       return;
@@ -90,8 +180,8 @@ export class StandaloneIdeas {
     let draft = this.drafts.get(idea.idea_id);
     if (!draft) {
       draft = { item: idea, title: idea.title || "", note: idea.note || "", error: "", saving: false, deleting: false };
-      this.drafts.set(idea.idea_id, draft);
-    } else if (!draft.saving && !this.changed(draft)) {
+      if (idea.idea_type !== "trend_note") this.drafts.set(idea.idea_id, draft);
+    } else if (!this.pending.has(draft) && !draft.deleting) {
       // A refreshed server body must not reuse an older ProseMirror document.
       if (draft.note !== (idea.note || "")) draft.editorState = null;
       Object.assign(draft, { item: idea, title: idea.title || "", note: idea.note || "" });
@@ -101,36 +191,35 @@ export class StandaloneIdeas {
   }
   updateControls() {
     const draft = this.current;
-    const available = !!draft;
-    $("#saveIdeaBtn").hidden = !!this.trendNote;
-    $("#deleteIdeaBtn").hidden = !draft?.item.standalone_id;
-    if (this.trendNote) {
-      $("#ideaToolbarTag").textContent = this.trendNote.idea_context_label;
-      $("#ideaToolbarTime").textContent = "只读";
-      return;
-    }
-    $("#ideaToolbarTag").textContent = available ? "独立想法" : "想法与灵感";
-    $("#ideaToolbarTime").textContent = !draft ? "" : draft.deleting ? "删除中…" : draft.saving ? "保存中…" : this.changed(draft) ? "尚未保存" : draft.item.standalone_id ? "已保存" : "新想法";
-    $("#saveIdeaBtn").disabled = !available || draft.saving || draft.deleting || !draft.note.trim() || [...draft.note].length > 5000 || !this.changed(draft);
-    $("#saveIdeaBtn").textContent = draft?.saving ? "保存中…" : draft?.item.standalone_id ? "保存修改" : "保存想法";
-    $("#saveIdeaBtn").setAttribute("aria-busy", String(!!draft?.saving));
-    $("#deleteIdeaBtn").disabled = !available || draft.saving || draft.deleting;
+    const historical = draft?.item.idea_type === "trend_note";
+    $("#quoteIdeaBtn").hidden = !draft;
+    $("#quoteIdeaBtn").disabled = !draft || draft.deleting || !(draft.note.trim() || draft.title.trim());
+    $("#deleteIdeaBtn").hidden = !draft?.item.standalone_id && !draft?.item.trend_note_id;
+    $("#ideaToolbarTag").textContent = draft?.item.idea_context_label || (draft ? "独立想法" : "想法与灵感");
+    const status = !draft ? "" : draft.deleting ? "删除中…" : historical ? "只读" :
+      draft.saving ? "保存中…" : draft.blocked ? "保存失败" : this.pending.has(draft) ?
+      (!navigator.onLine ? "等待联网" : draft.retryDelay ? "等待重试" : "待保存") :
+      draft.item.standalone_id ? "已保存" : "新想法";
+    const time = $("#ideaToolbarTime");
+    if (time.textContent !== status) time.textContent = status;
+    $("#deleteIdeaBtn").disabled = !draft || draft.saving || draft.deleting;
     const count = $("#ideaWordCount");
     if (count && draft) count.textContent = `${[...(this.editor?.text ?? draft.note).replace(/\s/g, "")].length} 字`;
     const error = $("#ideaSaveError");
     if (error) { error.textContent = draft?.error || ""; error.hidden = !draft?.error; }
   }
-  async render() {
-    const generation = this.renderGeneration = (this.renderGeneration || 0) + 1;
+  render() {
+    this.renderGeneration = (this.renderGeneration || 0) + 1;
     this.releaseEditor();
     const draft = this.current;
-    if (this.trendNote) {
-      const idea = this.trendNote;
+    if (draft?.item.idea_type === "trend_note") {
+      const idea = draft.item;
       this.element.innerHTML = `<article class="standalone-editor">
         <div class="standalone-meta"><time>${e(idea.trend_date_key)}</time></div>
         <h2 class="standalone-title">${e(idea.title)}</h2>
         <div class="standalone-rule" aria-hidden="true"></div>
         <div class="standalone-body">${markdown(idea.note)}</div>
+        <p id="ideaSaveError" class="inline-error" role="alert" hidden></p>
         <div class="standalone-updated">更新于 ${e(idea.updated_at)}</div>
       </article>`;
       this.updateControls();
@@ -151,8 +240,8 @@ export class StandaloneIdeas {
         <div id="ideaEditorMount"></div>
       </div>
       <p id="ideaSaveError" class="inline-error" role="alert" hidden></p>
-      <footer class="standalone-footer"><span id="ideaWordCount"></span><span id="ideaEditorHint">Markdown 即时排版 · ⌘ / Ctrl + Enter 保存</span></footer>
-      <div class="standalone-updated">${item.updated_at ? `更新于 ${e(item.updated_at)}` : "保存后会出现在想法列表中"}</div>
+      <footer class="standalone-footer"><span id="ideaWordCount"></span><span id="ideaEditorHint">Markdown 即时排版 · 自动保存</span></footer>
+      <div class="standalone-updated">${item.updated_at ? `更新于 ${e(item.updated_at)}` : ""}</div>
       <details class="standalone-markdown-help" hidden ${this.markdownHelpOpen ? "open" : ""}>
         <summary>Markdown 语法速查</summary>
         <div tabindex="-1">
@@ -168,6 +257,10 @@ export class StandaloneIdeas {
       this.markdownHelpOpen = event.currentTarget.open;
     };
     this.updateControls();
+    this.mountEditor(draft);
+  }
+  async mountEditor(draft) {
+    const generation = this.renderGeneration;
     const mount = $("#ideaEditorMount");
     mount.innerHTML = '<div class="list-message" role="status">正在读取编辑器…</div>';
     let IdeaMarkdownEditor;
@@ -183,12 +276,11 @@ export class StandaloneIdeas {
     if (generation !== this.renderGeneration || this.current !== draft || !mount.isConnected) return;
     mount.replaceChildren();
     this.editor = new IdeaMarkdownEditor(mount, {
-      markdown: draft.note, state: draft.editorState, baseline: item.note || "", disabled: draft.deleting,
+      markdown: draft.note, state: draft.editorState, baseline: draft.item.note || "", disabled: draft.deleting,
       onChange: (note, state) => {
         draft.note = note;
         draft.editorState = state;
-        draft.error = [...note].length > 5000 ? "正文最多 5000 个字符（含 Markdown 标记）。" : "";
-        this.updateControls();
+        this.edited(draft);
       },
       onLimit: () => {
         draft.error = "正文最多 5000 个字符（含 Markdown 标记），此次输入未添加。";
@@ -203,60 +295,133 @@ export class StandaloneIdeas {
     this.editor.destroy();
     this.editor = null;
   }
-  async save() {
-    const draft = this.current;
-    if (!draft || this.editor?.view.composing || draft.saving || draft.deleting || !draft.note.trim() || [...draft.note].length > 5000 || !this.changed(draft)) return;
-    const sent = { title: draft.title, note: draft.note };
+  async save(draft = this.current) {
+    if (!this.pending.has(draft) || draft.deleting || draft.confirming || draft.composing || draft.blocked) return;
+    if (draft.saving) {
+      draft.flushNext = true;
+      return;
+    }
+    if (this.current === draft && this.editor?.view.composing) {
+      this.schedule(draft, 100);
+      return;
+    }
+    clearTimeout(draft.timer);
+    if (!navigator.onLine) {
+      this.checkpoint();
+      if (!draft.item.standalone_id) this.onDraftChange(draft.item.idea_id);
+      if (this.current === draft) this.updateControls();
+      return;
+    }
     const oldKey = draft.item.idea_id;
     const id = draft.item.standalone_id;
+    const snapshot = { title: draft.title, note: draft.note };
+    const sent = id ? {} : draft.unconfirmed || snapshot;
+    if (id) {
+      for (const key of ["title", "note"]) {
+        if (snapshot[key].trim() !== (draft.item[key] || "").trim() || Object.hasOwn(draft.unconfirmed || {}, key))
+          sent[key] = snapshot[key];
+      }
+      if (sent.note !== undefined && !sent.note.trim()) sent.title = snapshot.title;
+    }
+    if (sent.note && [...sent.note.trim()].length > 5000) {
+      draft.error = "正文最多 5000 个字符（含 Markdown 标记）。";
+      draft.blocked = true;
+      this.checkpoint();
+      if (this.current === draft) this.updateControls();
+      return;
+    }
+    draft.unconfirmed = sent;
+    draft.deadline = null;
     draft.saving = true;
     draft.error = "";
-    this.updateControls();
+    this.checkpoint();
+    if (this.current === draft) this.updateControls();
     try {
-      const result = await api(`/api/standalone-ideas${id ? `/${id}` : ""}`, { method: id ? "PATCH" : "POST", body: sent });
+      const result = await api(`/api/standalone-ideas${id ? `/${id}` : ""}`, {
+        method: id ? "PATCH" : "POST", keepalive: true,
+        body: id ? sent : { ...sent, request_id: oldKey.slice(draftPrefix.length) },
+      });
+      draft.unconfirmed = null;
+      draft.retryDelay = 0;
+      const reloadNote = draft.note === (sent.note ?? snapshot.note) && draft.note.trim() !== result.idea.note.trim();
+      if (reloadNote) {
+        if (this.current === draft) this.releaseEditor();
+        draft.editorState = null;
+        draft.note = result.idea.note;
+      }
+      if (draft.title === (sent.title ?? snapshot.title) && draft.title.trim() !== result.idea.title.trim()) {
+        draft.title = result.idea.title;
+        if (this.current === draft) $("#ideaTitle").value = draft.title;
+      }
       Object.assign(draft.item, result.idea);
-      // A response acknowledges only the text sent, never newer input.
-      if (draft.title === sent.title) draft.title = result.idea.title;
-      if (draft.note === sent.note) draft.note = result.idea.note;
       if (oldKey !== result.idea.idea_id) {
         this.drafts.delete(oldKey);
         this.drafts.set(result.idea.idea_id, draft);
       }
       this.onSaved(draft.item, oldKey);
       if (this.current === draft) {
-        const title = $("#ideaTitle");
-        if (title && title.value === sent.title) title.value = draft.title;
-        this.editor?.setBaseline(result.idea.note);
+        if (reloadNote) this.mountEditor(draft);
+        else if (this.editor && this.editor.baseline !== result.idea.note) this.editor.setBaseline(result.idea.note);
         $(".standalone-updated", this.element).textContent = `更新于 ${result.idea.updated_at}`;
+        $(".standalone-meta time", this.element).textContent = result.idea.created_at.slice(0, 10);
       }
-      toast("想法已保存");
     } catch (error) {
       draft.error = errorText(error);
+      draft.blocked = error.httpStatus >= 400 && error.httpStatus < 500 && ![408, 429].includes(error.httpStatus);
+      if (!draft.blocked) draft.retryDelay = Math.min((draft.retryDelay || 1000) * 2, 30000);
+      else draft.unconfirmed = null;
+      if (!id) this.onDraftChange(oldKey);
     } finally {
       draft.saving = false;
+      if (!draft.unconfirmed && !this.changed(draft)) {
+        this.pending.delete(draft);
+        draft.deadline = null;
+      } else this.schedule(draft, draft.retryDelay || (draft.flushNext ? 0 : undefined));
+      draft.flushNext = false;
+      this.checkpoint();
       if (this.current === draft) this.updateControls();
     }
   }
   async remove() {
     const draft = this.current;
-    if (!draft?.item.standalone_id || draft.saving || draft.deleting) return;
-    const id = draft.item.standalone_id;
-    const stamp = JSON.stringify([draft.title, draft.note, draft.item.updated_at]);
-    if (!await confirmAction({ title: "删除独立想法", trigger: "#deleteIdeaBtn", message: `删除「${standaloneTitle(draft.item)}」？此操作会移除这条独立想法及其正文。`, action: "删除想法" })) return;
-    if (this.current !== draft || draft.item.standalone_id !== id || draft.saving || draft.deleting || stamp !== JSON.stringify([draft.title, draft.note, draft.item.updated_at])) return toast("想法已变化，请重新操作");
+    if (!draft || draft.saving || draft.deleting || draft.confirming) return;
+    const { item } = draft;
+    const historical = item.idea_type === "trend_note";
+    const id = historical ? item.trend_note_id : item.standalone_id;
+    if (!id) return;
+    const label = historical ? "板块想法" : "独立想法";
+    const revision = () => JSON.stringify([draft.item.idea_id, draft.item.updated_at, draft.title, draft.note]);
+    const stamp = revision();
+    draft.confirming = true;
+    clearTimeout(draft.timer);
+    const confirmed = await confirmAction({ title: `删除${label}`, trigger: "#deleteIdeaBtn", message: `删除「${standaloneTitle(draft)}」？此操作会移除这条${label}及其正文。`, action: "删除想法" });
+    draft.confirming = false;
+    if (!confirmed || this.current !== draft || stamp !== revision()) {
+      if (this.pending.has(draft)) this.schedule(draft);
+      if (confirmed) toast("想法已变化，请重新操作");
+      return;
+    }
     draft.deleting = true;
     draft.error = "";
+    if (historical) this.drafts.set(item.idea_id, draft);
     this.render();
+    let deleteError;
     try {
-      await api(`/api/standalone-ideas/${id}`, { method: "DELETE" });
-      this.drafts.delete(draft.item.idea_id);
-      this.onDeleted(draft.item);
-      toast("想法已删除");
+      await api(historical ? `/api/ideas/trend/${id}` : `/api/standalone-ideas/${id}`, { method: "DELETE" });
     } catch (error) {
-      draft.error = errorText(error);
-    } finally {
-      draft.deleting = false;
-      if (this.current === draft) this.render();
+      if ((error.code || error.message) !== "idea_not_found") deleteError = error;
     }
+    draft.deleting = false;
+    if (historical || !deleteError) this.drafts.delete(item.idea_id);
+    if (deleteError) {
+      draft.error = errorText(deleteError);
+      if (this.pending.has(draft)) this.schedule(draft);
+      if (this.current === draft) this.render();
+      return;
+    }
+    this.pending.delete(draft);
+    this.checkpoint();
+    this.onDeleted(item);
+    toast("想法已删除");
   }
 }

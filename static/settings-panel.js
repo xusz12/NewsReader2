@@ -71,6 +71,7 @@ export class SettingsPanel {
       (id, target) => this.selectSection(id, {target}), tab => personalAssistant.openSettings(tab));
     const previous = storage("newsreader_settings_section", "");
     this.section = Object.hasOwn(settingsItems, previous) ? previous : settingsPages.application.first;
+    this.directorySection = this.section;
     this.savingSections = new Set();
     const main = $("#detailPanelSettings .settings-main");
     main.addEventListener("scroll", () => {
@@ -195,7 +196,8 @@ export class SettingsPanel {
     $("#leftNavSettingsBtn").setAttribute("aria-current", "page");
     this.onViewChange?.();
     if (this.saved && this.renderedSettings !== this.saved) this.render();
-    this.selectSection(section ?? this.section, {reveal: Boolean(section)});
+    const previous = singlePane.matches ? this.directorySection : this.section;
+    this.selectSection(section ?? previous, {reveal: Boolean(section)});
     if (!section || this.jumpTarget) {
       $(section ? "#settingsDetailTitle" : "#settingsListTitle").focus({preventScroll:true});
     }
@@ -331,10 +333,13 @@ export class SettingsPanel {
     const item = settingsItems[section];
     if (!item) return;
     const previousPage = this.page;
-    if (position) this.navigationRevision++;
+    if (position) {
+      this.navigationRevision++;
+      this.directorySection = section;
+      persist("newsreader_settings_section", section);
+    }
     if (section !== this.section) this.selects.close(false);
     this.section = section;
-    persist("newsreader_settings_section", section);
     if (section === "help") {
       if (!$("#settingsHelp")) $("#settingsContent").insertAdjacentHTML("beforeend", this.helpHTML());
       loadReportPolicyHelp();
@@ -401,7 +406,8 @@ export class SettingsPanel {
   }
   followScroll() {
     const main = $("#detailPanelSettings .settings-main");
-    if (!this.open || this.page === "help" || this.jumpTarget || Math.abs(main.scrollTop - this.anchorScroll) < 2 || !main.clientHeight) return;
+    if (!this.open || main.closest("[inert]") || this.page === "help" || this.jumpTarget ||
+        Math.abs(main.scrollTop - this.anchorScroll) < 2 || !main.clientHeight) return;
     this.anchorScroll = main.scrollTop;
     const bounds = main.getBoundingClientRect();
     const atBottom = main.scrollTop > 0 && Math.ceil(main.scrollTop + main.clientHeight) >= main.scrollHeight;
@@ -421,6 +427,10 @@ export class SettingsPanel {
   showCategories(focus = true) {
     this.selects.close(false);
     $("#feedView").classList.remove("settings-detail-active");
+    if (singlePane.matches && this.directorySection !== this.section) {
+      this.section = this.directorySection;
+      this.directory.show(settingsItems[this.section]);
+    }
     this.schedules.sync();
     this.syncAccessAddress();
     this.onViewChange?.();

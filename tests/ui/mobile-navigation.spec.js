@@ -130,8 +130,8 @@ async function openReader(page) {
   await expect(page.locator('#detailPanelFeed')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
 }
 
-async function swipe(page, { x = 20, dx = 110, dy = 4, cancel = false, multi = false, finish = true, replaceTarget = false, target = '#detailScrollArea' } = {}) {
-  return page.evaluate(({ x, dx, dy, cancel, multi, finish, replaceTarget, target }) => {
+async function swipe(page, { x = 20, dx = 110, dy = 4, releaseDx = dx, cancel = false, multi = false, finish = true, replaceTarget = false, target = '#detailScrollArea' } = {}) {
+  return page.evaluate(({ x, dx, dy, releaseDx, cancel, multi, finish, replaceTarget, target }) => {
     const element = document.querySelector(target);
     const touch = (clientX, clientY, identifier = 1) => ({ identifier, target: element, clientX, clientY });
     const dispatch = (type, touches, changedTouches) => {
@@ -146,9 +146,9 @@ async function swipe(page, { x = 20, dx = 110, dy = 4, cancel = false, multi = f
     dispatch('touchstart', [start], [start]);
     if (replaceTarget) element.replaceWith(element.cloneNode(true));
     const consumed = dispatch('touchmove', multi ? [end, touch(x + 20, 230, 2)] : [end], [end]);
-    if (finish) dispatch(cancel ? 'touchcancel' : 'touchend', [], [end]);
+    if (finish) dispatch(cancel ? 'touchcancel' : 'touchend', [], [touch(x + releaseDx, 220 + dy)]);
     return consumed;
-  }, { x, dx, dy, cancel, multi, finish, replaceTarget, target });
+  }, { x, dx, dy, releaseDx, cancel, multi, finish, replaceTarget, target });
 }
 
 test('edge swipe returns to the news list without resetting its scroll position', async ({ page }) => {
@@ -165,6 +165,52 @@ test('edge swipe returns to the news list without resetting its scroll position'
   expect(await list.evaluate(node => node.scrollTop)).toBe(scroll);
   await expect(page.locator('#mobileReaderBackBtn')).toBeHidden();
   await expect(page.locator('#openNavBtn')).toBeVisible();
+});
+
+test('左缘返回使用抬手位置处理快速滑动和折返', async ({page}) => {
+  await openReader(page);
+  await swipe(page, {dx:110, releaseDx:45});
+  await expect(page.locator('#mobileReaderBackBtn')).toBeVisible();
+  await swipe(page, {dx:45, releaseDx:110});
+  await expect(page.locator('#mobileReaderBackBtn')).toBeHidden();
+});
+
+test('手机左缘按钮上斜起右划可返回，轻点和纵向滚动各自生效', async ({page, browserName}) => {
+  test.skip(browserName !== 'chromium', '使用 Chromium 的原生触摸输入');
+  await openReader(page);
+  const session = await page.context().newCDPSession(page);
+  const drag = async points => {
+    for (const [index, [x, y]] of points.entries()) {
+      await session.send('Input.dispatchTouchEvent', {type:index ? 'touchMove' : 'touchStart', touchPoints:[{x,y}]});
+    }
+    await session.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+  };
+  let retries = 0;
+  await page.route('**/api/news/*/detail/retry', route => {
+    retries++;
+    return route.fulfill({json:{ok:true}});
+  });
+  const button = page.locator('#fetchArticleBtn');
+  const box = await button.boundingBox();
+  const x = box.x + 4, y = box.y + box.height / 2;
+  expect(x).toBeLessThanOrEqual(40);
+  await drag([[x,y], [x+18,y+19], [x+72,y+28], [x+127,y+30]]);
+  await expect(page.locator('#mobileReaderBackBtn')).toBeHidden();
+  expect(retries).toBe(0);
+  await openReader(page);
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/detail?view=reader')),
+    button.tap({position:{x:4, y:box.height / 2}}),
+  ]);
+  await expect.poll(() => retries).toBe(1);
+  await expect(page.locator('#articleBodyContent')).toBeVisible();
+  await expect(button).toBeEnabled();
+  const refreshed = await button.boundingBox(), left = refreshed.x + 4, middle = refreshed.y + refreshed.height / 2;
+  const scroll = page.locator('#detailScrollArea');
+  const before = await scroll.evaluate(node => node.scrollTop);
+  await drag([[left,middle], [left+3,middle-25], [left+5,middle-65], [left+9,middle-120]]);
+  await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBeGreaterThan(before);
+  await expect(page.locator('#mobileReaderBackBtn')).toBeVisible();
 });
 
 test('手机助手左缘右划从设置回到对话，再收起并保留文章和草稿', async ({page}) => {
@@ -280,8 +326,9 @@ test('idea detail supports edge return while editing gestures preserve the draft
   expect(await swipe(page, { target: '#ideaDetailBody .standalone-meta' })).toBe(true);
   await expect(page.locator('#detailPanelIdeas')).toBeHidden();
   await expect(page.locator('#ideasCardList')).toBeVisible();
-  await page.locator('#newIdeaBtn').click();
+  await page.locator('#ideasCardList .news-card').filter({hasText:'返回后保留想法草稿'}).click();
   await expect(page.locator('#ideaNote')).toHaveText('返回后保留想法草稿');
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
 });
 
 test('the underlying list does not auto-mark news read until the reader is closed', async ({ page, request }) => {
@@ -318,6 +365,7 @@ test('every settings subpage swipes back to its category and preserves the origi
     await expect(page.locator('#detailPanelSettings')).toHaveJSProperty('inert', true);
     await expect(page.locator('#feedColSettings')).toHaveJSProperty('inert', false);
     await expect(category).toBeFocused();
+    await expect(category).toHaveAttribute('aria-current', 'true');
     expect(await list.evaluate(node => node.scrollTop)).toBe(scroll);
     await expect(page.locator('#feedView')).toHaveClass(/settings-active/);
     await expect(page.locator('#detailPanelFeed')).toBeHidden();

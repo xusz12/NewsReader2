@@ -73,8 +73,6 @@ class Workbench:
             apply_schema(conn, db.schema_path)
             news_collection.initialize(conn)
             collection_environment.initialize(conn)
-            if "title" not in {row[1] for row in conn.execute("PRAGMA table_info(standalone_ideas)")}:
-                conn.execute("ALTER TABLE standalone_ideas ADD COLUMN title TEXT NOT NULL DEFAULT ''")
             highlights.migrate_article_highlights_schema(conn)
             news_classification.enqueue(conn)
             topic_tracking.enqueue_checks(conn)

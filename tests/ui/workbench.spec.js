@@ -252,13 +252,11 @@ test("independent ideas create, edit, search and delete", async ({ page }) => {
   await page.locator("#navNotesBtn").click();
   await page.locator("#newIdeaBtn").click();
   await page.locator("#ideaNote").fill("独立测试想法：记录跨日变化");
-  await page.locator("#saveIdeaBtn").click();
   await expect(page.locator("#ideasCardList")).toContainText("独立测试想法");
   await page.locator("#ideasSearchInput").fill("独立测试想法");
   await expect(page.locator("#ideasCardList .news-card")).toHaveCount(1);
   await page.locator("#ideasCardList .news-card").click();
   await page.locator("#ideaNote").fill("独立测试想法：补充核心证据");
-  await page.locator("#saveIdeaBtn").click();
   await expect(page.locator("#ideasCardList")).toContainText("补充核心证据");
   await page.locator("#deleteIdeaBtn").click();
   await answerConfirm(page);

@@ -1,4 +1,4 @@
-import { $, api, escapeHTML as e, errorText, icon, markdown, quoteSourceLabel, mobileViewport, resizeAgentInput } from "./ui.js";
+import { $, api, escapeHTML as e, errorText, icon, markdown, quoteSourceLabel, mobileViewport, requestId, resizeAgentInput } from "./ui.js";
 import { keyboard, displayKey } from "./keyboard-shortcuts.js";
 import { replyIsVisible } from "./agent-notifications.js?v=browser-push-1";
 import { PersonalAssistantSettings } from "./personal-assistant-settings.js";
@@ -9,10 +9,6 @@ const phaseLabels = {
   compacting:"正在整理上下文", searching:"正在搜索网页…", fetching:"正在抓取来源网页…",
   tool:"正在查阅新闻库与记忆…", writing:"正在回复…",
 };
-// Local NR may be opened over HTTP on a private network, where randomUUID is
-// absent even though getRandomValues remains available.
-const requestId = () => crypto.randomUUID?.() || "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c =>
-  (Number(c) ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> Number(c) / 4).toString(16));
 
 export class PersonalAssistant {
   constructor({onLayoutChange, selects}) {
@@ -401,7 +397,7 @@ export class PersonalAssistant {
         {id:"pending-assistant-"+queued.request_id,role:"assistant",status:"queued",pending:true});
     }
     if (!messages.length) {
-      host.innerHTML=`<p class="agent-empty-caption">我是${e(this.profile?.name || "个人助手")}。可以直接提问，也可以从新闻或报告递入引文。</p>`;
+      host.innerHTML=`<p class="agent-empty-caption">我是${e(this.profile?.name || "个人助手")}。可以直接提问，也可以从新闻、报告或想法递入引文。</p>`;
       this.lastMessageObserver.disconnect();
       this.scheduleMessageView();
       return;

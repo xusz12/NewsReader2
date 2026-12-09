@@ -1,5 +1,6 @@
 DELETE /api/agent/sessions api_agent_sessions_clear_all
 DELETE /api/browser-push/device browser_push_device
+DELETE /api/ideas/trend/<int:idea_id> api_standalone_idea_delete
 DELETE /api/news/<item_id>/agent/session api_agent_session_clear
 DELETE /api/news/<item_id>/highlights/<int:highlight_id> api_news_highlight_delete
 DELETE /api/news/<item_id>/notes/<note_id> api_article_note_entries

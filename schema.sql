@@ -303,7 +303,8 @@ CREATE TABLE IF NOT EXISTS standalone_ideas (
   title TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  request_id TEXT
 );
 
 -- ── 复盘功能 (v2.1.0) ──

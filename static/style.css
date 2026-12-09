@@ -3025,7 +3025,7 @@ button:disabled {
 .markdown-example code { color: var(--fg); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .standalone-markdown-help .markdown-help-tip { margin-bottom: 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-#detailPanelIdeas .detail-toolbar-right { flex-wrap: wrap; }
+#detailPanelIdeas .detail-toolbar-right { flex-wrap: wrap; margin-inline-start: auto; }
 #detailPanelIdeas .detail-toolbar { flex-wrap: wrap; gap: var(--space-2); height: auto; min-height: 46px; }
 #detailPanelIdeas .cache-time { display: inline; }
 @media (max-width: 920px) {
