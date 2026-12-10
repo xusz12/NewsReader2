@@ -81,7 +81,7 @@ def test_feed_keys_survive_legacy_migration_and_external_writes(tmp_path):
         raw.commit()
         apply_schema(raw, schema)
         apply_schema(raw, schema)
-        assert raw.execute("SELECT * FROM item_feed_keys").fetchall() == [("old", 1, "bloomberg/tech")]
+        assert raw.execute("SELECT * FROM item_feed_keys").fetchall() == [("old", 1, "bloomberg/tech", "bloomberg")]
         raw.execute(insert, ("new", "https://www.bloomberg.com/news/articles/sample"))
         raw.commit()
         with sqlite3.connect(path) as reader:

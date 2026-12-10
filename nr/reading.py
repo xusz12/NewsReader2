@@ -70,21 +70,10 @@ def build_source_filter_clause(source_filter: str) -> tuple[str, list[str]]:
     sf = (source_filter or "all").strip().lower()
     if sf in ("", "all"):
         return "", []
-    if sf == "x":
-        return "(items.source_type='twitter' OR lower(items.url) LIKE 'https://x.com/%' OR lower(items.url) LIKE 'https://www.x.com/%' OR lower(items.url) LIKE 'https://twitter.com/%' OR lower(items.url) LIKE 'https://www.twitter.com/%')", []
-    if sf == "reuters":
-        return "(lower(items.url) LIKE 'https://reuters.com/%' OR lower(items.url) LIKE 'https://www.reuters.com/%')", []
-    if sf == "bloomberg":
-        return "(lower(items.url) LIKE 'https://bloomberg.com/%' OR lower(items.url) LIKE 'https://www.bloomberg.com/%')", []
-    if sf == "techcrunch":
-        return "(lower(items.url) LIKE 'https://techcrunch.com/%' OR lower(items.url) LIKE 'https://www.techcrunch.com/%')", []
-    if sf == "ars":
-        return "(lower(items.url) LIKE 'https://arstechnica.com/%' OR lower(items.url) LIKE 'https://www.arstechnica.com/%')", []
-    if sf.startswith("host:"):
-        host = sf[5:]
-        if host:
-            return "(lower(items.url) LIKE ? OR lower(items.url) LIKE ?)", [f"https://{host}/%", f"https://www.{host}/%"]
-    return "", []
+    return """items.id IN (
+        SELECT item_id FROM item_feed_keys WHERE source_key=? UNION ALL
+        SELECT k.item_id FROM item_feed_keys k JOIN items i ON i.id=k.item_id
+        WHERE k.source_key IS NULL AND news_source_key(i.url,i.source_type,i.source)=?)""", [sf, sf]
 
 
 READ_LATER_PENDING_SQL = "st.read_later_at IS NOT NULL"
@@ -204,13 +193,9 @@ def search_query_parts(params, *, collection, read_filter, category):
     if collection is None:
         filter_sql += " AND " + visible_news_sql()
     else:
-        source = (params.get("source_filter") or "all").strip().lower()
-        predicates, feed_args = _build_news_where_clause("", read_filter, collection, "all")
+        predicates, feed_args = _build_news_where_clause("", read_filter, collection, params.get("source_filter") or "all")
         filter_sql += " AND " + predicates.removeprefix("WHERE ")
         args.extend(feed_args)
-        if source and source != "all":
-            filter_sql += " AND news_source_key(items.url, items.source_type, items.source)=?"
-            args.append(source)
         if str(params.get("has_note")) == "1":
             filter_sql += " AND EXISTS (SELECT 1 FROM article_notes n WHERE n.url=items.url)"
     return news_query.filter_joins(collection, search=True), where_sql + filter_sql, [like] * 9 + args

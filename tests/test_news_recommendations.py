@@ -102,7 +102,64 @@ def test_settings_queue_versions_and_frozen_history(api):
         assert client.put("/api/settings", json={"recommendations":{"enabled":False}}).status_code == 200
         assert not recommendations.finish(conn, restarted, ANSWER, None)
         assert not recommendations.has_work(conn, 1e12)
-        assert conn.execute("SELECT COUNT(*) FROM item_recommendations").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM item_recommendations").fetchone()[0] == 35
+        assert list(map(tuple, conn.execute("SELECT * FROM item_recommendations WHERE item_id IN ('n01','n03') ORDER BY item_id"))) == frozen
+
+
+def test_pause_reuses_finished_results_and_freezes_items_read_while_paused(api):
+    module, client = api
+    enable(client)
+    with closing(module.runtime.db.connect()) as conn:
+        def result(item_id):
+            return dict(conn.execute("SELECT * FROM item_recommendations WHERE item_id=?", (item_id,)).fetchone())
+
+        for item_id, score in (("n00", .8), ("n01", .2), ("n02", .9)):
+            job = recommendations.claim(conn, item_id)
+            assert recommendations.finish(conn, job, {**ANSWER, "noul": score}, None)
+        saved = {item_id: result(item_id) for item_id in ("n00", "n01", "n02")}
+        in_flight = recommendations.claim(conn, "n03")
+        assert client.put("/api/settings", json={"recommendations": {"enabled": False}}).status_code == 200
+        assert not recommendations.has_work(conn, 1e12)
+        assert not recommendations.finish(conn, in_flight, ANSWER, None)
+        assert not client.get("/api/news?recommended=1").json["total"]
+        insert(conn, "arrived-while-paused")
+        with conn:
+            assert recommendations.enqueue(conn, ["arrived-while-paused"]) == 0
+        client.post("/api/news/mark-read-by-ids", json={"source": "feed_scroll", "item_ids": ["n02"]})
+        module.ensure_db()
+        assert client.put("/api/settings", json={"recommendations": {"enabled": True}}).status_code == 200
+        assert not recommendations.finish(conn, in_flight, ANSWER, None)
+        assert {item_id: result(item_id) for item_id in saved} == saved
+        assert client.get("/api/news?recommended=1").json["total"] == 1
+        assert result("arrived-while-paused")["status"] == "pending"
+        assert recommendations.claim(conn, "n00") is None
+        assert recommendations.claim(conn, "n01") is None
+        assert recommendations.claim(conn, "n03")["attempts"] == 1
+        assert client.put("/api/settings", json={"recommendations": {"enabled": False}}).status_code == 200
+        assert client.put("/api/recommendations/pinned", json={"interests": ["核电"], "exclusions": []}).status_code == 200
+        assert client.put("/api/settings", json={"recommendations": {"enabled": True}}).status_code == 200
+        assert result("n00")["status"] == result("n01")["status"] == "pending"
+        assert result("n02") == saved["n02"]
+
+
+def test_claim_cleans_exhausted_leases_then_takes_latest_eligible_news(api):
+    module, client = api
+    enable(client)
+    with closing(module.runtime.db.connect()) as conn:
+        with conn:
+            conn.execute("""UPDATE item_recommendations SET status='running',attempts=?,lease_token=item_id,
+                lease_until=0 WHERE item_id IN ('n00','n01','n02','n03')""", (classification.MAX_ATTEMPTS,))
+            conn.execute("UPDATE item_recommendations SET lease_until=1e12 WHERE item_id='n03'")
+            conn.execute("UPDATE items SET published_at='2030' WHERE id IN ('n05','n06','n07')")
+        client.post("/api/news/mark-read-by-ids", json={"source": "feed_scroll", "item_ids": ["n02", "n07"]})
+        assert recommendations.claim(conn)["item_id"] == "n06"
+        expired = conn.execute("""SELECT item_id,lease_token,last_error FROM item_recommendations
+            WHERE status='failed' ORDER BY item_id""")
+        assert list(map(tuple, expired)) == [("n00", None, "interrupted"), ("n01", None, "interrupted")]
+        assert [tuple(row) for row in conn.execute("""SELECT item_id,lease_token FROM item_recommendations
+            WHERE item_id IN ('n02','n03') AND status='running' ORDER BY item_id""")] == [("n02","n02"), ("n03","n03")]
+        assert recommendations.claim(conn, "n04")["item_id"] == "n04"
+        assert recommendations.claim(conn)["item_id"] == "n05"
 
 
 @pytest.mark.parametrize("provider", decision_protocol.PROVIDERS)

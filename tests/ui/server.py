@@ -273,12 +273,15 @@ def recommendation_results():
 
 @module.app.post('/__test/reset-reading')
 def reset_reading():
-    ids = (flask.request.get_json(silent=True) or {}).get('item_ids')
+    body = flask.request.get_json(silent=True) or {}
+    ids = body.get('item_ids')
     with module.runtime.db.connect() as conn:
         if ids is None:
-            conn.execute("UPDATE item_state SET read_at=NULL")
+            conn.execute("UPDATE item_state SET read_at=NULL,read_source=NULL")
         else:
-            conn.executemany("UPDATE item_state SET read_at=NULL WHERE item_id=?", [(item_id,) for item_id in ids])
+            conn.executemany("UPDATE item_state SET read_at=NULL,read_source=NULL WHERE item_id=?", [(item_id,) for item_id in ids])
+        if body.get('reset_recommendations'):
+            conn.execute("DELETE FROM item_recommendations")
     return {"ok": True}
 
 @module.app.post('/__test/summary-mode')

@@ -10,16 +10,17 @@ async function configure(request, enabled, rules) {
   expect(result.ok()).toBe(true);
 }
 
-test.beforeEach(async ({page,request}) => {
-  await request.post('/__test/reset-reading');
+async function resetRecommendations(request) {
+  await request.post('/__test/reset-reading', {data:{reset_recommendations:true}});
   await configure(request, false, empty);
+}
+
+test.beforeEach(async ({page,request}) => {
+  await resetRecommendations(request);
   await page.clock.install();
 });
 
-test.afterEach(async ({request}) => {
-  await request.post('/__test/reset-reading');
-  await configure(request, false, empty);
-});
+test.afterEach(async ({request}) => resetRecommendations(request));
 
 for (const width of [1440, 921, 920, 390]) {
   test(`recommendation navigation and category styles at ${width}px`, async ({browser,request}) => {
@@ -73,7 +74,8 @@ for (const width of [1440, 921, 920, 390]) {
   });
 }
 
-test('editing fixed interests, cancellation, empty-state link and disabling recommendations',async ({page,request}) => {
+for (const width of [1440, 390]) test(`editing fixed interests, cancellation, empty-state link and disabling recommendations at ${width}px`,async ({page,request}) => {
+  await page.setViewportSize({width,height:880});
   await page.goto('/');
   await expect(page.locator(chip)).toBeHidden();
   await openSettings(page);
@@ -81,6 +83,7 @@ test('editing fixed interests, cancellation, empty-state link and disabling reco
   const toggle = page.locator('[name="recommendations.enabled"]');
   const interests = page.locator('[name="recommendation_pinned.interests"]');
   const exclusions = page.locator('[name="recommendation_pinned.exclusions"]');
+  const returnToFeed = page.locator(width <= 920 ? '#mobNavFeed' : '#closeSettingsBtn');
   await toggle.check();
   await interests.fill('临时关注');
   await exclusions.fill('临时排除');
@@ -90,7 +93,7 @@ test('editing fixed interests, cancellation, empty-state link and disabling reco
   await toggle.check();
   await page.locator('#settingsSaveBtn').click();
   await expect(page.locator('#settingsDraftStatus')).toBeEmpty();
-  await page.locator('#closeSettingsBtn').click();
+  await returnToFeed.click();
   await page.locator(chip).click();
   await page.locator('#openRecommendationSettings').click();
   await expect(page.locator('#settingsCategory-recommendations')).toHaveAttribute('aria-current','true');
@@ -103,9 +106,49 @@ test('editing fixed interests, cancellation, empty-state link and disabling reco
   await toggle.uncheck();
   await page.locator('#settingsSaveBtn').click();
   await expect(page.locator('#settingsDraftStatus')).toBeEmpty();
-  await page.locator('#closeSettingsBtn').click();
+  await returnToFeed.click();
   await expect(page.locator(chip)).toBeHidden();
   await expect(page.locator('[data-category="all"]')).toHaveAttribute('aria-pressed','true');
+});
+
+for (const width of [1440, 390]) test(`a paused recommendation queue can be retried with inline errors and one pending request at ${width}px`,async ({page,request}) => {
+  await page.setViewportSize({width,height:880});
+  await configure(request,true,pinned);
+  let attempts = 0, error = 'http_401', release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const errors = [];
+  page.on('pageerror',failure => errors.push(failure.message));
+  await page.route('**/api/recommendations/progress',route => route.fulfill({
+    json:{ok:true,pending:1,running:0,done:0,failed:0,blocked_error:error},
+  }));
+  await page.route('**/api/recommendations/retry',async route => {
+    attempts += 1;
+    if (attempts === 1) {
+      await gate;
+      return route.fulfill({status:503,json:{ok:false,error:'insufficient_quota'}});
+    }
+    error = null;
+    return route.fulfill({json:{ok:true,retried:1}});
+  });
+  await page.goto('/');
+  await openSettings(page);
+  await openSettingsItem(page,'recommendations');
+  const message = page.locator('#recommendationQueueError');
+  const button = page.getByRole('button',{name:'恢复推荐评估'});
+  await expect(message).toContainText('判断服务已暂停');
+  await button.click();
+  await expect(button).toBeDisabled();
+  await expect(button).toHaveAttribute('aria-busy','true');
+  await button.dispatchEvent('click');
+  await expect.poll(() => attempts).toBe(1);
+  release();
+  await expect(message).toContainText('额度');
+  await expect(button).toBeEnabled();
+  await button.click();
+  await expect(message).toBeHidden();
+  await expect(page.locator('#recommendationRetryBtn')).toBeHidden();
+  expect(attempts).toBe(2);
+  expect(errors).toEqual([]);
 });
 
 test('scroll acknowledgements roll back and bulk confirmation freezes just recommended unread items',async ({page,request}) => {

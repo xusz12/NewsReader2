@@ -42,7 +42,7 @@ for (const width of [390,1440]) test('主动已阅读只标记正文和简讯来
   await extraSources(page,request);
   const before=await Promise.all(['ui-000','ui-001','ui-064'].map(id=>detail(request,id)));
   const counts=await nav(request), writes=[];
-  page.on('request',request=>{if(request.url().endsWith('/api/news/mark-read-by-ids')) writes.push(request.postDataJSON().item_ids);});
+  page.on('request',request=>{if(request.url().endsWith('/api/news/mark-read-by-ids')) writes.push(request.postDataJSON());});
   await page.goto('/'); await openReports(page);
   const button=page.locator('#markReportReadBtn');
   await expect(button).toBeEnabled();
@@ -61,7 +61,8 @@ for (const width of [390,1440]) test('主动已阅读只标记正文和简讯来
   await expect(page.locator('[data-report-id="report-evening"] [data-report-read-badge]')).not.toHaveAttribute('hidden');
   await expect(page.locator('[data-report-id="report-noon"] [data-report-read-badge]')).toBeHidden();
   expect(writes).toHaveLength(1);
-  expect(writes[0].sort()).toEqual(['ui-000','ui-064']);
+  expect(writes[0].item_ids.sort()).toEqual(['ui-000','ui-064']);
+  expect(writes[0].source).toBe('report_read');
   const after=await Promise.all(['ui-000','ui-001','ui-064'].map(id=>detail(request,id)));
   for (let i=0;i<after.length;i++) {
     expect(after[i].read_at).toBeTruthy();

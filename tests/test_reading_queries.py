@@ -4,7 +4,7 @@ import feed_sources
 import sqlite3
 from contextlib import closing
 
-from nr import configuration
+from nr import configuration, reading
 from urllib.parse import urlencode
 
 import pytest
@@ -313,3 +313,63 @@ def test_search_preview_respects_legacy_source_names_and_hidden_feed_sources(api
         params = {"q": "分类共同测试词", "source_filter": source, "read_filter": "unread"}
         assert client.get("/api/search", query_string={**params, "feed_filters": "1"}).json["total"] == expected
         assert client.post("/api/news/mark-all-read", json={**params, "preview": True}).json["total"] == expected
+
+
+def test_recommendation_source_and_preview_stay_scoped_across_reads_and_rule_changes(api):
+    module, client = api
+    settings = {"recommendations": {"enabled": True},
+                "recommendation_pinned": {"interests": ["市场"], "exclusions": []}}
+    assert client.put("/api/settings", json=settings).status_code == 200
+    with closing(module.runtime.db.connect()) as conn, conn:
+        conn.execute("UPDATE items SET url='',source='历史通讯 · 国内' WHERE id IN ('n01','n02','n03')")
+        conn.execute("UPDATE item_recommendations SET status='done',recommended=1 WHERE item_id BETWEEN 'n00' AND 'n02'")
+    scope = {"recommended": "1", "read_filter": "unread", "source_filter": "name:历史通讯"}
+    endpoint = "/api/news/mark-all-read"
+    for path, extra in (("news", {}), ("search", {"q":"分类共同测试词", "feed_filters":"1"})):
+        page = client.get("/api/" + path, query_string={**scope, **extra, "include_facets":1}).json
+        assert page["recommended_count"] == page["total"] == 2
+        assert {row["id"] for row in page["items"]} == {"n01", "n02"}
+    preview = client.post(endpoint, json={**scope, "preview":True}).json
+    ordinary = client.post(endpoint, json={"read_filter":"unread", "preview":True}).json
+    assert preview["total"] == 2 and ordinary["total"] == 36
+    assert client.post(endpoint, json={"preview_id":ordinary["preview_id"], "recommended":"1"}).status_code == 409
+    assert client.post("/api/news/mark-read-by-ids", json={"item_ids":["n01"], "source":"feed_scroll"}).status_code == 200
+    with closing(module.runtime.db.connect()) as conn, conn:
+        conn.execute("UPDATE item_state SET updated_at='first' WHERE item_id='n01'")
+        frozen = tuple(conn.execute("SELECT * FROM item_recommendations WHERE item_id='n01'").fetchone())
+    settings["recommendation_pinned"]["interests"] = ["其他进展"]
+    assert client.put("/api/settings", json=settings).status_code == 200
+    with closing(module.runtime.db.connect()) as conn, conn:
+        conn.execute("UPDATE item_recommendations SET status='done',recommended=1 WHERE item_id='n03'")
+    receipt = {"preview_id":preview["preview_id"], "recommended":"1"}
+    assert client.post(endpoint, json=receipt).json["marked"] == 1
+    assert client.post(endpoint, json=receipt).json["marked"] == 0
+    with closing(module.runtime.db.connect()) as conn:
+        assert dict(conn.execute("SELECT item_id,read_source FROM item_state WHERE read_at IS NOT NULL")) == {
+            "n01":"feed_scroll", "n02":"bulk_read"}
+        assert conn.execute("SELECT updated_at FROM item_state WHERE item_id='n01'").fetchone()[0] == "first"
+        assert tuple(conn.execute("SELECT * FROM item_recommendations WHERE item_id='n01'").fetchone()) == frozen
+
+
+def test_source_filter_uses_indexed_keys_after_upgrade_and_resolves_external_edits(api):
+    module, client = api
+    with closing(module.runtime.db.connect()) as conn, conn:
+        conn.execute("UPDATE items SET url='http://assets.reuters.com/report' WHERE id='n00'")
+        conn.execute("UPDATE items SET url='https://[invalid',source='旧通讯' WHERE id='n01'")
+        conn.execute("UPDATE items SET url='https://notreuters.com/report' WHERE id='n02'")
+        conn.execute("DROP INDEX idx_feed_keys_source_key")
+        conn.execute("ALTER TABLE item_feed_keys DROP COLUMN source_key")
+    module.ensure_db()
+    with closing(module.runtime.db.connect()) as conn:
+        stmt, args = reading.build_source_filter_clause("reuters")
+        plans = [row[-1] for row in conn.execute("EXPLAIN QUERY PLAN SELECT items.id FROM items WHERE " + stmt, args)]
+        assert any("idx_feed_keys_source_key" in detail for detail in plans)
+        conn.create_function("news_source_key", 3, None)
+        assert [row[0] for row in conn.execute("SELECT items.id FROM items WHERE " + stmt, args)] == ["n00"]
+    for source, expected in (("name:旧通讯", ["n01"]), ("host:notreuters.com", ["n02"]), ("unknown", []), ("name:未归档", [])):
+        result = client.get("/api/news", query_string={"source_filter":source}).json
+        assert [row["id"] for row in result["items"]] == expected
+    with closing(module.runtime.db.connect()) as conn, conn:
+        conn.execute("UPDATE items SET url='',source='' WHERE id='n00'")
+    page = client.get("/api/news", query_string={"source_filter":"unknown"}).json
+    assert [row["id"] for row in page["items"]] == ["n00"]

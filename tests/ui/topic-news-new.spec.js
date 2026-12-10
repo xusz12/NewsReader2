@@ -118,7 +118,8 @@ test('旧确认请求完成时保留期间到达的新新闻，并给予新的�
   });
   await openTopic(page);
   const firstSent = page.waitForRequest(r=>r.url().endsWith('/api/news/mark-read-by-ids'));
-  await page.clock.runFor(6000);await firstSent;
+  await page.clock.runFor(6000);
+  expect((await firstSent).postDataJSON().source).toBe('topic_view');
   await request.post('/__test/topic-update',{data:{news:true,item_id:'ui-002'}});
   await refresh(page);
   // Wait for the new snapshot to be rendered before releasing the old acknowledgment.

@@ -41,7 +41,8 @@ CREATE INDEX IF NOT EXISTS idx_items_source_type ON items(source_type);
 CREATE TABLE IF NOT EXISTS item_feed_keys (
   item_id TEXT PRIMARY KEY NOT NULL,
   is_video INTEGER,
-  source_subkey TEXT
+  source_subkey TEXT,
+  source_key TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_feed_keys_video ON item_feed_keys(is_video,source_subkey);
 CREATE INDEX IF NOT EXISTS idx_feed_keys_source ON item_feed_keys(source_subkey);

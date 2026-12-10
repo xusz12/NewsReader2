@@ -9,8 +9,9 @@ THRESHOLD = 0.6
 ACTIVE_VERSION = "(SELECT rule_version FROM recommendation_pinned WHERE singleton=1 AND enabled=1)"
 MATCHES = f"""EXISTS (SELECT 1 FROM item_recommendations r WHERE r.item_id=items.id
     AND r.status='done' AND r.recommended=1 AND r.rule_version={ACTIVE_VERSION} AND r.title=items.title)"""
-ELIGIBLE = f"""FROM item_recommendations r JOIN items i ON i.id=r.item_id AND i.title=r.title
-    WHERE r.rule_version={ACTIVE_VERSION} AND NOT EXISTS
+ELIGIBLE = """FROM recommendation_pinned p CROSS JOIN item_recommendations r
+    JOIN items i ON i.id=r.item_id AND i.title=r.title
+    WHERE p.singleton=1 AND p.enabled=1 AND p.rule_version IS NOT NULL AND r.rule_version=p.rule_version AND NOT EXISTS
     (SELECT 1 FROM item_state st WHERE st.item_id=r.item_id AND st.read_at IS NOT NULL)"""
 DUE = " AND ((r.status='pending' AND r.next_attempt_at<=?) OR (r.status='running' AND r.lease_until<=?))"
 
@@ -74,9 +75,11 @@ def configure(conn, enabled, preferences=None):
          enabled, version, time.time()))
     if enabled and version:
         enqueue(conn)
-    else:
-        conn.execute("""DELETE FROM item_recommendations WHERE NOT EXISTS
-            (SELECT 1 FROM item_state st WHERE st.item_id=item_recommendations.item_id AND st.read_at IS NOT NULL)""")
+    elif previous[0] and previous[1]:
+        conn.execute("""UPDATE item_recommendations SET status='pending',lease_token=NULL,lease_until=0,
+            attempts=MAX(0,attempts-1),next_attempt_at=0,updated_at=? WHERE status='running' AND NOT EXISTS
+            (SELECT 1 FROM item_state st WHERE st.item_id=item_recommendations.item_id AND st.read_at IS NOT NULL)""",
+            (time.time(),))
     return True
 
 
@@ -100,14 +103,16 @@ def enqueue(conn, item_ids=None):
         lease_token=NULL,lease_until=0,last_error=NULL""", args).rowcount
 
 
-def candidate(conn, now, item_id, columns):
+def candidate(conn, now, item_id, *, for_claim=False):
     scope = " AND r.item_id=?" if item_id is not None else ""
     args = (now, now, item_id) if item_id is not None else (now, now)
-    return conn.execute("SELECT " + columns + " " + ELIGIBLE + DUE + scope + " LIMIT 1", args).fetchone()
+    columns = "r.*" if for_claim else "1"
+    order = " ORDER BY i.published_at DESC,i.id DESC" if for_claim and item_id is None else ""
+    return conn.execute("SELECT " + columns + " " + ELIGIBLE + DUE + scope + order + " LIMIT 1", args).fetchone()
 
 
 def has_work(conn, now, item_id=None):
-    return candidate(conn, now, item_id, "1") is not None
+    return candidate(conn, now, item_id) is not None
 
 
 def claim(conn, item_id=None):
@@ -116,14 +121,13 @@ def claim(conn, item_id=None):
         return None
     with conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = candidate(conn, now, item_id, "r.*")
+        conn.execute("""UPDATE item_recommendations SET status='failed',last_error='interrupted',
+            lease_token=NULL,lease_until=0,updated_at=? WHERE item_id IN (SELECT r.item_id """ + ELIGIBLE +
+            " AND r.status='running' AND r.lease_until<=? AND r.attempts>=?)", (now, now, MAX_ATTEMPTS))
+        row = candidate(conn, now, item_id, for_claim=True)
         if not row:
             return None
         job = dict(row)
-        if job["attempts"] >= MAX_ATTEMPTS:
-            conn.execute("""UPDATE item_recommendations SET status='failed',last_error='interrupted',
-                lease_token=NULL,lease_until=0,updated_at=? WHERE item_id=?""", (now, job["item_id"]))
-            return None
         job["attempts"] += 1
         job["lease_token"] = uuid.uuid4().hex
         job["question"] = compile_rule(pinned(conn))["question"]
@@ -162,6 +166,9 @@ def progress(conn):
     return result
 
 
-def retry_failed(conn):
-    return conn.execute("UPDATE item_recommendations SET status='pending',attempts=0,last_error=NULL,next_attempt_at=0,"
-        "updated_at=? WHERE item_id IN (SELECT r.item_id " + ELIGIBLE + " AND r.status='failed')", (time.time(),)).rowcount
+def retry_failed(conn, blocked_error=None):
+    return conn.execute("""UPDATE item_recommendations SET status='pending',
+        attempts=CASE WHEN status='failed' THEN 0 ELSE attempts END,last_error=NULL,next_attempt_at=0,
+        updated_at=? WHERE item_id IN (SELECT r.item_id """ + ELIGIBLE + """
+        AND (r.status='failed' OR (r.status='pending' AND r.last_error=?)))""",
+        (time.time(), blocked_error)).rowcount

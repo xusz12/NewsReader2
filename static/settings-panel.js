@@ -1190,8 +1190,12 @@ export class SettingsPanel {
       const data = await api("/api/recommendations/progress");
       if (!host.isConnected || sequence !== this.recommendationSequence) return;
       for (const count of $$("[data-recommendation-count]", host)) count.textContent = data[count.dataset.recommendationCount];
-      $("#recommendationRetryBtn", host).hidden = !data.failed;
-      $("#recommendationQueueError", host).hidden = true;
+      const retry = $("#recommendationRetryBtn", host);
+      retry.hidden = !data.failed && !data.blocked_error;
+      retry.textContent = data.blocked_error ? "恢复推荐评估" : "重试失败项";
+      const message = $("#recommendationQueueError", host);
+      message.hidden = !data.blocked_error;
+      if (data.blocked_error) message.textContent = "判断服务已暂停。" + errorText(data.blocked_error);
     } catch (error) {
       if (!host.isConnected || sequence !== this.recommendationSequence) return;
       const message = $("#recommendationQueueError", host);
@@ -1308,7 +1312,14 @@ export class SettingsPanel {
       collectionEnvironmentWarning: () => this.selectSection("environment", {target:"checkCollectionEnvironmentBtn"}),
       recommendationRefreshBtn: () => this.refreshRecommendations(),
       recommendationRetryBtn: async () => {
-        await api("/api/recommendations/retry", {method:"POST"});
+        const message = $("#recommendationQueueError", button.closest(".settings-section-card"));
+        try {
+          await api("/api/recommendations/retry", {method:"POST"});
+        } catch (error) {
+          message.textContent = errorText(error);
+          message.hidden = false;
+          return;
+        }
         await this.refreshRecommendations();
       },
       classificationRefreshBtn: () => this.onClassificationRefresh?.(),

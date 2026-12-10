@@ -27,19 +27,18 @@ def derive_source_key(url: str | None, source_type: str | None, source: str | No
     if st == "twitter":
         return "x"
 
-    host = (urlparse(url or "").hostname or "").lower()
+    try:
+        host = (urlparse(url or "").hostname or "").lower().rstrip(".")
+    except ValueError:
+        host = ""
     if host.startswith("www."):
         host = host[4:]
     if host in ("x.com", "twitter.com"):
         return "x"
-    if host.endswith("reuters.com"):
-        return "reuters"
-    if host.endswith("bloomberg.com"):
-        return "bloomberg"
-    if host.endswith("techcrunch.com"):
-        return "techcrunch"
-    if host.endswith("arstechnica.com"):
-        return "ars"
+    for domain, key in (("reuters.com", "reuters"), ("bloomberg.com", "bloomberg"),
+                        ("techcrunch.com", "techcrunch"), ("arstechnica.com", "ars")):
+        if host == domain or host.endswith("." + domain):
+            return key
     if host:
         return f"host:{host}"
 
@@ -261,19 +260,21 @@ def feed_source_subkey_sql(url: str | None, source_type: str | None, source: str
 
 
 def register_feed_functions(conn: sqlite3.Connection) -> None:
+    conn.create_function("news_source_key", 3, derive_source_key, deterministic=True)
     conn.create_function("feed_source_subkey", 4, feed_source_subkey_sql, deterministic=True)
     conn.create_function("is_bloomberg_video_url", 1, is_bloomberg_video_url, deterministic=True)
 
 
 def feed_item_keys(url, source_type, source, source_name):
-    return int(is_bloomberg_video_url(url)), feed_source_subkey_sql(url, source_type, source, source_name)
+    return (int(is_bloomberg_video_url(url)), feed_source_subkey_sql(url, source_type, source, source_name),
+            derive_source_key(url, source_type, source))
 
 
 def resolve_pending_feed_keys(conn: sqlite3.Connection) -> None:
     query = """SELECT i.id,i.url,i.source_type,i.source,i.source_name
-        FROM item_feed_keys k JOIN items i ON i.id=k.item_id WHERE k.is_video IS NULL LIMIT 512"""
+        FROM item_feed_keys k JOIN items i ON i.id=k.item_id WHERE k.is_video IS NULL OR k.source_key IS NULL LIMIT 512"""
     while rows := conn.execute(query).fetchall():
-        conn.executemany("UPDATE item_feed_keys SET is_video=?,source_subkey=? WHERE item_id=?", (
+        conn.executemany("UPDATE item_feed_keys SET is_video=?,source_subkey=?,source_key=? WHERE item_id=?", (
             (*feed_item_keys(url, kind, source, name), ident)
             for ident, url, kind, source, name in rows
         ))

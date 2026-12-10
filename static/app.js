@@ -488,11 +488,10 @@ const classification = new ClassificationProgress({
     const latest = snapshot.progress?.recommendation_state;
     if (!latest || latest.revision <= state.recommendation.revision) return;
     const selected = state.category === "recommended";
-    const ruleChanged = latest.version !== state.recommendation.version;
     const enabledChanged = latest.enabled !== state.recommendation.enabled;
-    setRecommendationState(latest);
+    const invalidated = setRecommendationState(latest);
     if (!latest.enabled && !enabledChanged) return;
-    if (selected && (ruleChanged || !state.items.length)) void loadFeed();
+    if (invalidated || (selected && !state.items.length)) void loadFeed();
     else if (state.collection === "feed" && state.filter === "unread") void refreshBadges();
   },
 });
@@ -511,9 +510,13 @@ const tasks = new TaskProgress({
 });
 
 function setRecommendationState(latest) {
-  if (!latest || latest.revision < state.recommendation.revision) return;
+  if (!latest || latest.revision < state.recommendation.revision) return false;
+  const changed = latest.version !== state.recommendation.version || latest.enabled !== state.recommendation.enabled;
+  const invalidated = changed && state.category === "recommended";
+  if (changed) feedPreviews.clear();
   state.recommendation = latest;
   if (!latest.enabled && state.category === "recommended") state.category = "all";
+  return invalidated;
 }
 
 function renderCategories() {
@@ -825,11 +828,8 @@ async function loadFeed(append = false) {
   try {
     const data = await api(`/api/${state.query ? "search" : "news"}?${params}`, { signal: requestController.signal });
     if (sequence !== state.sequence) return;
-    if (data.recommendation_state && !data.recommendation_state.enabled && state.category === "recommended") {
-      setRecommendationState(data.recommendation_state);
-      if (state.category === "all") return loadFeed();
-    }
-    setRecommendationState(data.recommendation_state);
+    const invalidated = setRecommendationState(data.recommendation_state);
+    if (invalidated && (append || state.category !== "recommended")) return loadFeed();
     state.batch = data.batch;
     for (const item of data.items) stateRead.reconcile(item);
     if (!append) state.items = [];
@@ -1154,7 +1154,7 @@ async function updateBadges() {
         if (!countsAreCurrent(snapshot) || feedSequence !== state.sequence || scope !== filterCountScope()) return;
         totalScope = scope;
         state.total = count.filter_total ?? count.total;
-        setRecommendationState(count.recommendation_state);
+        if (setRecommendationState(count.recommendation_state)) return loadFeed();
         state.categoryCounts = count.category_counts || null;
         state.recommendedCount = count.recommended_count ?? null;
         state.categoryCountsScope = scope;

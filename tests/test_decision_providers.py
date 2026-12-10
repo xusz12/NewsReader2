@@ -16,6 +16,7 @@ import pytest
 
 import decision_protocol as protocol
 import news_classification as nc
+import news_recommendations
 import topic_tracking as tt
 from database_schema import apply_schema
 from test_model_apis import api_fixture, Reply
@@ -45,6 +46,21 @@ def fake_decisions(monkeypatch, choices=None):
         return io.StringIO(json.dumps(decisions_response(payload['questions'], choices)))
     monkeypatch.setattr(nc, 'urlopen', send)
     return calls
+
+
+def test_combined_request_limits_recommendations_to_the_title(monkeypatch):
+    calls = fake_decisions(monkeypatch)
+    question = news_recommendations.compile_rule({"interests": ["技术突破"], "exclusions": []})["question"]
+    topic = {"topic_id": "energy", "name": "能源", "definition": "能源技术", "include_scope": "突破", "exclude_scope": ""}
+    nc.classify("公司公布季度财报", "key", "gpt-6-luna", provider="openai-decisions",
+                tracked_topics=[topic], summary="附带回顾能源技术突破", recommendation=question)
+    nc.classify("公司公布季度财报", "key", "gpt-6-luna", provider="openai-decisions",
+                include_category=False, recommendation=question)
+    combined = {entry["name"]: entry["instructions"] for entry in calls[0][1]["questions"]}
+    assert all("state.title" in combined[name] for name in ("topic", "china_focus", "recommended"))
+    assert "摘要" in combined["tracked_energy"]
+    assert calls[1][1]["input"] == "公司公布季度财报"
+    assert "state.title" not in calls[1][1]["questions"][0]["instructions"]
 
 
 def test_native_contract_uses_same_rules_and_reorders_answers_safely(monkeypatch):

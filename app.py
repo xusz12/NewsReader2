@@ -34,7 +34,7 @@ def create_app(db=None):
     runtime.push.assistant_path = runtime.assistant.state_db
     browser_push.register(app, runtime.push)
     reading.register(app, db)
-    recommendations.register(app, db)
+    recommendations.register(app, db, runtime.jobs.classification)
     read_state.register(app, db, details.enqueue_detail_job)
     highlights.register(app, db)
     ideas.register(app, db)

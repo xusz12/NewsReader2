@@ -16,7 +16,7 @@ from feed_sources import is_bloomberg_video_url, visible_news_sql
 from nr import database, reading
 
 
-def mark_news_read(conn, encoded_ids, source):
+def mark_news_read(conn, encoded_ids, source, *, unread_only=False):
     ts = database.now_ts()
     return conn.execute("""
         INSERT INTO item_state(item_id, read_at, read_source, updated_at)
@@ -25,7 +25,8 @@ def mark_news_read(conn, encoded_ids, source):
           read_source=CASE WHEN item_state.read_at IS NULL THEN excluded.read_source ELSE item_state.read_source END,
           read_at=COALESCE(item_state.read_at, excluded.read_at),
           updated_at=excluded.updated_at
-    """, (ts, source, ts, encoded_ids)).rowcount
+        WHERE NOT ? OR item_state.read_at IS NULL
+    """, (ts, source, ts, encoded_ids, unread_only)).rowcount
 
 
 def bulk_read_scope(body, *, later, collection):
@@ -97,7 +98,7 @@ def bulk_read_response(db, *, later):
                    for key in ("q", "range", "time", "source_filter", "read_filter", "collection"))):
         return jsonify(ok=False, error="invalid_payload"), 400
     try:
-        news_recommendations.parse_filter(body.get("recommended", 0))
+        recommended = news_recommendations.parse_filter(body.get("recommended", 0))
     except ValueError as exc:
         return jsonify(ok=False, error=str(exc)), 400
     collection = (body.get("collection") or ("read_later" if later else "feed")).strip().lower()
@@ -121,13 +122,17 @@ def bulk_read_response(db, *, later):
             if row is None or preview_id.startswith("later-") != later:
                 return jsonify(ok=False, error="read_preview_expired"), 409
             if not later:
-                return jsonify(ok=True, marked=mark_news_read(conn, row["item_ids"], "bulk_read"))
+                recommendation_preview = preview_id.startswith("recommended-")
+                if "recommended" in body and recommended != recommendation_preview:
+                    return jsonify(ok=False, error="read_preview_expired"), 409
+                return jsonify(ok=True, marked=mark_news_read(conn, row["item_ids"], "bulk_read", unread_only=recommendation_preview))
             scope = """FROM items JOIN item_state st ON st.item_id=items.id
                 WHERE st.read_later_at IS NOT NULL AND items.id IN (SELECT value FROM json_each(?))"""
             args = (row["item_ids"],)
         elif body.get("preview") is True:
             count, ids = conn.execute(f"SELECT COUNT(*), json_group_array(items.id) {scope}", args).fetchone()
-            preview_id = ("later-" if later else "") + uuid.uuid4().hex
+            prefix = "later-" if later else "recommended-" if recommended else ""
+            preview_id = prefix + uuid.uuid4().hex
             conn.execute("INSERT INTO news_read_previews(id,item_ids,created_at) VALUES (?,?,?)", (preview_id, ids, time.time()))
             return jsonify(ok=True, total=count, preview_id=preview_id)
         return finish_read_later(conn, scope, args)

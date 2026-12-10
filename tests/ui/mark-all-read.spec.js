@@ -97,3 +97,45 @@ test('a changed source cancels a pending count preview instead of marking the ol
   await expect(page.locator('#appConfirmDialog')).toBeHidden();
   expect(await unreadCount(request)).toBe(65);
 });
+
+for (const change of ['关闭推荐', '更换固定喜好']) {
+  test(`其他窗口${change}后计数刷新和续页使用当前的推荐范围`, async ({ page, request }) => {
+    const preferences = {interests:[change], exclusions:[]};
+    const settings = {recommendations:{enabled:true}, recommendation_pinned:preferences};
+    await request.put('/api/settings', {data:settings});
+    try {
+      await request.post('/__test/recommendation-results');
+      await start(page);
+      const chip = page.locator('[data-category="recommended"]');
+      await chip.click();
+      await expect(chip).toHaveText('推荐 (45)');
+      const oldProgress = await (await request.get('/api/news/classification')).json();
+      await page.route('**/api/news/classification', route => route.fulfill({json:oldProgress}));
+      const cards = page.locator('#feedCardList .news-card');
+      if (change === '关闭推荐') {
+        await request.put('/api/settings', {data:{recommendations:{enabled:false}}});
+        const counts = page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.pathname === '/api/news' && url.searchParams.get('recommended') === '1' && url.searchParams.has('count_only');
+        });
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await page.clock.runFor(300);
+        await counts;
+        await expect(chip).toBeHidden();
+        await expect(page.locator('[data-category="all"]')).toHaveAttribute('aria-pressed','true');
+        const all = await (await request.get('/api/news?read_filter=unread')).json();
+        await expect(cards.first()).toHaveAttribute('data-id', all.items[0].id);
+      } else {
+        await request.put('/api/recommendations/pinned', {data:{interests:['新版固定关注'],exclusions:[]}});
+        await request.post('/__test/recommendation-results', {data:{ids:['ui-064']}});
+        await page.locator('#loadMoreBtn').press('Enter');
+        await expect(cards).toHaveCount(1);
+        await expect(cards).toHaveAttribute('data-id','ui-064');
+        await expect(chip).toHaveText('推荐 (1)');
+      }
+    } finally {
+      await request.post('/__test/reset-reading');
+      await request.put('/api/settings', {data:{recommendations:{enabled:false},recommendation_pinned:{interests:[],exclusions:[]}}});
+    }
+  });
+}

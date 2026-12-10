@@ -14,6 +14,7 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
         conn.execute("ALTER TABLE event_topics ADD COLUMN archived_at TEXT")
     for table, additions in {
         "item_state": (("read_source", "TEXT"),),
+        "item_feed_keys": (("source_key", "TEXT"),),
         "detail_jobs": (("next_attempt_at", "TEXT"), ("worker_pid", "INTEGER"), ("worker_start", "TEXT"),
                         ("claim_id", "TEXT"), ("auto_translate", "INTEGER NOT NULL DEFAULT 0")),
         "ai_jobs": (("worker_pid", "INTEGER"), ("worker_start", "TEXT"), ("claim_id", "TEXT")),
@@ -86,6 +87,7 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
     if not conn.execute("SELECT 1 FROM news_version_migrations WHERE name='feed_keys_v1'").fetchone():
         conn.execute("INSERT OR IGNORE INTO item_feed_keys(item_id) SELECT id FROM items WHERE id IS NOT NULL")
         conn.execute("INSERT OR IGNORE INTO news_version_migrations VALUES ('feed_keys_v1')")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_feed_keys_source_key ON item_feed_keys(source_key)")
     resolve_pending_feed_keys(conn)
     # Preserve the queue users saw before cache preparation became independent.
     # Run once, before automatic prefetch can create any new cached articles.

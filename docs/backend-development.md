@@ -11,7 +11,7 @@ NR 使用一个 Flask 服务进程。启动入口是 `python3 app.py` 或现有�
 | 维护任务 | 实现及直接调用方 | 首选回归测试 |
 | --- | --- | --- |
 | 新闻列表、搜索、收藏、稍后读、阅读进度 | `reading.py` 负责查询，`read_state.py` 负责状态写入，`reader_items.py` 组装新闻和报告共用的阅读数据 | `test_feed_api.py`、`test_read_later_states.py` |
-| 新闻推荐 | 根目录 `news_recommendations.py` 编译固定喜好、维护未浏览标题队列，`news_classification.Service` 共享判断请求，`nr/recommendations.py` 提供固定喜好、进度和重试接口。列表和批量标读复用当前版本的推荐条件 | `test_news_recommendations.py`、`tests/ui/recommendations.spec.js` |
+| 新闻推荐 | 根目录 `news_recommendations.py` 编译固定喜好、维护未浏览标题队列，`news_classification.Service` 共享判断请求，`nr/recommendations.py` 提供固定喜好、进度和重试接口。列表和批量标读复用当前版本的推荐条件 | `test_news_recommendations.py`、`test_recommendation_retry.py`、`test_reading_queries.py`、`tests/ui/recommendations.spec.js` |
 | 高亮、重定位、批注 | `highlights.py` 负责各类正文的偏移、哈希与写入，新闻详情 `details.py` 和报告详情 `reports.py` 共用 | `test_highlights.py`、`test_report_reading.py` |
 | 新闻想法、独立想法、历史趋势笔记 | `reading.py` 提供想法列表，`news_query.py` 选择当前页，`ideas.py` 读取历史 `market_trend_notes` 并处理现行想法的编辑 | `test_ideas_workbench.py`、`test_feed_api.py` |
 | 自动主题研究 | `topics.py` 接入根目录的 `topic_tracking.py`，负责定义讨论、时间线和新报道匹配 | `test_topic_tracking.py` |

@@ -589,7 +589,7 @@ class Service:
         conn.execute("UPDATE collection_items SET status='done',ingested_at=?,lease=NULL,lease_until=0 WHERE item_id=?", (ts,ident))
         if inserted:
             keys = feed_item_keys(raw["url"], raw["source_type"], raw["source"], raw["source_name"])
-            conn.execute("UPDATE item_feed_keys SET is_video=?,source_subkey=? WHERE item_id=?", (*keys, ident))
+            conn.execute("UPDATE item_feed_keys SET is_video=?,source_subkey=?,source_key=? WHERE item_id=?", (*keys, ident))
             if raw.get("auto_fulltext") and self.enqueue_detail:
                 self.enqueue_detail(conn, ident, raw["url"], raw["source"], auto_translate=bool(raw.get("auto_translate")))
             conn.execute("""UPDATE collection_run_sources SET ingested_count=ingested_count+?,ingested_at=?

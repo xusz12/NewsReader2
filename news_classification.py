@@ -276,10 +276,12 @@ def parse_response(payload: object) -> dict:
 
 def classify(title: str, key: str, model: str, *, summary="", tracked_topics=None, include_category=True, milestone=None, provider="jev", recommendation=None) -> dict:
     questions = dict(RULES["questions"]) if include_category else {}
+    if recommendation:
+        questions["recommended"] = recommendation
     state = title
     if tracked_topics:
         state = {"title": title, "summary": summary}
-        questions = {k: {**v, "instructions": "仅依据 state.title 判断新闻分类。" + v["instructions"]}
+        questions = {k: {**v, "instructions": "仅依据 state.title 中的标题判断。" + v["instructions"]}
                      for k, v in questions.items()}
         for topic in tracked_topics:
             questions["tracked_" + topic["topic_id"]] = {
@@ -295,8 +297,6 @@ def classify(title: str, key: str, model: str, *, summary="", tracked_topics=Non
                              "不属于": "报道重点在主题范围之外，或符合排除范围。",
                              "信息不足": "标题和已有摘要不足以确定关联，不自动纳入。"},
             }
-    if recommendation:
-        questions["recommended"] = recommendation
     if milestone:
         state = {"title":title,"summary":summary}
         rules = milestone["rules"]
