@@ -164,6 +164,7 @@
 
 ## 2026-10-29 二级分类数量边框
 
+- 「推荐」复用 `.news-category-filters .filter-chip` 和非空分类的 `.has-news`。隐藏的推荐按钮退出方向键、Home 和 End 的导航序列。无有效规则时，列表使用 `.list-message` 和 `.btn-secondary` 进入「新闻推荐」。设置位于「分类进度」之后，复用 `.settings-section-card`、`.settings-switch`、`.field-input` 和 `.catchup-metrics`。
 - `.news-category-filters .filter-chip.has-news:not(.active)` 在当前主筛选、来源和搜索范围的完整分类数量大于0且未选中时显示 `1px var(--favorite-border)` 浅黄色边框，数量包含未加载的分页；选中、「全部」、零条和数量尚未取得的分类保持透明边框。浅色／深色／系统主题复用现有收藏边框的40%暖黄色，保持轻量提示，墨水屏使用黑色。
 - 未选中标签悬停时保留上述边框；选中时隐藏边框，保留原有底色、文字色及仅选中显示数量的规则。数量沿用现有统计刷新和写入版本校验，标读／撤销及失败回滚即时更新，保留按钮节点、焦点和横向滚动位置。
 

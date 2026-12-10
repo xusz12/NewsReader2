@@ -4,6 +4,7 @@ import sqlite3
 from datetime import datetime
 
 import news_classification
+import news_recommendations
 import news_versions
 import report_reader
 from feed_sources import derive_source_key, visible_news_sql
@@ -72,6 +73,7 @@ def load_news_item_map(conn: sqlite3.Connection, item_ids: list[str]) -> dict[st
                items.date, items.time, items.source, items.source_type,
                items.source_name, items.title, items.summary, items.url,
                st.read_at, st.important_at, st.read_later_at, st.read_later_done_at, st.favorite_at,
+               (st.read_at IS NULL AND {news_recommendations.MATCHES}) AS recommended,
                dj.status AS detail_status,
                dj.last_error AS detail_error,
                CASE WHEN ad.url IS NULL THEN 0 ELSE 1 END AS detail_ready,
@@ -93,7 +95,7 @@ def load_news_item_map(conn: sqlite3.Connection, item_ids: list[str]) -> dict[st
         """,
         ordered_ids,
     ).fetchall()
-    serialized = serialize_news_rows([dict(row) for row in rows], conn)
+    serialized = serialize_news_rows([{**row, "recommended": bool(row["recommended"])} for row in rows], conn)
     return {item["id"]: item for item in serialized}
 
 

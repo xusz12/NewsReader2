@@ -5,6 +5,7 @@ from threading import Lock, RLock
 import collection_environment
 import news_classification
 import news_collection
+import news_recommendations
 import news_summaries
 import periodic_reports
 import topic_tracking
@@ -52,7 +53,7 @@ class Workbench:
         self.jobs = BackgroundServices(
             classification=news_classification.Service(
                 db.connect, tasks.classification_config, topic_queue=topic_tracking.MatchQueue(),
-                backup_config=tasks.classification_config,
+                backup_config=tasks.classification_config, recommendation_queue=news_recommendations,
             ),
             collection=news_collection.Service(db.connect, settings, enqueue_detail=details.enqueue_detail_job),
             reports=periodic_reports.Service(db.connect, settings, index_lock=report_lock),
@@ -75,6 +76,9 @@ class Workbench:
             collection_environment.initialize(conn)
             highlights.migrate_article_highlights_schema(conn)
             news_classification.enqueue(conn)
+            enabled = configuration.current_runtime_settings()["recommendations"]["enabled"]
+            if not news_recommendations.configure(conn, enabled) and enabled:
+                news_recommendations.enqueue(conn)
             topic_tracking.enqueue_checks(conn)
             self.fetcher._cleanup_media_cache(conn)
             conn.commit()

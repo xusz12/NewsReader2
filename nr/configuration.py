@@ -59,6 +59,7 @@ def current_runtime_settings() -> dict:
     merged["api_models"] = model_apis.normalize_api_models(raw.get("api_models", {}))
     merged["classification"] = normalize_classification(raw.get("classification", {}))
     merged["feature_models"] = normalize_feature_models(raw.get("feature_models", {}), merged)
+    merged["recommendations"] = raw["recommendations"]
     merged["collection"] = raw["collection"]
     merged["report_schedule"] = raw["report_schedule"]
     merged["report_schedule_history"] = raw["report_schedule_history"]

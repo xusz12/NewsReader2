@@ -347,3 +347,16 @@ test('out-of-order readers keep saved fields until the oldest response has appli
   assert.equal(queue.changes.size, 0);
   assert.equal(queue.readers.size, 0);
 });
+
+test('read batches group by source and isolate failures between sources', async () => {
+  const writes = [];
+  const batch = new ReadBatchWriter(async (ids, source) => {
+    writes.push([source,ids]);
+    if (source === 'topic_view') throw new Error('offline');
+  });
+  const results = await Promise.allSettled([
+    batch.add('a','feed_scroll'), batch.add('b','topic_view'), batch.add('c','report_read'), batch.add('d','feed_scroll'),
+  ]);
+  assert.deepEqual(writes,[['feed_scroll',['a','d']],['topic_view',['b']],['report_read',['c']]]);
+  assert.deepEqual(results.map(r=>r.status),['fulfilled','rejected','fulfilled','fulfilled']);
+});

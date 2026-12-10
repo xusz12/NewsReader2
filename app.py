@@ -13,7 +13,7 @@ from network_access import discover_private_serve, private_serve_session, tailne
 import personal_assistant
 from nr import (
     agent_jobs, agent_sessions, article_fetch, bootstrap, browser_push, database, details, highlights, ideas,
-    news_chat, preferences, read_state, reading, reports, summaries, tasks, topics, updates,
+    news_chat, preferences, read_state, reading, recommendations, reports, summaries, tasks, topics, updates,
 )
 from settings import load_app_settings
 from static_delivery import compress_static_response
@@ -34,6 +34,7 @@ def create_app(db=None):
     runtime.push.assistant_path = runtime.assistant.state_db
     browser_push.register(app, runtime.push)
     reading.register(app, db)
+    recommendations.register(app, db)
     read_state.register(app, db, details.enqueue_detail_job)
     highlights.register(app, db)
     ideas.register(app, db)

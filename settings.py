@@ -117,7 +117,14 @@ def normalize_classification(value: object, *, defaults: dict | None = None, leg
     return result
 
 
+def normalize_recommendations(value):
+    if not isinstance(value, dict) or set(value) - {"enabled"} or type(value.get("enabled", False)) is not bool:
+        raise ValueError("invalid_recommendation_settings")
+    return {"enabled": value.get("enabled", False)}
+
+
 DEFAULT_APP_SETTINGS = {
+    "recommendations": normalize_recommendations({}),
     "collection": collection_schedule.normalize_schedule({}),
     "report_schedule": dict(report_schedule.DEFAULT_TIMES),
     "report_schedule_history": [],
@@ -283,6 +290,10 @@ def load_app_settings() -> dict:
     except ValueError:
         base["feature_models"] = normalize_feature_models({}, base)
     if isinstance(payload, dict):
+        try:
+            base["recommendations"] = normalize_recommendations(payload.get("recommendations", {}))
+        except ValueError:
+            pass
         try:
             base["collection"] = collection_schedule.normalize_schedule(payload.get("collection", {}))
         except ValueError:

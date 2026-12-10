@@ -21,6 +21,7 @@ import collection_sources as adapters
 import collection_translation
 from feed_sources import feed_item_keys, is_bloomberg_video_url
 import news_classification
+import news_recommendations
 import periodic_reports
 from report_schedule import TZ
 from source_deletion import item_fingerprint
@@ -628,6 +629,7 @@ class Service:
                 inserted = sum(self.publish_ready_item(conn, job, ts) for job in jobs)
                 if inserted:
                     news_classification.enqueue(conn)
+                    news_recommendations.enqueue(conn, [job["item_id"] for job in jobs])
                     topic_tracking.enqueue_checks(conn)
                 outstanding = conn.execute("""SELECT 1 FROM collection_items WHERE run_id=?
                     AND status IN ('pending','running','retry_wait','ready') LIMIT 1""", (ident,)).fetchone()

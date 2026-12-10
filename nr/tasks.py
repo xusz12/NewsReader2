@@ -10,6 +10,7 @@ import collection_environment
 import decision_protocol
 import model_apis
 import news_classification
+import news_recommendations
 import news_collection
 import news_versions
 import task_progress
@@ -235,6 +236,7 @@ def register(app, db, jobs):
     def api_classification_status():
         with jobs.classification.lock, closing(db.connect()) as conn:
             progress = news_classification.status(conn, unread_only=jobs.classification.unread_only)
+            progress['recommendation_state'] = news_recommendations.state(conn)
             token = conn.execute("SELECT database_token FROM periodic_report_meta WHERE singleton=1").fetchone()[0]
         return jsonify(ok=True, **progress, database_token=token, enabled=jobs.classification.enabled,
                        **decision_service_status(jobs.classification),

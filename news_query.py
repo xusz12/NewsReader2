@@ -19,30 +19,39 @@ def filter_joins(collection, *, search=False):
 
 def select_page(conn, joins, where, args, *, category="all", categories=False,
                 dates=True, count_only=False, ascending=False, cursor=None,
-                limit=30, offset=0):
+                limit=30, offset=0, recommended=False, recommendation_version=None):
     """Totals, facets and page IDs share one materialized, lightweight scope.
 
     `where` already contains legacy category constraints. `category` is used
     by combined-facet requests, whose primary total spans all categories.
     Detail/AI job views and large body fields never enter the page sort.
     """
-    if count_only and not dates and not categories and category == "all":
+    if count_only and not dates and not categories and category == "all" and not recommended:
         total = conn.execute(f"SELECT COUNT(*) FROM items {joins} {where}", args).fetchone()[0]
         return {"total": total, "filter_total": total, "ids": []}
 
-    args = list(args)
+    join_args = []
     category_sql = "NULL"
     if categories or category != "all":
         joins += f""" LEFT JOIN item_classifications c ON c.item_id=items.id
             AND c.title=items.title AND {news_classification.COMPLETED_RESULT_SQL}"""
-        args[:0] = news_classification.RETAINED_RULE_VERSIONS
+        join_args.extend(news_classification.RETAINED_RULE_VERSIONS)
         category_sql = "c.category"
-    scope = "filtered"
-    category_scope = ""
+    recommended_sql = "0"
+    if recommendation_version and (categories or recommended):
+        joins += """ LEFT JOIN item_recommendations r ON r.item_id=items.id AND r.title=items.title
+            AND r.rule_version=? AND r.status='done' AND r.recommended=1 AND st.read_at IS NULL"""
+        join_args.append(recommendation_version)
+        recommended_sql = "r.item_id IS NOT NULL"
+    args = [*join_args, *args]
+    filters = []
     if category != "all":
-        scope = "scoped"
-        category_scope = ", scoped AS MATERIALIZED (SELECT * FROM filtered WHERE category=?)"
+        filters.append("category=?")
         args.append(category)
+    if recommended:
+        filters.append("recommended=1")
+    scope = "scoped" if filters else "filtered"
+    scoped_cte = ", scoped AS MATERIALIZED (SELECT * FROM filtered WHERE " + " AND ".join(filters) + ")" if filters else ""
     page_where = ""
     if cursor:
         op = ">" if ascending else "<"
@@ -53,21 +62,22 @@ def select_page(conn, joins, where, args, *, category="all", categories=False,
     row = conn.execute(f"""
         WITH filtered AS MATERIALIZED (
             SELECT items.id, {DATE_SQL} AS date_key, items.published_at,
-                   {category_sql} AS category
+                   {category_sql} AS category, {recommended_sql} AS recommended
             FROM items {joins} {where}
-        ){category_scope},
+        ){scoped_cte},
         page AS (
             SELECT id FROM {scope} {page_where}
             ORDER BY date_key {direction}, published_at {direction}, id {direction}
             LIMIT ? OFFSET ?
         )
         SELECT (SELECT COUNT(*) FROM {scope}) AS total,
-               {"(SELECT COUNT(*) FROM filtered)" if category_scope else "NULL"} AS filter_total,
+               {"(SELECT COUNT(*) FROM filtered)" if scoped_cte else "NULL"} AS filter_total,
+               {"(SELECT COUNT(*) FROM filtered WHERE recommended=1)" if categories and recommendation_version else "0"} AS recommended_count,
                (SELECT json_group_array(id) FROM page) AS ids,
                {f"(SELECT json_group_object(date_key,total) FROM (SELECT COALESCE(NULLIF(date_key,''),'unknown') AS date_key, COUNT(*) AS total FROM {scope} GROUP BY 1))" if dates else "'{}'"} AS date_counts,
                {"(SELECT json_group_object(category,total) FROM (SELECT category, COUNT(*) AS total FROM filtered WHERE category IS NOT NULL GROUP BY category))" if categories else "'{}'"} AS category_counts
         """, args).fetchone()
-    result = {"total": row["total"], "filter_total": row["filter_total"] if category_scope else row["total"],
+    result = {"total": row["total"], "filter_total": row["filter_total"] if scoped_cte else row["total"],
               "ids": json.loads(row["ids"])}
     if dates:
         result["date_counts"] = json.loads(row["date_counts"])
@@ -75,6 +85,7 @@ def select_page(conn, joins, where, args, *, category="all", categories=False,
         counts = dict.fromkeys(news_classification.CATEGORIES, 0)
         counts.update({key: value for key, value in json.loads(row["category_counts"]).items() if key in counts})
         result["category_counts"] = counts
+        result["recommended_count"] = row["recommended_count"]
     return result
 
 

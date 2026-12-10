@@ -13,6 +13,7 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
     if "archived_at" not in {r[1] for r in conn.execute("PRAGMA table_info(event_topics)")}:
         conn.execute("ALTER TABLE event_topics ADD COLUMN archived_at TEXT")
     for table, additions in {
+        "item_state": (("read_source", "TEXT"),),
         "detail_jobs": (("next_attempt_at", "TEXT"), ("worker_pid", "INTEGER"), ("worker_start", "TEXT"),
                         ("claim_id", "TEXT"), ("auto_translate", "INTEGER NOT NULL DEFAULT 0")),
         "ai_jobs": (("worker_pid", "INTEGER"), ("worker_start", "TEXT"), ("claim_id", "TEXT")),

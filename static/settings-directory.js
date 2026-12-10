@@ -21,6 +21,7 @@ const entries = [
   ["translation", "collection", "正文翻译", "translationRouting", "翻译并发 上限 首选 DeepSeek OpenCode Go 切换 API Pi DSH 后备 重试"],
   ["classification", "collection", "自动分类与判断", "classificationSettings", "新闻分类 判断服务 仅未读 并发 备用 Jev OpenAI Decisions 主题归属"],
   ["progress", "collection", "分类进度", "classificationSettingsProgress", "队列 覆盖率 失败 重试 处理中"],
+  ["recommendations", "collection", "新闻推荐", "recommendationSettings", "固定喜好 固定关注 固定排除 推荐评估 队列 重试"],
   ["catchup", "research", "新闻总结", "summaryPreferences", "总结范围 最多自然日 未读条数 限制 总结模型 Pi DSH Codex 推理强度"],
   ["schedules", "research", "日报与周月报", "scheduleSettings", "报告排期 报告生成 早报 午报 晚报 开始生成 新闻窗口 周报 月报 暂停定时"],
   ["report-models", "research", "报告模型", "reportModelSettings", "日报模型 早报模型 午报模型 晚报模型 周报模型 月报模型 推理强度 Pi DSH Codex"],

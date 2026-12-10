@@ -9,6 +9,7 @@ from flask import jsonify, request
 import news_classification
 import news_collection
 import news_query
+import news_recommendations
 import topic_tracking
 from feed_sources import derive_source_key, source_label_for_key, visible_news_sql
 from nr import configuration, ideas, reader_items
@@ -296,18 +297,24 @@ def register(app, db):
         count_only = request.args.get("count_only") == "1"
         with closing(db.connect()) as conn:
             try:
+                recommended = news_recommendations.parse_filter(request.args.get("recommended", "0"))
                 batch, clause, batch_args = news_batch_filter(conn, item_lookup=collection in {"favorites", "important", "read_later"})
             except ValueError as exc:
                 return jsonify({"ok": False, "error": str(exc)}), 400
+            categories = combined or request.args.get("category_counts") == "1"
+            recommendation = news_recommendations.state(conn) if recommended or categories else {}
             result = news_query.select_page(
                 conn, joins, where + clause, [*args, *batch_args],
-                category=category if combined else "all",
-                categories=combined or request.args.get("category_counts") == "1",
+                category=category if combined else "all", recommended=recommended,
+                recommendation_version=recommendation.get("version"),
+                categories=categories,
                 dates=not count_only or request.args.get("date_counts") == "1",
                 count_only=count_only, ascending=news_sort_ascending(collection, read_filter, sort_order),
                 cursor=cursor if cursor_mode else None, limit=per + int(cursor_mode),
                 offset=0 if cursor_mode else (page - 1) * per,
             )
+            if combined and collection == "feed":
+                result["recommendation_state"] = recommendation
             ids = result.pop("ids")
             if not combined:
                 result.pop("filter_total")
@@ -389,6 +396,7 @@ def register(app, db):
         try:
             category = news_classification.parse_category(request.args.get("category"))
             sort_order = reader_items.parse_news_sort_order(request.args)
+            news_recommendations.parse_filter(request.args.get("recommended", "0"))
             join_sql, where_sql, all_args = search_query_parts(
                 request.args, collection=collection if feed_filters else None, read_filter=read_filter,
                 category="all" if request.args.get("include_facets") == "1" else category,

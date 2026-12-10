@@ -21,6 +21,7 @@ import connection_tests
 import model_apis
 import model_catalogs
 import news_collection
+import news_recommendations
 import news_summaries
 import periodic_reports
 import pi_models
@@ -39,6 +40,7 @@ from https_client import urlopen
 from secret_store import SecretStoreError, delete_secret, has_secret, read_secret, write_secret
 from settings import (
     normalize_classification,
+    normalize_recommendations,
     normalize_feature_models,
     save_app_settings,
 )
@@ -476,6 +478,7 @@ end try
         settings = configuration.current_runtime_settings()
         with closing(self.db.connect()) as conn:
             accounts = x_accounts.snapshot(conn)
+            pinned = news_recommendations.pinned(conn)
         translation_model = (settings["llm"]["translation"].get("model") or "").strip()
         pi_chat_model = (settings["llm"]["pi_chat"].get("model") or "").strip()
         pi_chat_provider = (settings["llm"]["pi_chat"].get("provider") or "").strip()
@@ -504,6 +507,8 @@ end try
             "llm": settings["llm"],
             "api_models": settings["api_models"],
             "classification": settings["classification"],
+            "recommendations": settings["recommendations"],
+            "recommendation_pinned": pinned,
             "api_providers": [{"id": provider, **config} for provider, config in model_apis.API_PROVIDERS.items()],
             "feed": settings["feed"],
             "feed_source_subkeys": feed_source_snapshot,
@@ -521,7 +526,7 @@ end try
 
     def validate_runtime_settings(self, payload: object) -> dict:
         if not isinstance(payload, dict) or not payload.keys() & {
-            "llm", "agent", "feature_models", "api_models", "classification", "collection", "feed",
+            "llm", "agent", "feature_models", "api_models", "classification", "collection", "feed", "recommendations", "recommendation_pinned",
             "x_accounts", "report_schedule", "report_windows", "news_summary", "database",
         }:
             raise ValueError("invalid_payload")
@@ -588,6 +593,7 @@ end try
             "report_schedule": periodic_reports.report_schedule.normalize(payload.get("report_schedule", {}), current_settings["report_schedule"]),
             "report_windows": periodic_reports.report_schedule.normalize_windows(payload.get("report_windows", {}), current_settings["report_windows"]),
             "feature_models": feature_models,
+            "recommendations": normalize_recommendations(payload.get("recommendations", current_settings["recommendations"])),
             "api_models": model_apis.normalize_api_models(payload.get("api_models", current_settings["api_models"]), defaults=current_settings["api_models"]),
             "classification": normalize_classification(payload.get("classification", {}),
                 defaults=current_settings["classification"], legacy=legacy_classification),
@@ -844,6 +850,9 @@ def register(app, db, jobs, preferences, store, worker):
                 normalized = preferences.validate_runtime_settings(body)
                 if "x_accounts" in body:
                     x_accounts.save(conn, body["x_accounts"], body.get("x_accounts_revision"))
+                if "recommendations" in body or "recommendation_pinned" in body:
+                    pinned = news_recommendations.normalize_pinned(body["recommendation_pinned"]) if "recommendation_pinned" in body else None
+                    news_recommendations.configure(conn, normalized["recommendations"]["enabled"], pinned)
                 save_app_settings(normalized)
                 if "classification" in body or "api_models" in body:
                     jobs.classification.configure(**normalized["classification"])

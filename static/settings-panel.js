@@ -37,7 +37,7 @@ function set(object, path, value) {
   target[last] = value;
 }
 const pagePaths = {
-  collection: ["collection", "x_accounts", "classification", "llm.translation.provider", "llm.translation.fallback_enabled", "llm.translation.pi_fallback_enabled", "llm.translation.fallback_runtime"],
+  collection: ["collection", "x_accounts", "classification", "recommendations", "recommendation_pinned", "llm.translation.provider", "llm.translation.fallback_enabled", "llm.translation.pi_fallback_enabled", "llm.translation.fallback_runtime"],
   research: ["news_summary", "report_schedule", "report_windows", "agent", "llm.pi_chat", ...Object.keys(modelFeatures).filter(key => key !== "chat").map(key => "feature_models." + key)],
   services: ["llm.translation.model", "api_models"],
   application: ["appearance.theme", "appearance.fontSize", "feed", "keyboard", "database.configured_path"],
@@ -360,6 +360,7 @@ export class SettingsPanel {
       if (this.page === "collection") {
         resizeAutoFields($("#collectionSchedule"));
         void this.collectionEnvironment.load();
+        if (this.open && (previousPage !== this.page || section === "recommendations")) void this.refreshRecommendations();
         if (this.open && (previousPage !== this.page || section === "classification" || section === "progress")) void this.onClassificationRefresh?.();
       }
       if (this.page === "services") void this.collectionEnvironment.load();
@@ -488,6 +489,11 @@ export class SettingsPanel {
       set(this.draft, input.name, input.type === "checkbox" ? input.checked : input.type === "number"
         ? input.valueAsNumber : input.value.split(/[，,、\s]+/).filter(Boolean));
       if (input.hasAttribute("data-auto-rows")) resizeAutoFields($("#collectionSchedule"));
+      this.status();
+      return;
+    }
+    if (input.name?.startsWith("recommendation_pinned.")) {
+      set(this.draft, input.name, input.value.split("\n").map(line => line.trim()).filter(Boolean));
       this.status();
       return;
     }
@@ -720,6 +726,15 @@ export class SettingsPanel {
       <span class="field-label" id="classificationSettingsQueueLabel" hidden></span>
       <div class="catchup-metrics" id="classificationSettingsCounts" hidden>${[['done','已完成'],['pending','待处理'],['running','处理中'],['failed','失败']].map(([key,label])=>`<span>${label} <strong data-classification-count="${key}">—</strong></span>`).join('')}</div>
       <div class="button-row"><span class="muted" id="classificationSettingsUpdated"></span><button class="btn-secondary" id="classificationRetryBtn" type="button" hidden>重试失败项</button></div></section>
+      <section class="settings-section-card" data-section="recommendations" id="recommendationSettings" aria-labelledby="recommendationSettingsTitle">
+      <div class="section-card-title"><span id="recommendationSettingsTitle">新闻推荐</span><button class="reader-tool-btn" id="recommendationRefreshBtn" type="button">刷新进度</button></div>
+      <label class="settings-toggle settings-switch"><span>启用新闻推荐</span><input type="checkbox" role="switch" name="recommendations.enabled" ${d.recommendations?.enabled ? "checked" : ""}></label>
+      <div class="form-group-grid">${[["interests","固定关注"],["exclusions","固定排除"]].map(([key,label]) =>
+        `<label class="field-item"><span class="field-label">${label}</span><textarea class="field-input" rows="3" name="recommendation_pinned.${key}" placeholder="每行一条">${e((d.recommendation_pinned?.[key] || []).join("\n"))}</textarea></label>`).join("")}</div>
+      <div class="catchup-metrics">${[["pending","待评估"],["running","评估中"],["done","已完成"],["failed","失败"]].map(([key,label]) =>
+        `<span>${label} <strong data-recommendation-count="${key}">—</strong></span>`).join("")}</div>
+      <p class="inline-error" id="recommendationQueueError" role="alert" hidden></p>
+      <div class="button-row"><button type="button" class="btn-secondary" id="recommendationRetryBtn" hidden>重试失败项</button></div></section>
       </div>
       <div class="settings-sheet" data-workspace="research">
       <section class="settings-section-card" data-section="catchup" id="summaryPreferences"><div class="section-card-title"><span>新闻总结</span></div>
@@ -1166,6 +1181,24 @@ export class SettingsPanel {
       button.textContent = "删除";
     }
   }
+  async refreshRecommendations() {
+    if (!this.open || this.page !== "collection") return;
+    const host = $("#recommendationSettings");
+    if (!host) return;
+    const sequence = this.recommendationSequence = (this.recommendationSequence || 0) + 1;
+    try {
+      const data = await api("/api/recommendations/progress");
+      if (!host.isConnected || sequence !== this.recommendationSequence) return;
+      for (const count of $$("[data-recommendation-count]", host)) count.textContent = data[count.dataset.recommendationCount];
+      $("#recommendationRetryBtn", host).hidden = !data.failed;
+      $("#recommendationQueueError", host).hidden = true;
+    } catch (error) {
+      if (!host.isConnected || sequence !== this.recommendationSequence) return;
+      const message = $("#recommendationQueueError", host);
+      message.textContent = errorText(error);
+      message.hidden = false;
+    }
+  }
   updateClassificationProgress(snapshot) {
     this.classificationSnapshot = snapshot;
     this.renderClassificationProgress();
@@ -1273,6 +1306,11 @@ export class SettingsPanel {
       checkCollectionXBtn: () => this.collectionEnvironment.check("x"),
       collectionApiSettingsBtn: () => this.selectSection("deepseek", {target:"apiTitle-" + this.draft.llm.translation.provider}),
       collectionEnvironmentWarning: () => this.selectSection("environment", {target:"checkCollectionEnvironmentBtn"}),
+      recommendationRefreshBtn: () => this.refreshRecommendations(),
+      recommendationRetryBtn: async () => {
+        await api("/api/recommendations/retry", {method:"POST"});
+        await this.refreshRecommendations();
+      },
       classificationRefreshBtn: () => this.onClassificationRefresh?.(),
       classificationRetryBtn: () => this.onClassificationRetry?.(),
       classificationApiSettingsBtn: () => this.selectSection("deepseek", {target:"apiTitle-" + button.dataset.provider}),
@@ -1383,6 +1421,7 @@ export class SettingsPanel {
         if (page === "research") this.rememberModelCatalogs(data);
         this.updateTranslationRoute();
         this.updateDecisionKeys();
+        if (submitted.recommendations || submitted.recommendation_pinned) void this.refreshRecommendations();
         if (submitted.news_summary && this.page === "research") this.loadCatchupScope();
         if (submitted.report_schedule || submitted.report_windows) void this.schedules.refresh();
         this.onSources?.();

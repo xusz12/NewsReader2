@@ -58,6 +58,8 @@ const state = {
   dateCounts: null,
   dateCountsScope: "",
   categoryCounts: null,
+  recommendation: {enabled: false, version: null, revision: -1},
+  recommendedCount: null,
   categoryCountsScope: "",
   loading: false,
   sequence: 0,
@@ -98,8 +100,8 @@ const stateLabels = {
   read_later: "稍后再看",
   favorite: "收藏",
 };
-const readWrites = new ReadBatchWriter(ids =>
-  api("/api/news/mark-read-by-ids", { method: "POST", body: { item_ids: ids } }));
+const readWrites = new ReadBatchWriter((ids, source) =>
+  api("/api/news/mark-read-by-ids", { method: "POST", body: { item_ids: ids, source } }));
 const readOperations = new Map();
 const stateWrites = new ItemStateQueue({
   loadedUnreadIds: () => {
@@ -110,8 +112,8 @@ const stateWrites = new ItemStateQueue({
     }
     return unread;
   },
-  save: (id, body) => body.read === true && Object.keys(body).length === 1
-    ? readWrites.add(id)
+  save: (id, body, source) => body.read === true && Object.keys(body).length === 1
+    ? readWrites.add(id, source)
     : api(`/api/news/${encodeURIComponent(id)}/state`, { method: "PATCH", body }),
   onChange: (id, patch) => {
     applyReadCountChange(id, patch);
@@ -220,6 +222,7 @@ const settings = new SettingsPanel({
     }
   },
   onSaved: () => {
+    if (state.category === "recommended" && !settings.saved?.recommendations?.enabled) state.category = "all";
     feedPreviews.clear();
     invalidateSourceCatalog();
     refreshClassification();
@@ -424,7 +427,7 @@ const topics = new TopicPanel({
   toggleState,
   markRead: ids => Promise.all(ids.map(id => {
     const item = topics.data?.items.find(row => row.id === id) || state.items.find(row => row.id === id) || {id};
-    return item.read_at ? true : setReadState(item, true, true);
+    return item.read_at ? true : setReadState(item, true, true, "topic_view");
   })).then(saved => saved.every(Boolean)),
   beginStateRead,
   closeArticle: () => {
@@ -446,7 +449,7 @@ const reports = new ReportPanel({
   openArticle: item => selectNews(item,true,true),
   closeArticle: closeSourceArticle,
   cardAction, toggleState,
-  markRead: items => Promise.all(items.map(item=>setReadState(item,true,true))).then(saved=>saved.every(Boolean)),
+  markRead: items => Promise.all(items.map(item=>setReadState(item,true,true,"report_read"))).then(saved=>saved.every(Boolean)),
   beginStateRead,
 });
 function closeSourceArticle() {
@@ -476,9 +479,22 @@ function mountReportReader(report, rendered = false) {
   syncDetailPanels();
 }
 
-const categoryLabels = { all: "全部", china: "中国", ai: "AI", politics: "政治与国际", economy: "经济与金融", business: "商业", science: "科技与科学", other: "其他" };
+const categoryLabels = { all: "全部", recommended: "推荐", china: "中国", ai: "AI", politics: "政治与国际", economy: "经济与金融", business: "商业", science: "科技与科学", other: "其他" };
 const classification = new ClassificationProgress({
-  onChange: snapshot => {settings.updateClassificationProgress(snapshot);tasks.updateClassification(snapshot);upstreamErrors.updateClassification(snapshot);},
+  onChange: snapshot => {
+    settings.updateClassificationProgress(snapshot);
+    tasks.updateClassification(snapshot);
+    upstreamErrors.updateClassification(snapshot);
+    const latest = snapshot.progress?.recommendation_state;
+    if (!latest || latest.revision <= state.recommendation.revision) return;
+    const selected = state.category === "recommended";
+    const ruleChanged = latest.version !== state.recommendation.version;
+    const enabledChanged = latest.enabled !== state.recommendation.enabled;
+    setRecommendationState(latest);
+    if (!latest.enabled && !enabledChanged) return;
+    if (selected && (ruleChanged || !state.items.length)) void loadFeed();
+    else if (state.collection === "feed" && state.filter === "unread") void refreshBadges();
+  },
 });
 const tasks = new TaskProgress({
   classification,
@@ -494,6 +510,12 @@ const tasks = new TaskProgress({
   onReports: () => switchCollection("reports", {restoreReader:false}),
 });
 
+function setRecommendationState(latest) {
+  if (!latest || latest.revision < state.recommendation.revision) return;
+  state.recommendation = latest;
+  if (!latest.enabled && state.category === "recommended") state.category = "all";
+}
+
 function renderCategories() {
   const row = $("#newsCategoryFilters");
   row.hidden = state.collection !== "feed";
@@ -505,8 +527,11 @@ function renderCategories() {
   const categoryCounts = state.categoryCountsScope === filterCountScope() ? state.categoryCounts : null;
   for (const button of row.children) {
     const category = button.dataset.category;
+    const isRecommended = category === "recommended";
+    button.hidden = isRecommended && (state.filter !== "unread" || !state.recommendation.enabled);
     const active = category === state.category;
-    const categoryCount = active && count !== null ? count : categoryCounts?.[category];
+    const scopedCount = isRecommended ? (categoryCounts && state.recommendedCount) : categoryCounts?.[category];
+    const categoryCount = active && count !== null ? count : scopedCount;
     button.classList.toggle("active", active);
     button.classList.toggle("has-news", category !== "all" && categoryCount > 0);
     button.setAttribute("aria-pressed", String(active));
@@ -520,7 +545,7 @@ $("#newsCategoryFilters").addEventListener("keydown", event => {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
   event.stopPropagation();
-  const buttons = [...event.currentTarget.children], index = buttons.indexOf(event.target);
+  const buttons = [...event.currentTarget.children].filter(button => !button.hidden), index = buttons.indexOf(event.target);
   const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
     : (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
   buttons[next].focus();
@@ -537,7 +562,8 @@ function feedParams() {
           ? "read"
           : "all",
     source_filter: state.source,
-    category: state.collection === "feed" ? state.category : "all",
+    category: state.collection === "feed" && state.category !== "recommended" ? state.category : "all",
+    ...(state.collection === "feed" && state.category === "recommended" ? {recommended:"1"} : {}),
     q: state.query,
     sort_order: state.sortOrder,
     per: "30",
@@ -699,7 +725,9 @@ function renderFeed(added = null) {
   html += state.loading
     ? '<li class="list-message" role="status">正在读取新闻…</li>'
     : !state.items.length
-      ? '<li class="list-message">当前范围没有新闻。可切换筛选，或前往设置「采集与处理 → 采集排期」立即采集。</li>'
+      ? state.category === "recommended" && state.collection === "feed" && !state.recommendation.version
+        ? '<li class="list-message">填写固定关注或固定排除后即可筛选推荐新闻。 <button type="button" class="btn-secondary" id="openRecommendationSettings">设置新闻推荐</button></li>'
+        : '<li class="list-message">当前范围没有新闻。可切换筛选，或前往设置「采集与处理 → 采集排期」立即采集。</li>'
       : state.more
         ? '<li class="load-more-row"><button class="btn-secondary" id="loadMoreBtn" type="button">加载更多</button></li>'
         : '<li class="list-message feed-end">已读到列表末尾</li>';
@@ -797,6 +825,11 @@ async function loadFeed(append = false) {
   try {
     const data = await api(`/api/${state.query ? "search" : "news"}?${params}`, { signal: requestController.signal });
     if (sequence !== state.sequence) return;
+    if (data.recommendation_state && !data.recommendation_state.enabled && state.category === "recommended") {
+      setRecommendationState(data.recommendation_state);
+      if (state.category === "all") return loadFeed();
+    }
+    setRecommendationState(data.recommendation_state);
     state.batch = data.batch;
     for (const item of data.items) stateRead.reconcile(item);
     if (!append) state.items = [];
@@ -809,6 +842,7 @@ async function loadFeed(append = false) {
       state.dateCountsScope = countScope();
       state.total = data.filter_total ?? data.total;
       state.categoryCounts = data.category_counts || null;
+      state.recommendedCount = data.recommended_count ?? null;
       state.categoryCountsScope = scope;
     } else refreshBadges();
     state.more = data.has_more;
@@ -871,6 +905,13 @@ function renderIndexStatus() {
   dot.classList.toggle("failed", failed);
   dot.classList.toggle("syncing", !!data?.running);
 }
+function showNewNewsNotice(fresh = 0) {
+  const newMatches = state.category === "recommended" && !state.more && state.categoryCountsScope === filterCountScope()
+    ? Math.max(0, state.recommendedCount - state.items.filter(item => !item.read_at).length) : 0;
+  $("#newNewsNotice").hidden = !fresh && !newMatches;
+  if (fresh || newMatches) $("#newNewsCount").textContent = fresh ? `有 ${fresh} 条新新闻` : `有 ${newMatches} 条新推荐`;
+}
+
 async function pollCollection() {
   if (document.hidden || collectionPolling) return;
   collectionPolling = true;
@@ -909,15 +950,14 @@ async function pollCollection() {
     }
     if (state.batch !== null && !state.loading && ["feed","important","favorites","read_later"].includes(state.collection)) {
       if (Number.isSafeInteger(data.batch) && data.batch <= state.batch) {
-        $("#newNewsNotice").hidden = true;
+        showNewNewsNotice();
         return;
       }
       const sequence = state.sequence, batch = state.batch, scope = countScope();
       const params = {...feedParams(), count_only:"1", after_batch:String(batch)};
       const fresh = await api(`${state.query ? "/api/search" : "/api/news"}?${new URLSearchParams({...params,feed_filters:"1"})}`);
       if (sequence === state.sequence && batch === state.batch && scope === countScope()) {
-        $("#newNewsNotice").hidden = !fresh.total;
-        $("#newNewsCount").textContent = `有 ${fresh.total} 条新新闻`;
+        showNewNewsNotice(fresh.total);
       }
     }
   } catch {
@@ -1027,12 +1067,16 @@ function applyReadCountChange(id, patch) {
   if (state.collection === "feed" && state.filter === "unread" &&
       state.categoryCountsScope === filterCountScope() && state.categoryCounts &&
       (state.source === "all" || state.source === operation.source) &&
-      (!state.query || state.query === operation.query) && operation.category)
-    state.categoryCounts[operation.category] = Math.max(0, (state.categoryCounts[operation.category] || 0) + delta);
+      (!state.query || state.query === operation.query)) {
+    if (operation.category)
+      state.categoryCounts[operation.category] = Math.max(0, (state.categoryCounts[operation.category] || 0) + delta);
+    if (operation.recommended && state.recommendedCount !== null)
+      state.recommendedCount = Math.max(0, state.recommendedCount + delta);
+  }
   if (state.collection === "feed" && state.filter === "unread" &&
       state.dateCountsScope === countScope() && state.dateCounts &&
       (state.source === "all" || state.source === operation.source) &&
-      (state.category === "all" || state.category === operation.category) &&
+      (state.category === "all" || state.category === operation.category || (state.category === "recommended" && operation.recommended)) &&
       (!state.query || state.query === operation.query))
     state.dateCounts[operation.date] = Math.max(0, (state.dateCounts[operation.date] || 0) + delta);
   if (!readCountsFrame) readCountsFrame = requestAnimationFrame(renderReadCounts);
@@ -1042,13 +1086,13 @@ function trackReadChange(item) {
   if (!readOperations.has(item.id))
     readOperations.set(item.id, {
       read_at: item.read_at, fromFeed: state.collection === "feed",
-      source: sourceKey(item), label: item.source, query: state.query, category: item.category,
+      source: sourceKey(item), label: item.source, query: state.query, category: item.category, recommended: item.recommended,
       date: newsDate(item),
     });
 }
-function setReadState(item, value, silent) {
+function setReadState(item, value, silent, source) {
   trackReadChange(item);
-  return stateWrites.set(item, "read", value, silent).then(saved => {
+  return stateWrites.set(item, "read", value, silent, false, source).then(saved => {
     if (!stateWrites.has(item.id, "read")) readOperations.delete(item.id);
     return saved;
   });
@@ -1110,9 +1154,12 @@ async function updateBadges() {
         if (!countsAreCurrent(snapshot) || feedSequence !== state.sequence || scope !== filterCountScope()) return;
         totalScope = scope;
         state.total = count.filter_total ?? count.total;
+        setRecommendationState(count.recommendation_state);
         state.categoryCounts = count.category_counts || null;
+        state.recommendedCount = count.recommended_count ?? null;
         state.categoryCountsScope = scope;
         updateDates(count);
+        if (state.category === "recommended" && !state.loading) showNewNewsNotice();
         renderFilters();
       }) : null,
     ]);
@@ -1199,6 +1246,7 @@ function switchCollection(collection, { restoreReader = true, restoreReminders =
   readerHighlights.hide();
   clearTimeout(feedEndTimer);
   feedEndTimer = null;
+  if (collection !== "feed" && state.category === "recommended") state.category = "all";
   state.collection = collection;
   renderSources();
   state.filter = ["feed", "read_later"].includes(collection) ? "unread" : "all";
@@ -1611,7 +1659,7 @@ function markReadIds(ids) {
   for (const id of ids) {
     const item = items.get(id);
     if (item && !item.read_at && !stateWrites.has(id, "read"))
-      void setReadState(item, true, true);
+      void setReadState(item, true, true, "feed_scroll");
   }
 }
 function trackFeedReading() {
@@ -1664,10 +1712,10 @@ async function markAllRead() {
       const sourceScope = params.source_filter === "all" ? sourceName : `「${sourceName}」`;
       const search = params.q ? `\n搜索条件：「${params.q}」` : "";
       const category = params.category !== "all" ? `\n新闻分类：「${categoryLabels[params.category]}」` : "";
-      if (!await confirmAction({title:"全部标为已读", trigger:"#markAllReadBtn", message:`确认将${sourceScope}的 ${preview.total} 条未读新闻标为已读？${category}${search}\n包含当前范围内尚未加载的新闻。`, action:"全部标为已读"})) return;
+      if (!await confirmAction({title:"全部标为已读", trigger:"#markAllReadBtn", message:`确认将${sourceScope}的 ${preview.total} 条${params.recommended ? "推荐未读新闻" : "未读新闻"}标为已读？${category}${search}\n包含当前范围内尚未加载的新闻。`, action:"全部标为已读"})) return;
       if (sequence !== state.sequence || scope !== countScope()) return toast(changed);
     }
-    body = {preview_id:preview.preview_id};
+    body = params.recommended ? {preview_id:preview.preview_id, recommended:params.recommended} : {preview_id:preview.preview_id};
   }
   const result = await api(endpoint, {method:"POST", body});
   await loadFeed();
@@ -2007,6 +2055,7 @@ document.addEventListener("click", (event) => {
   if (button?.dataset.filter) {
     if (state.filter !== button.dataset.filter) state.sortOrder = "default";
     state.filter = button.dataset.filter;
+    if (state.filter !== "unread" && state.category === "recommended") state.category = "all";
     loadFeed();
   }
   if (button?.dataset.category) {
@@ -2038,6 +2087,7 @@ document.addEventListener("click", (event) => {
     $(`[data-body-mode="${state.bodyMode}"]`, $("#detailContent"))?.focus({ preventScroll: true });
   }
   if (button?.dataset.closeShortcuts !== undefined) shortcutsDialog(false);
+  if (button?.id === "openRecommendationSettings") void settings.show("recommendations");
   if (button?.id === "loadMoreBtn") loadFeed(true);
   if (button?.id === "retryIdeasBtn") loadIdeas();
   if (button?.id === "loadMoreIdeasBtn") loadIdeas({append: true});

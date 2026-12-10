@@ -44,6 +44,8 @@ GET /api/personal-assistant/reminders/calendar personal_assistant.reminder_calen
 GET /api/personal-assistant/reply-notice personal_assistant.reply_notice
 GET /api/personal-assistant/threads/<thread_id> personal_assistant.thread
 GET /api/reading-checkpoint api_get_reading_checkpoint
+GET /api/recommendations/pinned api_recommendation_pinned
+GET /api/recommendations/progress api_recommendation_progress
 GET /api/release-notes api_release_notes
 GET /api/reports api_reports
 GET /api/reports/<report_id> api_report_detail
@@ -100,6 +102,7 @@ POST /api/personal-assistant/model-options personal_assistant.model_options
 POST /api/personal-assistant/reply-notice personal_assistant.reply_notice
 POST /api/personal-assistant/threads/<thread_id>/messages personal_assistant.send
 POST /api/personal-assistant/threads/<thread_id>/stop personal_assistant.stop
+POST /api/recommendations/retry api_retry_recommendations
 POST /api/reports/<report_id>/read api_report_read
 POST /api/reports/<report_id>/retry api_report_retry
 POST /api/reports/manual api_report_create_manual
@@ -129,5 +132,6 @@ PUT /api/browser-push/device browser_push_device
 PUT /api/personal-assistant/memory/<path:name> personal_assistant.memory_file
 PUT /api/personal-assistant/profile personal_assistant.profile
 PUT /api/reading-checkpoint api_put_reading_checkpoint
+PUT /api/recommendations/pinned api_save_recommendation_pinned
 PUT /api/settings api_settings_update
 PUT /api/settings/secrets/<provider> api_settings_secret_save

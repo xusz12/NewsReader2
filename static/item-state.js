@@ -11,10 +11,12 @@ export class ReadBatchWriter {
     this.scheduled = false;
   }
 
-  add(id) {
+  add(id, source = "unknown") {
     const done = new Promise((resolve, reject) => {
-      if (!this.pending.has(id)) this.pending.set(id, []);
-      this.pending.get(id).push({ resolve, reject });
+      if (!this.pending.has(source)) this.pending.set(source, new Map());
+      const group = this.pending.get(source);
+      if (!group.has(id)) group.set(id, []);
+      group.get(id).push({ resolve, reject });
     });
     if (!this.running && !this.scheduled) {
       this.scheduled = true;
@@ -29,12 +31,14 @@ export class ReadBatchWriter {
     while (this.pending.size) {
       const batch = this.pending;
       this.pending = new Map();
-      try {
-        await this.save([...batch.keys()]);
-        const result = { read_at: new Date().toISOString() };
-        for (const waiters of batch.values()) for (const waiter of waiters) waiter.resolve(result);
-      } catch (error) {
-        for (const waiters of batch.values()) for (const waiter of waiters) waiter.reject(error);
+      for (const [source, group] of batch) {
+        try {
+          await this.save([...group.keys()], source);
+          const result = { read_at: new Date().toISOString() };
+          for (const waiters of group.values()) for (const waiter of waiters) waiter.resolve(result);
+        } catch (error) {
+          for (const waiters of group.values()) for (const waiter of waiters) waiter.reject(error);
+        }
       }
     }
     this.running = false;
@@ -106,7 +110,7 @@ export class ItemStateQueue {
     this.onChange(id, patch);
   }
 
-  set(item, flag, value, silent = false, complete = false) {
+  set(item, flag, value, silent = false, complete = false, source) {
     // Browsing is one-way. Failed optimistic writes can still roll back in flush.
     if (flag === "read" && value !== true) return Promise.resolve(false);
     const id = item.id;
@@ -135,7 +139,7 @@ export class ItemStateQueue {
     }
     const patch = { [`${flag}_at`]: value ? timestamp : null };
     if (flag === "read_later") patch.read_later_done_at = !value && complete ? timestamp : null;
-    queue.desired.set(flag, { value, silent, complete, patch });
+    queue.desired.set(flag, { value, silent, complete, patch, source });
     const done = new Promise(resolve => queue.waiters.push({ resolve, flag, patch }));
     this.publish(id, flag, patch);
     if (!queue.running) void this.flush(id, queue);
@@ -150,7 +154,7 @@ export class ItemStateQueue {
       try {
         const body = Object.fromEntries([...sent].map(([flag, intent]) => [flag, intent.value]));
         if (sent.get("read_later")?.complete) body.read_later_done = true;
-        data = await this.save(id, body);
+        data = await this.save(id, body, sent.get("read")?.source);
         data = data.state || data;
       } catch (failure) { error = failure; }
       const saved = {};

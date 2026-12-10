@@ -274,7 +274,7 @@ def parse_response(payload: object) -> dict:
             "model": model, "usage_json": json.dumps(payload.get("usage", {}))}
 
 
-def classify(title: str, key: str, model: str, *, summary="", tracked_topics=None, include_category=True, milestone=None, provider="jev") -> dict:
+def classify(title: str, key: str, model: str, *, summary="", tracked_topics=None, include_category=True, milestone=None, provider="jev", recommendation=None) -> dict:
     questions = dict(RULES["questions"]) if include_category else {}
     state = title
     if tracked_topics:
@@ -295,6 +295,8 @@ def classify(title: str, key: str, model: str, *, summary="", tracked_topics=Non
                              "不属于": "报道重点在主题范围之外，或符合排除范围。",
                              "信息不足": "标题和已有摘要不足以确定关联，不自动纳入。"},
             }
+    if recommendation:
+        questions["recommended"] = recommendation
     if milestone:
         state = {"title":title,"summary":summary}
         rules = milestone["rules"]
@@ -324,6 +326,9 @@ def classify(title: str, key: str, model: str, *, summary="", tracked_topics=Non
             result = parse_response(payload) if include_category else {}
             if include_category:
                 result["provider"] = provider
+            if recommendation:
+                result["_recommendation_result"] = {**payload["answers"]["recommended"], "model": payload["model"],
+                                                     "provider": provider, "usage": payload.get("usage", {})}
             if milestone:
                 result["_milestone_result"] = {**payload["answers"]["milestone"], "model": payload["model"], "provider": provider}
             if tracked_topics:
@@ -605,9 +610,10 @@ def attach(conn: sqlite3.Connection, items: list[dict]) -> None:
 
 class Service:
     def __init__(self, connect, config, runner=classify, *, concurrency=DEFAULT_CLASSIFICATION_CONCURRENCY, topic_queue=None,
-                 backup_config=None, clock=time.monotonic):
+                 backup_config=None, clock=time.monotonic, recommendation_queue=None):
         self.connect, self.config, self.runner = connect, config, runner
         self.topic_queue = topic_queue
+        self.recommendation_queue = recommendation_queue
         self.stop = threading.Event()
         self.threads = []
         self.lock = threading.RLock()
@@ -646,9 +652,15 @@ class Service:
             if self.enabled and not milestone_work:
                 job = claim(conn, unread_only=self.unread_only, item_id=topic_work["item"]["id"] if topic_work else None,
                             exclude_topic_running=self.topic_queue is not None)
-        return database, job, topic_work, milestone_work
+            recommendation = None
+            if self.recommendation_queue and not milestone_work:
+                item_id = job["item_id"] if job else None
+                if topic_work:
+                    item_id = topic_work["item"]["id"]
+                recommendation = self.recommendation_queue.claim(conn, item_id)
+        return database, job, topic_work, milestone_work, recommendation
 
-    def _run(self, attempt, job, topic_work, milestone_work):
+    def _run(self, attempt, job, topic_work, milestone_work, recommendation):
         options = {"provider": attempt.provider} if attempt.provider != "jev" else {}
         if milestone_work:
             item = milestone_work["item"]
@@ -657,14 +669,16 @@ class Service:
             item = topic_work["item"]
             options.update(summary=item["summary"], tracked_topics=topic_work["topics"], include_category=bool(job))
         else:
-            item = job
+            item = job or recommendation
+        if recommendation:
+            options.update(recommendation=recommendation["question"], include_category=bool(job))
         return self.runner(item["title"], attempt.key, attempt.model, **options)
 
     def process_one(self, key: str, model: str, *, provider="jev", config_revision=None) -> bool:
         with self.lock:
             if config_revision is not None and config_revision != self.config_revision:
                 return False
-            if not self.enabled and self.topic_queue is None:
+            if not self.enabled and self.topic_queue is None and self.recommendation_queue is None:
                 return False
             if sum(lane.active for lane in self.lanes.values()) >= self.gate.limit:
                 return False
@@ -690,18 +704,21 @@ class Service:
                 self.lanes[attempt.provider].release_attempt(attempt)
                 return False
             try:
-                database, job, topic_work, milestone_work = self._claim()
+                database, job, topic_work, milestone_work, recommendation = self._claim()
             except BaseException:
                 self.lanes[attempt.provider].release_attempt(attempt)
                 raise
-            if not (job or topic_work or milestone_work):
+            if not (job or topic_work or milestone_work or recommendation):
                 self.lanes[attempt.provider].release_attempt(attempt)
                 return False
-        result, error = self._dispatch(attempt, provider, revision, allow_backup, job, topic_work, milestone_work)
+        result, error = self._dispatch(attempt, provider, revision, allow_backup, job, topic_work, milestone_work, recommendation)
         with closing(self.connect()) as conn:
             if conn.execute("PRAGMA database_list").fetchone()[2] != database:
                 return True
+            answer = (result or {}).pop("_recommendation_result", None)
             answers = (result or {}).pop("_topic_results", {})
+            if recommendation:
+                self.recommendation_queue.finish(conn, recommendation, answer, error)
             if job:
                 finish(conn, job, result, error)
             if topic_work:
@@ -710,10 +727,10 @@ class Service:
                 self.topic_queue.finish_milestone(conn,milestone_work,(result or {}).get("_milestone_result"),error)
         return True
 
-    def _dispatch(self, attempt, provider, revision, allow_backup, job, topic_work, milestone_work):
+    def _dispatch(self, attempt, provider, revision, allow_backup, job, topic_work, milestone_work, recommendation):
         while attempt:
             try:
-                result = self._run(attempt, job, topic_work, milestone_work)
+                result = self._run(attempt, job, topic_work, milestone_work, recommendation)
                 error = None
             except ClassificationError as exc:
                 result, error = None, exc
@@ -756,17 +773,18 @@ class Service:
             revision, preferred = self.config_revision, self.provider
         with closing(self.connect()) as conn:
             now = time.time()
-            if not (self.topic_queue and self.topic_queue.has_work(conn, now)):
-                if not enabled or not _classification_due(conn, now, *_candidate_query(
-                        now, unread_only, None, self.topic_queue is not None)):
-                    return False
+            if not ((self.topic_queue and self.topic_queue.has_work(conn, now))
+                    or (enabled and _classification_due(conn, now, *_candidate_query(
+                        now, unread_only, None, self.topic_queue is not None)))
+                    or (self.recommendation_queue and self.recommendation_queue.has_work(conn, now))):
+                return False
         config = self.config()
         provider = config[2] if len(config) > 2 else preferred
         return self.process_one(*config[:2], provider=provider, config_revision=revision)
 
     def loop(self):
         while not self.stop.is_set():
-            if not self.enabled and self.topic_queue is None:
+            if not self.enabled and self.topic_queue is None and self.recommendation_queue is None:
                 self.stop.wait(5)
                 continue
             worked = False

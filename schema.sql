@@ -80,7 +80,8 @@ CREATE TABLE IF NOT EXISTS item_state (
   read_later_at TEXT,
   read_later_done_at TEXT,
   favorite_at TEXT,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  read_source TEXT
 );
 
 CREATE TRIGGER IF NOT EXISTS item_state_read_later_insert
@@ -451,3 +452,38 @@ CREATE TABLE IF NOT EXISTS application_update_checks (
   latest_version TEXT,
   seen_version TEXT
 );
+
+CREATE TABLE IF NOT EXISTS recommendation_pinned (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  interests_json TEXT NOT NULL DEFAULT '[]',
+  exclusions_json TEXT NOT NULL DEFAULT '[]',
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+  rule_version TEXT,
+  result_revision INTEGER NOT NULL DEFAULT 0,
+  updated_at REAL NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO recommendation_pinned(singleton) VALUES(1);
+
+CREATE TABLE IF NOT EXISTS item_recommendations (
+  item_id TEXT PRIMARY KEY NOT NULL,
+  title TEXT NOT NULL,
+  title_hash TEXT NOT NULL,
+  rule_version TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','done','failed')),
+  recommended INTEGER CHECK(recommended IN (0,1)),
+  probability REAL,
+  provider TEXT,
+  model TEXT,
+  usage_json TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at REAL NOT NULL DEFAULT 0,
+  lease_token TEXT,
+  lease_until REAL NOT NULL DEFAULT 0,
+  last_error TEXT,
+  updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recommendation_queue ON item_recommendations(status,next_attempt_at);
+CREATE INDEX IF NOT EXISTS idx_recommended_items ON item_recommendations(recommended,status,rule_version,item_id);
+CREATE TRIGGER IF NOT EXISTS item_recommendations_delete AFTER DELETE ON items BEGIN
+  DELETE FROM item_recommendations WHERE item_id=OLD.id;
+END;

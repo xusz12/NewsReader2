@@ -42,6 +42,8 @@ def test_baseline_historical_rows_survive_each_initialization(tmp_path, monkeypa
         runtime.initialize()
         with closing(sqlite3.connect(path)) as conn:
             for name, expected in before.items():
+                if name == "item_state":
+                    expected = [(*row, None) for row in expected]
                 assert conn.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall() == expected, name
             indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
             assert RETIRED_INDEXES.issubset(indexes)

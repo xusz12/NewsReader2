@@ -259,6 +259,18 @@ def seed_legacy_highlight(ident):
     return flask.jsonify(ok=True)
 
 
+@module.app.post('/__test/recommendation-results')
+def recommendation_results():
+    ids = (flask.request.get_json(silent=True) or {}).get('ids', [f'ui-{i:03}' for i in range(45)])
+    with module.runtime.db.connect() as conn:
+        changed = conn.execute("""UPDATE item_recommendations SET status='done',recommended=1,probability=.9,updated_at=?
+            WHERE status='pending' AND item_id IN (SELECT value FROM json_each(?))""",
+            (time.time(), json.dumps(ids))).rowcount
+        if changed:
+            conn.execute("UPDATE recommendation_pinned SET result_revision=result_revision+1 WHERE singleton=1")
+    return {"ok": True}
+
+
 @module.app.post('/__test/reset-reading')
 def reset_reading():
     ids = (flask.request.get_json(silent=True) or {}).get('item_ids')

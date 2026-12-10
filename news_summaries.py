@@ -912,8 +912,10 @@ class Service:
                         raise ValueError("summary_save_failed")
                     # Mark only the snapshotted IDs, preserve existing manual read timestamps and all other marks.
                     c.executemany(
-                        """INSERT INTO item_state(item_id,read_at,updated_at) VALUES(?,?,?)
-     ON CONFLICT(item_id) DO UPDATE SET read_at=COALESCE(item_state.read_at,excluded.read_at),updated_at=excluded.updated_at""",
+                        """INSERT INTO item_state(item_id,read_at,read_source,updated_at) VALUES(?,?,'summary',?)
+                           ON CONFLICT(item_id) DO UPDATE SET
+                             read_source=CASE WHEN item_state.read_at IS NULL THEN excluded.read_source ELSE item_state.read_source END,
+                             read_at=COALESCE(item_state.read_at,excluded.read_at),updated_at=excluded.updated_at""",
                         [(i["id"], ts, ts) for i in s.get("all_items", s["items"])],
                     )
                     final = c.execute(

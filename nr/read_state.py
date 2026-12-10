@@ -9,21 +9,23 @@ from datetime import datetime
 from flask import jsonify, request
 
 import news_classification
+import news_recommendations
 import news_collection
 import news_versions
 from feed_sources import is_bloomberg_video_url, visible_news_sql
 from nr import database, reading
 
 
-def mark_news_read(conn, encoded_ids):
+def mark_news_read(conn, encoded_ids, source):
     ts = database.now_ts()
     return conn.execute("""
-        INSERT INTO item_state(item_id, read_at, updated_at)
-        SELECT id, ?, ? FROM items WHERE id IN (SELECT value FROM json_each(?))
+        INSERT INTO item_state(item_id, read_at, read_source, updated_at)
+        SELECT id, ?, ?, ? FROM items WHERE id IN (SELECT value FROM json_each(?))
         ON CONFLICT(item_id) DO UPDATE SET
+          read_source=CASE WHEN item_state.read_at IS NULL THEN excluded.read_source ELSE item_state.read_source END,
           read_at=COALESCE(item_state.read_at, excluded.read_at),
           updated_at=excluded.updated_at
-    """, (ts, ts, encoded_ids)).rowcount
+    """, (ts, source, ts, encoded_ids)).rowcount
 
 
 def bulk_read_scope(body, *, later, collection):
@@ -63,6 +65,8 @@ def bulk_read_scope(body, *, later, collection):
             terms.append(source)
             args.extend(values)
         where = "WHERE " + " AND ".join(terms)
+    if news_recommendations.parse_filter(body.get("recommended", 0)):
+        where += " AND st.read_at IS NULL AND " + news_recommendations.MATCHES
     if "batch" in body and (search or not later):
         batch, values = news_collection.batch_clause(body["batch"], item_lookup=collection in {"favorites", "important", "read_later"})
         where += batch
@@ -92,6 +96,10 @@ def bulk_read_response(db, *, later):
             or any(body.get(key) is not None and not isinstance(body[key], str)
                    for key in ("q", "range", "time", "source_filter", "read_filter", "collection"))):
         return jsonify(ok=False, error="invalid_payload"), 400
+    try:
+        news_recommendations.parse_filter(body.get("recommended", 0))
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
     collection = (body.get("collection") or ("read_later" if later else "feed")).strip().lower()
     if collection == "market_tags":
         return jsonify(ok=False, error="invalid_collection"), 400
@@ -113,7 +121,7 @@ def bulk_read_response(db, *, later):
             if row is None or preview_id.startswith("later-") != later:
                 return jsonify(ok=False, error="read_preview_expired"), 409
             if not later:
-                return jsonify(ok=True, marked=mark_news_read(conn, row["item_ids"]))
+                return jsonify(ok=True, marked=mark_news_read(conn, row["item_ids"], "bulk_read"))
             scope = """FROM items JOIN item_state st ON st.item_id=items.id
                 WHERE st.read_later_at IS NOT NULL AND items.id IN (SELECT value FROM json_each(?))"""
             args = (row["item_ids"],)
@@ -243,9 +251,10 @@ def register(app, db, enqueue_detail_job):
             with conn:
                 conn.execute(
                     """
-                INSERT INTO item_state(item_id, read_at, important_at, read_later_at, read_later_done_at, favorite_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO item_state(item_id, read_at, read_source, important_at, read_later_at, read_later_done_at, favorite_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(item_id) DO UPDATE SET
+                  read_source=CASE WHEN item_state.read_at IS NULL THEN excluded.read_source ELSE item_state.read_source END,
                   read_at=COALESCE(item_state.read_at,excluded.read_at),
                   important_at=excluded.important_at,
                   read_later_at=excluded.read_later_at,
@@ -253,7 +262,7 @@ def register(app, db, enqueue_detail_job):
                   favorite_at=excluded.favorite_at,
                   updated_at=excluded.updated_at
                 """,
-                    (item_id, read_at, important_at, read_later_at, read_later_done_at, favorite_at, ts),
+                    (item_id, read_at, 'action' if read_at else None, important_at, read_later_at, read_later_done_at, favorite_at, ts),
                 )
                 if "read_later" in body:
                     if item_row["url"]:
@@ -318,6 +327,8 @@ def register(app, db, enqueue_detail_job):
     @app.post("/api/news/mark-read-by-ids")
     def api_mark_read_by_ids():
         body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict) or body.get("source", "unknown") not in ("feed_scroll", "topic_view", "report_read", "unknown"):
+            return jsonify(ok=False, error="invalid_read_source"), 400
         raw_item_ids = body.get("item_ids")
         if not isinstance(raw_item_ids, list):
             return jsonify({"ok": False, "error": "invalid_item_ids"}), 400
@@ -329,7 +340,7 @@ def register(app, db, enqueue_detail_job):
         conn = db.connect()
         try:
             with conn:
-                marked = mark_news_read(conn, json.dumps(item_ids))
+                marked = mark_news_read(conn, json.dumps(item_ids), body.get("source", "unknown"))
         finally:
             conn.close()
         return jsonify({"ok": True, "marked": marked})
