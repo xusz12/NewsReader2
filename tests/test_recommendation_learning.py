@@ -1,0 +1,313 @@
+import hashlib
+import json
+from contextlib import closing
+from datetime import datetime, timedelta
+
+import pytest
+
+import news_recommendations as online
+import recommendation_learning as learning
+import recommendation_rules as rules
+import recommendation_samples as samples
+from test_news_classification import classification_api, insert
+
+
+AT = datetime(2028, 4, 3, 12, tzinfo=learning.TZ)
+MARK = (AT - timedelta(days=2)).isoformat()
+OLD = (AT - timedelta(days=140)).isoformat()
+INTEREST = {"id":"nuclear","rule":"核电机组取得许可","weight":.8,"reason":"用户标记了核电进展","evidence":["S1"]}
+EMPTY = {"interests": [], "exclusions":[]}
+URL = "/api/recommendations/"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    module, client = classification_api(tmp_path, monkeypatch)
+    service = module.runtime.jobs.learning
+    service.clock = lambda: AT.timestamp()
+    service.runner = lambda *args, **kwargs: json.dumps(dict(interests=[INTEREST], exclusions=[], removals=[]))
+    return module.runtime.db, client, service
+
+
+def seed(db, positives=15, negatives=50):
+    with closing(db.connect()) as conn, conn:
+        for i in range(positives + negatives):
+            ident = f'event-{i}'
+            title = hashlib.blake2s(ident.encode()).hexdigest()[:24]
+            insert(conn, ident, title)
+            conn.execute("""INSERT INTO item_state(item_id,read_at,read_source,important_at,updated_at)
+                VALUES (?,?,?,?,?)""", (ident, OLD if i < positives else MARK, 'action' if i < positives else 'feed_scroll',
+                MARK if i < positives else None, MARK))
+        insert(conn, 'unread', '核电项目获得许可')
+
+
+def state(client):
+    response = client.get(URL + "learning")
+    assert response.status_code == 200
+    return response.json
+
+
+def act(client, version, action='activate', **body):
+    return client.post(URL + f'rules/{version}/{action}', json=body)
+
+
+def generate(client, service):
+    assert client.post(URL + 'learn').status_code == 202
+    assert client.post(URL + 'learn').status_code == 409
+    assert service.process_one()
+    return state(client)
+
+
+def test_feedback_times_unknown_history_notes_legacy_and_independent_events(env):
+    db, client, _ = env
+    with closing(db.connect()) as conn, conn:
+        def story(key, title, read=MARK, source='feed_scroll', important=None, later=None, done=None, match=None):
+            insert(conn, key, title)
+            conn.execute("""INSERT INTO item_state(item_id,read_at,read_source,important_at,read_later_at,read_later_done_at,updated_at)
+                VALUES (?,?,?,?,?,?,?)""", (key, read, source, important, later, done, MARK))
+            if match is not None:
+                conn.execute("""INSERT INTO item_recommendations(item_id,title,title_hash,rule_version,status,recommended,updated_at)
+                    VALUES (?,?,?,'historic','done',?,0)""", (key,title,online.fingerprint(title),match))
+        story('kept','联邦政府批准海上核电示范堆商运', OLD, 'action', important=MARK, match=1)
+        story('copy','联邦政府批准海上核电示范堆商运！')
+        story('later','旅行者一号重新发回遥测数据', OLD, None, later=MARK, match=0)
+        story('later-copy','旅行者一号重新发回遥测数据！', later=MARK)
+        story('done','肾病临床试验达到主要终点', done=MARK)
+        story('never','没有浏览过的标题', None, None, important=MARK)
+        story('too-old','从前已标记的旧标题', OLD, important=OLD)
+        story('skipped','一季度啤酒销售榜公布', match=1)
+        story('same-negative','一季度啤酒销售榜公布。')
+        story('tn','北方寒潮将持续一周', match=0)
+        story('unknown','甲地铁路改道通车')
+        story('pending','旗鱼迁徙路线更新')
+        conn.execute("""INSERT INTO item_recommendations(item_id,title,title_hash,rule_version,updated_at)
+            VALUES ('pending','旗鱼迁徙路线更新','hash','historic',0)""")
+        story('late','太空望远镜发现遥远行星', important=MARK, match=1)
+        conn.execute("UPDATE item_recommendations SET updated_at=? WHERE item_id='late'", (samples.timestamp(MARK)+1,))
+        story('changed','城市公布旧桥修缮日期', match=0)
+        conn.execute("UPDATE item_recommendations SET title='另一个标题' WHERE item_id='changed'")
+        story('bulk','批量已读的新闻', source='bulk_read')
+        story('legacy','早期逐条浏览的标题', (AT-timedelta(days=5)).isoformat(), None)
+        for i in range(10):
+            story(f'old-batch{i}', '同秒批量记录' + str(i), (AT-timedelta(days=4)).isoformat(), None)
+        for key, title in [('note-user','金星表面温度测量'),('note-agent','新发掘的玛雅古迹'),('other-title','此链接后来的另一个标题')]:
+            story(key, title, OLD, 'action')
+        conn.execute("UPDATE items SET url='same-url' WHERE id IN ('note-agent','other-title')")
+        for key, author, url in [('note-user','user','https://example.com/note-user'),('note-agent','agent','same-url')]:
+            conn.execute("INSERT INTO article_notes VALUES (?,?,?,?)",(url,'想法',MARK,MARK))
+            conn.execute("INSERT INTO article_note_entries VALUES (?,?,?,?,?)",(key,url,'想法',MARK,MARK))
+            conn.execute("INSERT INTO article_note_metadata(note_id,author,origin_item_id) VALUES (?,?,?)",(key,author,key))
+        for key in ('old-note-a', 'old-note-b'):
+            story(key, key, OLD, 'action')
+        conn.execute("UPDATE items SET url='legacy-ambiguous' WHERE id IN ('old-note-a','old-note-b')")
+        conn.execute("INSERT INTO article_notes VALUES ('legacy-ambiguous','旧想法',?,?)", (MARK,MARK))
+        story('prefetched','无人标记的已缓存全文', OLD, None)
+        conn.execute("""INSERT INTO article_details(url,fetched_at,updated_at) VALUES ('https://example.com/prefetched',?,?)""", (MARK,MARK))
+        bounds = ((AT-timedelta(days=60)).isoformat(), AT.isoformat())
+        stats, picked = samples.collect(conn, *bounds, True)
+        records = {r['item_id']:r for r in picked.values()}
+        assert {k for k,r in records.items() if r['signal'] in ('title_interest','confirmed_value')} == {'kept','later','done','note-user','note-agent','late'}
+        assert stats['positive'] == 6 and stats['negative'] == 6
+        assert stats['historical_negative'] == 1 and stats['duplicates'] == 3
+        assert records['kept']['quadrant'] == 'TP' and records['later']['quadrant'] == 'FN'
+        assert records['pending']['quadrant'] == records['unknown']['quadrant'] == 'unknown'
+        assert records['late']['quadrant'] == records['changed']['quadrant'] == 'unknown'
+        assert records['tn']['quadrant'] == 'TN'
+        assert samples.collect(conn,*bounds,False)[0]['negative'] == 5
+
+
+def test_cold_guard_stores_counts_preserves_draft_and_spends_no_call(env):
+    db, client, service = env
+    seed(db,14,50)
+    service.runner = lambda *a, **kw: pytest.fail("unexpected model call")
+    result = generate(client,service)
+    assert result['job']['skip_reason'] == 'insufficient_samples'
+    assert (result['job']['stats']['positive'],result['job']['stats']['negative']) == (14,50)
+    assert result['draft'] is result['active'] is None
+
+
+def test_draft_lifecycle_uses_latest_pinned_and_same_period_decay(env):
+    db, client, service = env
+    seed(db)
+    assert client.put('/api/settings',json={'recommendations':{'enabled': True}}).status_code == 200
+    first = generate(client,service)['draft']
+    assert first['base_version'] is None and first['changes'][0]['evidence'][0]['title']
+    assert (datetime.fromisoformat(first['period_end']) - datetime.fromisoformat(first['period_start'])).days == 90
+    assert client.put(URL+'pinned',json={'interests':[],'exclusions':['体育']}).status_code == 200
+    assert act(client, first['version']).status_code == 200
+    with closing(db.connect()) as conn:
+        job = online.claim(conn,'unread')
+        assert '核电机组' in job['question']['instructions'] and '体育' in job['question']['instructions']
+        assert online.finish(conn,job,dict(noul=.9,provider='local',model='test'),None)
+        conn.execute("INSERT INTO item_state(item_id,read_at,updated_at) VALUES('unread',?,?)",(MARK,MARK))
+        conn.commit()
+        frozen = tuple(conn.execute("SELECT * FROM item_recommendations WHERE item_id='unread'").fetchone())
+    service.clock = lambda: AT.replace(month=6).timestamp()
+    with closing(db.connect()) as conn, conn:
+        when = AT.replace(month=6, day=2).isoformat()
+        conn.execute("UPDATE item_state SET important_at=? WHERE important_at IS NOT NULL",(when,))
+        conn.execute("UPDATE item_state SET read_at=? WHERE read_source='feed_scroll'",(when,))
+    service.runner = lambda *args,**kw: json.dumps({**EMPTY,'removals':[]})
+    second = generate(client,service)['draft']
+    assert second['learned']['interests'][0]['weight'] == .6
+    assert second['changes'][0]['evidence'] == []
+    assert act(client,second['version']).status_code == 200
+    third = generate(client,service)['draft']
+    assert third['learned']['interests'][0]['weight'] == .6
+    assert not third['changes']
+    assert act(client,third['version'],'discard').status_code == 200
+    assert state(client)['active']['version'] == second['version']
+    assert act(client,first['version']).status_code == 200
+    assert act(client,'pinned-only').status_code == 200
+    after = state(client)
+    assert after['active'] is None and len(after['history']) == 2
+    with closing(db.connect()) as conn:
+        assert online.state(conn)['version'] == online.compile_rule(online.pinned(conn))['version']
+        assert tuple(conn.execute("SELECT * FROM item_recommendations WHERE item_id='unread'").fetchone()) == frozen
+
+
+def test_failed_or_stale_generation_never_replaces_current_rules(env):
+    db,client,service = env
+    seed(db)
+    draft = generate(client,service)['draft']
+    service.runner = lambda *args,**kwargs: "invalid"
+    failed = generate(client,service)
+    assert failed['job']['status'] == 'failed' and failed['draft']['version'] == draft['version']
+    def switch(*args, **kwargs):
+        assert act(client,draft['version']).status_code == 200
+        return json.dumps(dict(interests=[INTEREST], exclusions=[],removals=[]))
+    service.runner = switch
+    result = generate(client,service)
+    assert result['job']['skip_reason'] == 'base_changed' and result['draft'] is None
+    assert result['active']['version'] == draft['version']
+    assert act(client,'pinned-only',expected_active='stale').status_code == 409
+
+
+def test_job_keeps_model_snapshot_and_latest_fixed_preferences_can_activate(env):
+    db, client, service = env
+    seed(db)
+    def select_model(name):
+        model = {'runtime':'pi','pi':{'provider':'test','model':name}}
+        assert client.put('/api/settings', json={'feature_models':{'recommendations':model}}).status_code == 200
+    select_model('first')
+    assert client.post(URL+'learn').status_code == 202
+    select_model('second')
+    def run(config, prompt, **kwargs):
+        assert config == {'runtime':'pi','pi':{'provider':'test','model':'first'}}
+        assert kwargs['task'] == 'recommendation_rules' and 'confirmed_value' in prompt
+        assert client.put(URL+'pinned',json={'interests':[],'exclusions':['商业广告']}).status_code == 200
+        return json.dumps(dict(interests=[INTEREST], exclusions=[], removals=[]))
+    service.runner = run
+    assert service.process_one()
+    draft = state(client)['draft']
+    assert draft['base_version'] is None and 'first' in draft['model_label']
+    assert act(client,draft['version']).status_code == 200
+    with closing(db.connect()) as conn:
+        combined = online.compile_rule(online.pinned(conn), online.active_learned(conn))
+        assert '商业广告' in combined['question']['instructions']
+        assert '核电机组' in combined['question']['instructions']
+
+
+def test_valid_draft_replaces_previous_and_insufficient_contrasts_preserve_it(env):
+    db, client, service = env
+    seed(db)
+    first = generate(client, service)['draft']
+    second = generate(client, service)['draft']
+    assert first['version'] != second['version'] and act(client, first['version']).status_code == 409
+    with closing(db.connect()) as conn, conn:
+        conn.execute("UPDATE item_state SET read_source='bulk_read' WHERE item_id='event-64'")
+    service.runner = lambda *args, **kwargs: pytest.fail("unexpected model call")
+    skipped = generate(client, service)
+    assert skipped['job']['skip_reason'] == 'insufficient_samples'
+    assert skipped['job']['stats']['negative'] == 49
+    assert skipped['draft']['version'] == second['version'] and skipped['active'] is None
+
+
+def test_scheduled_window_pause_restart_and_expired_lease(env):
+    db,client,service = env
+    ts = [AT.replace(month=3).timestamp()]
+    service.clock = lambda: ts[0]
+    client.put('/api/settings', json={'recommendations':{'enabled':True}})
+    with closing(db.connect()) as conn, conn:
+        conn.execute("UPDATE recommendation_learning_schedule SET scheduled_through=?",(ts[0],))
+    assert state(client)['schedule']['next_at'] == '2028-04-01T08:00:00+08:00'
+    ts[0] = AT.replace(day=1,hour=8).timestamp()
+    service.schedule()
+    job = state(client)['job']
+    assert job['period_start'].startswith('2028-02-01T00:00') and job['period_end'].startswith('2028-04-01T00:00')
+    service.schedule()
+    first = service.claim()
+    assert service.claim() is None
+    ts[0] += 601
+    replacement = learning.LearningService(db.connect,service.settings,clock=service.clock)
+    new = replacement.claim()
+    assert first['id'] == new['id'] and first['lease_token'] != new['lease_token']
+    service.finish(first,{},error='stale')
+    assert state(client)['job']['status'] == 'running'
+    replacement.finish(new,{},skip='insufficient_samples')
+    client.post(URL+'learning/schedule-pause',json={'paused':True})
+    ts[0] = AT.replace(month=7).timestamp()
+    service.schedule()
+    assert state(client)['job']['id'] == first['id']
+    assert generate(client,service)['job']['trigger_kind'] == 'manual'
+    for _ in range(2):
+        client.post(URL+'learning/schedule-pause',json={'paused':False})
+    assert state(client)['schedule']['next_at'] == '2028-08-01T08:00:00+08:00'
+    client.put('/api/settings',json={'recommendations':{'enabled':False}})
+    ts[0] = AT.replace(month=9).timestamp()
+    service.schedule()
+    assert not state(client)['schedule']['next_at']
+    with closing(db.connect()) as conn:
+        assert conn.execute("SELECT count(*) FROM recommendation_learning_jobs WHERE trigger_kind='scheduled'").fetchone()[0] == 1
+
+
+def test_disabling_recommendations_during_scheduled_inference_discards_its_result(env):
+    db, client, service = env
+    seed(db)
+    assert client.put('/api/settings', json={'recommendations':{'enabled':True}}).status_code == 200
+    prior = generate(client,service)['draft']
+    with closing(db.connect()) as conn, conn:
+        slot = learning.slot_at(AT)
+        conn.execute("UPDATE recommendation_learning_schedule SET scheduled_through=?", ((slot-timedelta(days=1)).timestamp(),))
+        conn.execute("UPDATE item_state SET important_at='2028-03-20T16:00:00+08:00' WHERE important_at IS NOT NULL")
+        conn.execute("UPDATE item_state SET read_at='2028-03-20T16:00:00+08:00' WHERE read_source='feed_scroll'")
+    service.schedule()
+    def turn_off(*args, **kwargs):
+        assert client.put('/api/settings', json={'recommendations':{'enabled':False}}).status_code == 200
+        return json.dumps(dict(interests=[INTEREST], exclusions=[], removals=[]))
+    service.runner = turn_off
+    assert service.process_one()
+    after = state(client)
+    assert after['job']['skip_reason'] == 'disabled'
+    assert after['draft']['version'] == prior['version'] and after['schedule']['next_at'] is None
+
+
+def test_similarity_prefilter_preserves_jaccard_containment_and_time_boundaries():
+    core = '航天探测器进入预定轨道'
+    long = '科学团队正式发布最新测量结果并证实' + core + '地面人员正在开展设备检查和数据核验'
+    base = dict(positive=True,published=0,read=0)
+    for first, second, gap, match in [
+        (core, long, 72*3600, True), (long, core, 72*3600, True),
+        (core, long, 72*3600+1, False), (core+'甲', core+'乙', 0, True),
+        ('相同栏目天然气储量公布', '相同栏目冷空气走向变化', 0, False),
+    ]:
+        rows = [dict(base,url='a',title=first), dict(base,url='b',title=second,published=gap,read=gap)]
+        index = samples.EventIndex(rows)
+        assert index.add(rows[0])
+        assert index.add(rows[1]) is not match
+
+
+def test_strict_rules_evidence_and_natural_expiry():
+    sample = {'S1':dict(item_id='one',title='核电机组取得许可', signal='confirmed_value')}
+    active = dict(interests=[dict(id='core',rule='建设进度',weight=.21,reason='历史信号')],exclusions=[])
+    baseline = rules.decayed(active,'2028-06','2028-04')
+    empty,changes = rules.validated_changes(json.dumps({**EMPTY,'removals':[]}),active,baseline,sample)
+    assert empty == EMPTY and changes[0]['after'] is None
+    for proposal in ([dict(INTEREST,evidence=['invented'])], [dict(INTEREST,weight=True)],
+                     [dict(INTEREST,weight=2)], [dict(INTEREST,weight=float('nan'))], [INTEREST]*9):
+        with pytest.raises(ValueError,match='invalid_recommendation_rules'):
+            rules.validated_changes(json.dumps(dict(interests=proposal,exclusions=[],removals=[])),{},EMPTY,sample)
+    version = online.compile_rule(EMPTY,active)['version']
+    assert version == online.compile_rule(EMPTY,{**active,'interests':[{**active['interests'][0],'reason':'不同措辞'}]})['version']
+    fixed = dict(interests=['核电进展'], exclusions=['足球行情'])
+    assert online.compile_rule(fixed, EMPTY)['version'] == 'acce7fe7ee357a89fad4d070c8cc2fa766d85c57c345e65edc5eddfd23f8c4f7'

@@ -172,3 +172,13 @@ test('material summaries and research use isolated OAR turns with distinct searc
     assert.throws(() => codexOptions({...value, web_search: search === 'live' ? 'disabled' : 'live'}), /codex_session_invalid/);
   }
 });
+
+test('学习规则使用独立无工具会话并应用隔离启动参数', () => {
+  const turn={...request,task:'recommendation_rules',task_launch_args:['--disable','shell_tool']};
+  const options=codexOptions(turn);
+  assert.equal(options.nrEphemeral,true);
+  for(const arg of ['project_doc_max_bytes=0','web_search="disabled"','shell_tool']) assert.ok(options.launchArgs.includes(arg));
+  for(const extra of [{resume:id},{web_search:'live'}]) {
+    assert.throws(()=>codexOptions({...turn,...extra}),/codex_session_invalid/);
+  }
+});

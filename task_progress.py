@@ -52,7 +52,14 @@ def snapshot(conn):
             notices['report'] = max(notices.get('report', 0), notice)
     reports = conn.execute(f"""SELECT {periodic_reports.OBSERVATION_COLUMNS},n.dismissed {REPORT_SCOPE}
         ORDER BY CASE r.status WHEN 'running' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,r.scheduled_at,r.id LIMIT 10""")
-    return {'database_token':meta['database_token'], 'notices':notices, 'topics':{'items':list(topics.values())},
+    learning = [dict(row) for row in conn.execute("""SELECT j.id,j.status,j.error,j.model_label,n.id AS notice
+        FROM recommendation_learning_jobs j LEFT JOIN task_progress_notices n
+        ON n.source='recommendation_learning' AND n.item_key=j.id
+        WHERE j.status IN ('pending','running') OR (j.status='failed' AND n.dismissed=0)
+        ORDER BY j.created_at DESC""")]
+    if ids := [row['notice'] for row in learning if row['notice']]:
+        notices['recommendation_learning'] = max(ids)
+    return {'recommendation_learning':learning,'database_token':meta['database_token'], 'notices':notices, 'topics':{'items':list(topics.values())},
         'reports':{'items':[{**periodic_reports.execution_record(row), 'error_dismissed':bool(row['dismissed'])} for row in reports],
             'counts':{status:counts.get(status,0) for status in ('running','pending','failed')},
             'total':sum(counts.values())}}

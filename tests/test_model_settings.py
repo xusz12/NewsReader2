@@ -48,11 +48,13 @@ def test_feature_models_migrate_once_and_do_not_share_mutable_settings(monkeypat
     assert loaded['agent']['runtime'] == 'pi'
     assert loaded['feature_models']['topics']['runtime'] == 'codex'
     assert loaded['feature_models']['reports']['pi']['model'] == 'old-pi'
+    assert loaded['feature_models']['recommendations']['runtime'] == 'codex'
     copy = settings.feature_model_config(loaded, 'topics')
     copy['codex']['model'] = 'changed'
     assert loaded['feature_models']['topics']['codex']['model'] == 'm'
     loaded['feature_models']['topics']['pi']['model'] = 'changed'
     assert loaded['feature_models']['summaries']['pi']['model'] == 'old-pi'
+    assert loaded['feature_models']['recommendations']['pi']['model'] == 'old-pi'
 
 
 def test_feature_settings_reach_each_executor_and_preserve_chat(monkeypatch, tmp_path):
@@ -166,7 +168,7 @@ def test_unknown_model_and_invalid_effort_rejected(monkeypatch):
 
 
 @pytest.mark.parametrize('field', ['profile', 'provider'])
-@pytest.mark.parametrize('feature', ['chat', 'reports', 'reports_periodic', 'summaries', 'topics'])
+@pytest.mark.parametrize('feature', ['chat', *settings.MODEL_FEATURES])
 def test_retired_codex_overrides_rejected_by_settings_and_probe_apis(tmp_path, monkeypatch, field, feature):
     from api_fixtures import _setup_agent_api_fixture
     app, client, *_ = _setup_agent_api_fixture(tmp_path, monkeypatch)

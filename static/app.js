@@ -497,6 +497,7 @@ const classification = new ClassificationProgress({
 });
 const tasks = new TaskProgress({
   classification,
+  onLearning: () => settings.show("recommendations"),
   onSettings: () => settings.show("classification"),
   onTopic: async id => {
     switchCollection("topics", {restoreReader:false});
@@ -507,6 +508,13 @@ const tasks = new TaskProgress({
     await reports.openRecord(id,kind);
   },
   onReports: () => switchCollection("reports", {restoreReader:false}),
+});
+
+document.addEventListener("recommendations:changed", ({detail}) => {
+  if (detail.revision === state.recommendation.revision) return;
+  setRecommendationState(detail);
+  void loadFeed();
+  void refreshBadges();
 });
 
 function setRecommendationState(latest) {
@@ -729,7 +737,7 @@ function renderFeed(added = null) {
     ? '<li class="list-message" role="status">正在读取新闻…</li>'
     : !state.items.length
       ? state.category === "recommended" && state.collection === "feed" && !state.recommendation.version
-        ? '<li class="list-message">填写固定关注或固定排除后即可筛选推荐新闻。 <button type="button" class="btn-secondary" id="openRecommendationSettings">设置新闻推荐</button></li>'
+        ? '<li class="list-message">填写固定喜好或启用学习规则后即可筛选推荐新闻。 <button type="button" class="btn-secondary" id="openRecommendationSettings">设置新闻推荐</button></li>'
         : '<li class="list-message">当前范围没有新闻。可切换筛选，或前往设置「采集与处理 → 采集排期」立即采集。</li>'
       : state.more
         ? '<li class="load-more-row"><button class="btn-secondary" id="loadMoreBtn" type="button">加载更多</button></li>'

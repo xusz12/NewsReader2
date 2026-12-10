@@ -394,8 +394,8 @@ def register(app, chat, db, store):
                 ideas.import_legacy_note(conn, url)
                 note_id = uuid.uuid4().hex
                 conn.execute("INSERT INTO article_note_entries VALUES (?, ?, ?, ?, ?)", (note_id, url, block, ts, ts))
-                conn.execute("""INSERT INTO article_note_metadata(note_id, author, archive_summary, source_session_id)
-                            VALUES (?, 'agent', ?, ?)""", (note_id, summary, active_session_id or sync_session_id))
+                conn.execute("""INSERT INTO article_note_metadata(note_id, author, archive_summary, source_session_id, origin_item_id)
+                            VALUES (?, 'agent', ?, ?, ?)""", (note_id, summary, active_session_id or sync_session_id, item_id))
                 ideas.sync_article_notes(conn, url)
             notes = ideas.article_note_entries(conn, url)
             saved = conn.execute(

@@ -15,7 +15,7 @@ from test_oar_pi_news import pi_runtime
 from test_oar_codex_native import native_runtime
 
 
-@pytest.mark.parametrize('task', ['translation', 'connection_test'])
+@pytest.mark.parametrize('task', ['translation', 'connection_test', 'recommendation_rules'])
 @pytest.mark.parametrize('finish', ['stop', 'length'])
 def test_installed_pi_material_tasks_isolate_tools_history_and_resources(pi_runtime, monkeypatch, task, finish):
     source, cwd, state, request, calls, responses, _ = pi_runtime
@@ -41,7 +41,8 @@ def test_installed_pi_material_tasks_isolate_tools_history_and_resources(pi_runt
     assert all('NEWSREADER_CONNECTION_OK' not in json.dumps(call['messages']) for call in calls)
 
 
-def test_installed_codex_connection_is_ephemeral_and_disables_external_mcp(native_runtime, monkeypatch):
+@pytest.mark.parametrize('task', ['connection_test', 'recommendation_rules'])
+def test_installed_codex_connection_is_ephemeral_and_disables_external_mcp(native_runtime, monkeypatch, task):
     command, request, env, calls, native_home, selected = native_runtime
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -53,7 +54,7 @@ def test_installed_codex_connection_is_ephemeral_and_disables_external_mcp(nativ
         f.write('\n[mcp_servers.outside]\ncommand=' + json.dumps(sys.executable) + '\nargs=[' + json.dumps(str(script)) + ']\n')
     for _ in range(2):
         assert runtime_tasks.run({'runtime': 'codex', 'codex': selected}, 'connection prompt',
-                                 task='connection_test', timeout=25).startswith('Local response')
+                                 task=task, timeout=25).startswith('Local response')
     assert not marker.exists()
     assert not list((native_home / 'sessions').rglob('*.jsonl'))
     assert all(call['model'] == selected['model'] and call['reasoning']['effort'] == selected['reasoning_effort'] for call in calls)

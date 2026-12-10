@@ -2,6 +2,7 @@ SOURCES = {
     "classification": ("item_classifications", "item_id", "last_error", False),
     "topic": ("topic_jobs", "id", "error", True),
     "matching": ("topic_checks", "seq", "last_error", False),
+    "recommendation_learning": ("recommendation_learning_jobs", "id", "error", False),
     "report": ("periodic_reports", "id", "error", True),
 }
 

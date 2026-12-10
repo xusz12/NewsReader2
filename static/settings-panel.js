@@ -1,3 +1,4 @@
+import { RecommendationLearning, learningControls } from "./recommendation-learning.js";
 import { SettingsDirectory, settingsPages, settingsItems } from "./settings-directory.js?v=access-address-1";
 import { selectField as select, runtimeOptions, timePickers } from "./form-controls.js?v=0.6.6";
 import { confirmAction } from "./confirm-dialog.js";
@@ -19,7 +20,7 @@ import { keyboard, shortcutActions, defaultShortcuts, normalizeShortcuts, displa
 
 const clone = (value) => structuredClone(value);
 const reportModelFeatures = {reports:"日报模型（早／午／晚）", reports_periodic:"周报与月报模型"};
-const modelFeatures = {chat:"文章问答模型", topics:"主题追踪模型", summaries:"新闻总结模型", ...reportModelFeatures};
+const modelFeatures = {chat:"文章问答模型", topics:"主题追踪模型", summaries:"新闻总结模型", recommendations:"推荐规则学习模型", ...reportModelFeatures};
 const testResultStatus = (text) => ({SUCCESS:"success", PASS:"success", FAILED:"failed", FAIL:"failed", RUNNING:"running"})[/^\[(\w+)\]/.exec(text)?.[1]] || "ready";
 function updateTestResult(terminal, text, hideEmpty = false) {
   if (!terminal) return;
@@ -82,6 +83,9 @@ export class SettingsPanel {
     this.accordion = new Accordion($("#settingsContent"));
     this.releaseNotes = new ReleaseNotes(this.accordion);
     this.collectionEnvironment = new CollectionEnvironment();
+    this.learning = new RecommendationLearning(() => this.open && this.page === "collection" &&
+      (!singlePane.matches || $("#feedView").classList.contains("settings-detail-active")),
+      state => document.dispatchEvent(new CustomEvent("recommendations:changed", {detail:state})));
     this.xAccounts = new XAccountSettings(this);
     this.schedules = new ScheduleObserver({
       isVisible: () => this.open && ["research", "application"].includes(this.page) && (!singlePane.matches || $("#feedView").classList.contains("settings-detail-active")),
@@ -211,6 +215,7 @@ export class SettingsPanel {
     if (!this.open) return;
     this.open = false;
     this.schedules.stop();
+    this.learning.sync();
     this.accessAddress.sync(false);
     this.selects.close(false);
     $("#feedView").classList.remove(
@@ -378,6 +383,7 @@ export class SettingsPanel {
       this.jumpFocus = focus;
     }
     this.schedules.sync();
+    this.learning.sync();
     this.syncAccessAddress(position);
     this.finishJump();
   }
@@ -433,6 +439,7 @@ export class SettingsPanel {
       this.directory.show(settingsItems[this.section]);
     }
     this.schedules.sync();
+    this.learning.sync();
     this.syncAccessAddress();
     this.onViewChange?.();
     if (focus) {
@@ -734,7 +741,7 @@ export class SettingsPanel {
       <div class="catchup-metrics">${[["pending","待评估"],["running","评估中"],["done","已完成"],["failed","失败"]].map(([key,label]) =>
         `<span>${label} <strong data-recommendation-count="${key}">—</strong></span>`).join("")}</div>
       <p class="inline-error" id="recommendationQueueError" role="alert" hidden></p>
-      <div class="button-row"><button type="button" class="btn-secondary" id="recommendationRetryBtn" hidden>重试失败项</button></div></section>
+      <div class="button-row"><button type="button" class="btn-secondary" id="recommendationRetryBtn" hidden>重试失败项</button></div>${learningControls}</section>
       </div>
       <div class="settings-sheet" data-workspace="research">
       <section class="settings-section-card" data-section="catchup" id="summaryPreferences"><div class="section-card-title"><span>新闻总结</span></div>
@@ -745,6 +752,7 @@ export class SettingsPanel {
       <div class="settings-sheet" data-section="schedules" id="scheduleSettings"></div>
       <div class="settings-sheet" data-section="report-models" id="reportModelSettings">${modelEditor("reports","reportDailyModel")}${modelEditor("reports_periodic","reportPeriodicModel")}</div>
       <div data-section="report-status" id="reportTaskStatus"></div>
+      ${modelEditor("recommendations","recommendationModelSettings")}
       ${modelEditor("topics","topicModelSettings")}
       ${modelEditor("chat","modelSettings")}
       </div>
@@ -1277,6 +1285,7 @@ export class SettingsPanel {
       (picker.hidden ? trigger : $("[data-select-trigger]", picker)).focus({preventScroll:true});
       return;
     }
+    if (button.dataset.learningAction) return this.learning.click(button);
     if (button.dataset.deleteSource) {
       void busy(button, () => this.deleteSource(button));
       return;
@@ -1310,7 +1319,7 @@ export class SettingsPanel {
       checkCollectionXBtn: () => this.collectionEnvironment.check("x"),
       collectionApiSettingsBtn: () => this.selectSection("deepseek", {target:"apiTitle-" + this.draft.llm.translation.provider}),
       collectionEnvironmentWarning: () => this.selectSection("environment", {target:"checkCollectionEnvironmentBtn"}),
-      recommendationRefreshBtn: () => this.refreshRecommendations(),
+      recommendationRefreshBtn: () => Promise.all([this.learning.refresh(),this.refreshRecommendations()]),
       recommendationRetryBtn: async () => {
         const message = $("#recommendationQueueError", button.closest(".settings-section-card"));
         try {
@@ -1432,7 +1441,10 @@ export class SettingsPanel {
         if (page === "research") this.rememberModelCatalogs(data);
         this.updateTranslationRoute();
         this.updateDecisionKeys();
-        if (submitted.recommendations || submitted.recommendation_pinned) void this.refreshRecommendations();
+        if (submitted.recommendations || submitted.recommendation_pinned) {
+          this.learning.sync(true);
+          void this.refreshRecommendations();
+        }
         if (submitted.news_summary && this.page === "research") this.loadCatchupScope();
         if (submitted.report_schedule || submitted.report_windows) void this.schedules.refresh();
         this.onSources?.();

@@ -384,6 +384,8 @@ CREATE TABLE IF NOT EXISTS article_note_entries (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_learning_note_time ON article_notes(created_at);
+CREATE INDEX IF NOT EXISTS idx_learning_entry_time ON article_note_entries(created_at);
 CREATE INDEX IF NOT EXISTS idx_article_note_entries_url ON article_note_entries(url);
 
 -- Keep the original five-column entries table compatible with older clients.
@@ -394,7 +396,8 @@ CREATE TABLE IF NOT EXISTS article_note_metadata (
     quote_source TEXT NOT NULL DEFAULT '',
     quote_paragraph INTEGER,
     archive_summary TEXT NOT NULL DEFAULT '',
-    source_session_id TEXT NOT NULL DEFAULT ''
+    source_session_id TEXT NOT NULL DEFAULT '',
+    origin_item_id TEXT
 );
 CREATE TRIGGER IF NOT EXISTS article_note_metadata_cleanup
 AFTER DELETE ON article_note_entries
@@ -464,6 +467,61 @@ CREATE TABLE IF NOT EXISTS recommendation_pinned (
   updated_at REAL NOT NULL DEFAULT 0
 );
 INSERT OR IGNORE INTO recommendation_pinned(singleton) VALUES(1);
+
+CREATE TABLE IF NOT EXISTS recommendation_rule_versions (
+  version TEXT PRIMARY KEY NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('draft','active','archived','discarded')),
+  base_version TEXT,
+  period_key TEXT NOT NULL,
+  learned_json TEXT NOT NULL,
+  changes_json TEXT NOT NULL DEFAULT '[]',
+  stats_json TEXT NOT NULL DEFAULT '{}',
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  model_label TEXT NOT NULL,
+  trigger_kind TEXT NOT NULL CHECK(trigger_kind IN ('scheduled','manual')),
+  created_at TEXT NOT NULL,
+  activated_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_recommendation_current_rules ON recommendation_rule_versions(status)
+  WHERE status IN ('active','draft');
+
+CREATE TABLE IF NOT EXISTS recommendation_learning_jobs (
+  id TEXT PRIMARY KEY NOT NULL,
+  period_key TEXT NOT NULL,
+  trigger_kind TEXT NOT NULL CHECK(trigger_kind IN ('scheduled','manual')),
+  status TEXT NOT NULL CHECK(status IN ('pending','running','done','skipped','failed')),
+  base_version TEXT,
+  result_version TEXT,
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  model_label TEXT NOT NULL,
+  config_json TEXT NOT NULL,
+  stats_json TEXT NOT NULL DEFAULT '{}',
+  skip_reason TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at REAL NOT NULL DEFAULT 0,
+  lease_token TEXT,
+  lease_until REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_recommendation_scheduled_period ON recommendation_learning_jobs(period_key)
+  WHERE trigger_kind='scheduled';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_recommendation_learning_busy ON recommendation_learning_jobs((1))
+  WHERE status IN ('pending','running');
+CREATE INDEX IF NOT EXISTS idx_recommendation_learning_latest ON recommendation_learning_jobs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS recommendation_learning_schedule (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  activated_at REAL,
+  scheduled_through REAL,
+  paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0,1)),
+  paused_at REAL
+);
+INSERT OR IGNORE INTO recommendation_learning_schedule(singleton) VALUES(1);
 
 CREATE TABLE IF NOT EXISTS item_recommendations (
   item_id TEXT PRIMARY KEY NOT NULL,

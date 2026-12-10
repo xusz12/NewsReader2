@@ -1,4 +1,4 @@
-import { $, api, busy, escapeHTML as e, toast } from "./ui.js";
+import { $, api, busy, escapeHTML as e, toast, errorText } from "./ui.js";
 import { classificationStatus } from "./classification-progress.js?v=0.6.4";
 import { jobErrorText } from "./topic-status.js?v=0.6.4";
 import { failureText, statusText, reportProgress } from "./report-status.js?v=0.6.4";
@@ -55,8 +55,8 @@ function reportTask(row) {
 }
 
 export class TaskProgress {
-  constructor({classification, onSettings, onTopic, onReport, onReports}) {
-    Object.assign(this,{classification,onSettings,onTopic,onReport,onReports});
+  constructor({classification, onSettings, onLearning, onTopic, onReport, onReports}) {
+    Object.assign(this,{classification,onSettings,onLearning,onTopic,onReport,onReports});
     this.localIssues={};
     this.dismissedLocal={};
     this.retryingMatches=new Set();
@@ -97,6 +97,7 @@ export class TaskProgress {
       if(retry)return this.retryMatching(retry.dataset.retryMatching);
       const button=event.target.closest("[data-task-id]");if(!button)return;
       this.close();
+      if(button.dataset.taskType==="learning")return busy(null,this.onLearning);
       return busy(null,()=>button.dataset.taskType==="topic" ? this.onTopic(button.dataset.taskId) : this.onReport(button.dataset.taskId,button.dataset.kind));
     });
     document.addEventListener("visibilitychange",()=>{
@@ -189,13 +190,13 @@ export class TaskProgress {
       if(!Array.isArray(data.topics?.items) || !Array.isArray(data.reports?.items) || !data.reports.counts)throw new Error("Invalid task progress");
       if(!this.refreshAgain){this.data=data;this.error="";this.render();}
     } catch {
-      this.error=this.data?"主题追踪与日报进度暂时无法更新，显示上次结果":"暂时无法读取主题追踪与日报进度";
+      this.error=this.data?"任务进度暂时无法更新，显示上次结果":"暂时无法读取任务进度";
       this.render();
     } finally {
       this.refreshing=null;
       if(this.refreshAgain){this.refreshAgain=false;return this.refresh();}
       if(!document.hidden){
-        const working=this.data?.topics.items.some(topicWorking) || this.data?.reports.counts.pending || this.data?.reports.counts.running;
+        const working=this.data?.recommendation_learning?.some(row=>row.status!=="failed") || this.data?.topics.items.some(topicWorking) || this.data?.reports.counts.pending || this.data?.reports.counts.running;
         this.timer=setTimeout(()=>this.refresh(),working?2000:30000);
       }
     }
@@ -241,22 +242,27 @@ export class TaskProgress {
     const topics=rows.map(row=>topicTask(row,routing,matchingIssue && block));
     const reports=(this.data?.reports.items || []).map(reportTask);
     const reportTotal=this.data?.reports.total || 0;
-    const taskCount=Number(showClassification)+topics.length+reportTotal;
+    const learning=(this.data?.recommendation_learning || []).map(row=>({id:row.id,section:"taskProgressLearning",
+      label:"规则学习",title:"推荐规则学习",state:row.status,stage:({pending:"等待学习",running:"正在学习",failed:"学习失败"})[row.status],
+      error:row.error && errorText(row.error),notes:[row.model_label]}));
+    const taskCount=Number(showClassification)+topics.length+reportTotal+learning.length;
     $("#taskProgressTitle").textContent=taskCount>1 ? `任务进度（${taskCount} 项）` : "任务进度";
     const classificationError=this.localNotice("classificationRead",this.classificationSnapshot,this.classificationSnapshot?.error && "offline") && this.classificationSnapshot?.error;
     const taskError=this.localNotice("taskRead",this.data || this.error,this.error && "offline") && this.error;
     const readErrors=[classificationError && `新闻分类 · ${classificationError}`,taskError].filter(Boolean);
     const stale=[showClassification && this.classificationSnapshot.error && !classificationError && "新闻分类",
-      (topics.length || reportTotal) && this.error && !taskError && "主题与报告"].filter(Boolean);
+      (topics.length || reportTotal) && this.error && !taskError && "主题与报告",
+      learning.length && this.error && !taskError && "推荐规则学习"].filter(Boolean);
     const service=showClassification && (p.waiting_for_service ? "等待恢复" : !p.configured ? "等待配置" : p.error ? "分类暂停" :
       p.throttle?.rate_limited ? "限流降速" : "");
     const classificationIssue=this.localNotice("classificationService",p && !this.classificationSnapshot.error,
       service && JSON.stringify([p.database_token,batch.id,p.provider_label,service,p.error]));
     $("#taskProgressClear").hidden=!(readErrors.length || matchingIssue || classificationIssue ||
       (p?.enabled!==false && p?.notices?.classification) || Object.keys(this.data?.notices || {}).length);
-    const labels=[(showClassification || classificationError)&&"新闻分类",topics.length&&"主题追踪",reportTotal&&"日报"].filter(Boolean);
+    const labels=[(showClassification || classificationError)&&"新闻分类",topics.length&&"主题追踪",reportTotal&&"日报",learning.length&&"推荐规则学习"].filter(Boolean);
     this.root.hidden=!labels.length && !readErrors.length;
     $("#taskProgressClassification").hidden=!showClassification;
+    $("#taskProgressLearning").hidden=!learning.length;
     $("#taskProgressTopics").hidden=!topics.length;
     $("#taskProgressReports").hidden=!reportTotal;
     $("#taskProgressError").hidden=!readErrors.length && !stale.length;
@@ -286,7 +292,7 @@ export class TaskProgress {
       $("#classificationProgressSettings").hidden=p.configured && !p.error;
     }
     const label=labels.length===1 && !taskError ? labels[0]+"进度" : "任务进度";
-    const tasks=[...reports,...topics];
+    const tasks=[...reports,...topics,...learning];
     if(counts.failed && !reports.some(row=>row.state==="failed"))tasks.push({section:"taskProgressReports", label:"报告", stage:`失败 ${counts.failed} 份`, state:"failed"});
     if(classificationTask)tasks.push(classificationTask);
     const lead=readErrors.length ? {label:taskError ? "任务进度" : "分类进度", stage:"读取异常", state:"failed"} :
@@ -297,6 +303,7 @@ export class TaskProgress {
       if(section)$("#taskProgressError").after(section);
     }
     this.renderRows($("#taskProgressTopicList"),topics,"topic");
+    this.renderRows($("#taskProgressLearningList"),learning,"learning");
     this.renderRows($("#taskProgressReportList"),reports,"report");
     const measurement=showClassification && labels.length===1 && !this.error ? {completed:done,total:batch.total} : lead?.measurement;
     this.indicator.dataset.status=lead?.state || "";

@@ -858,6 +858,8 @@ def register(app, db, jobs, preferences, store, worker):
                     jobs.classification.configure(**normalized["classification"])
         except ValueError as exc:
             return jsonify(ok=False, error=str(exc)), 409 if str(exc) == "x_accounts_changed" else 400
+        if "recommendations" in body:
+            jobs.learning.wake.set()
         if body.keys() & {"report_schedule", "report_windows", "feature_models", "agent", "llm"}:
             jobs.reports.schedule_wake.set()
         if body.keys() & {"collection", "x_accounts", "llm", "api_models"}:

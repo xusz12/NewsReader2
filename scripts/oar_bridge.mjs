@@ -106,10 +106,10 @@ export function validateRequest(request) {
   if (request.nr_tools !== undefined && (!request.nr_tools ||
       typeof request.nr_tools.command !== 'string' || !path.isAbsolute(request.nr_tools.command) ||
       !Array.isArray(request.nr_tools.args) || request.nr_tools.args.some(arg => typeof arg !== 'string'))) throw new Error('oar_invalid_request');
-  if (!['news_chat', 'chat_archive', 'material_summary', 'web_research', 'personal_assistant', 'report', 'translation', 'connection_test'].includes(request.task)) throw new Error('oar_invalid_request');
+  if (!['news_chat', 'chat_archive', 'material_summary', 'web_research', 'personal_assistant', 'report', 'translation', 'connection_test', 'recommendation_rules'].includes(request.task)) throw new Error('oar_invalid_request');
   if (request.task === 'personal_assistant' ? !request.nr_tools : request.task !== 'report' && request.nr_tools !== undefined) throw new Error('oar_invalid_request');
   validateReport(request);
-  if (['translation', 'connection_test'].includes(request.task) && (request.resume || request.web_search === 'live')) throw new Error('oar_invalid_request');
+  if (['translation', 'connection_test', 'recommendation_rules'].includes(request.task) && (request.resume || request.web_search === 'live')) throw new Error('oar_invalid_request');
   return request;
 }
 
@@ -148,9 +148,9 @@ export async function execute(request, runtime, installation, emit, signal, wait
   let nativeId;
   const dsh = request.runtime === 'dsh';
   const mappingRuntime = dsh ? 'oar-dsh' : 'oar';
-  const ephemeral = ['chat_archive', 'material_summary', 'web_research', 'report', 'translation', 'connection_test'].includes(request.task);
+  const ephemeral = ['chat_archive', 'material_summary', 'web_research', 'report', 'translation', 'connection_test', 'recommendation_rules'].includes(request.task);
   const report = request.task === 'report';
-  const materialOnly = ['chat_archive', 'material_summary', 'translation', 'connection_test'].includes(request.task) || (report && !request.nr_tools);
+  const materialOnly = ['chat_archive', 'material_summary', 'translation', 'connection_test', 'recommendation_rules'].includes(request.task) || (report && !request.nr_tools);
   let historyReplayed = Boolean(request.history_replayed);
   if (!ephemeral) {
     try {
@@ -228,7 +228,7 @@ export async function execute(request, runtime, installation, emit, signal, wait
     budget?.close();
     if (signal?.aborted) throw new Error('oar_stopped');
     let reportAnswer;
-    if (!dsh && (report || ['translation', 'connection_test'].includes(request.task))) {
+    if (!dsh && (report || ['translation', 'connection_test', 'recommendation_rules'].includes(request.task))) {
       try { reportAnswer = completedPiReport(session.records(), session.id, request.output_tokens); }
       catch (error) {
         if (error.message !== 'report_output_truncated') throw error;

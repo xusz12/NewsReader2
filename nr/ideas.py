@@ -322,10 +322,10 @@ def register(app, db):
                     ts = database.now_ts()
                     note_id = uuid.uuid4().hex
                     conn.execute("INSERT INTO article_note_entries VALUES (?, ?, ?, ?, ?)", (note_id, url, text.strip(), ts, ts))
-                    conn.execute("""INSERT INTO article_note_metadata(note_id, author, quote_text, quote_source, quote_paragraph)
-                                VALUES (?, 'user', ?, ?, ?)""",
+                    conn.execute("""INSERT INTO article_note_metadata(note_id, author, quote_text, quote_source, quote_paragraph, origin_item_id)
+                                VALUES (?, 'user', ?, ?, ?, ?)""",
                                  (note_id, quote["text"].strip() if quote else "", quote["source"] if quote else "",
-                                  quote.get("paragraph") if quote else None))
+                                  quote.get("paragraph") if quote else None, item_id))
                 elif note_id == "legacy":
                     current = article_note_entries(conn, url)
                     if current and current[0]["id"] != "legacy":

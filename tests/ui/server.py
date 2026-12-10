@@ -1,5 +1,6 @@
 """Isolated UI fixture server: real SQLite/API, no model calls or background workers."""
 
+import hashlib
 import json
 import os
 import sys
@@ -257,6 +258,37 @@ def seed_legacy_highlight(ident):
     with module.runtime.db.connect() as conn:
         conn.execute("UPDATE article_highlights SET annotation_text=? WHERE id=?", ("保留原来的批注", ident))
     return flask.jsonify(ok=True)
+
+
+@module.app.post('/__test/recommendation-learning')
+def recommendation_learning_fixture():
+    action = flask.request.get_json()['action']
+    learn = module.runtime.jobs.learning
+    if action == 'run':
+        learn.runner = lambda *args, **kwargs: json.dumps({'interests':[{'id':'energy','rule':'核电技术取得进展',
+            'weight':.8,'reason':'多个独立事件获得标记','evidence':['S1']}], 'exclusions':[], 'removals':[]})
+        return {'ok':learn.process_one()}
+    with module.runtime.db.connect() as conn:
+        if action == 'reset':
+            conn.execute("DELETE FROM recommendation_learning_jobs")
+            conn.execute("DELETE FROM recommendation_rule_versions")
+            conn.execute("UPDATE recommendation_learning_schedule SET paused=0,paused_at=NULL")
+            conn.execute("DELETE FROM item_state WHERE item_id LIKE 'learning-fixture-%'")
+            conn.execute("DELETE FROM items WHERE id LIKE 'learning-fixture-%'")
+            import news_recommendations
+            news_recommendations.configure(conn, news_recommendations.state(conn)['enabled'])
+        elif action == 'seed':
+            stamp = (datetime.now() - timedelta(days=1)).isoformat(' ',timespec='seconds')
+            for i in range(68):
+                key = f'learning-fixture-{i}'
+                title = hashlib.sha256(key.encode()).hexdigest()[:20]
+                conn.execute("""INSERT INTO items(id,source_file,item_order,published_at,date,title,url,created_at,updated_at)
+                    VALUES (?,'fixture',0,?,?,?,?,?,?)""", (key,stamp,stamp[:10],title,'https://example.com/'+key,stamp,stamp))
+                conn.execute("""INSERT INTO item_state(item_id,read_at,read_source,important_at,updated_at)
+                    VALUES (?,?,?,?,?)""", (key,stamp,'action' if i<16 else 'feed_scroll',stamp if i<16 else None,stamp))
+        else:
+            return {'ok':False},400
+    return {'ok':True}
 
 
 @module.app.post('/__test/recommendation-results')

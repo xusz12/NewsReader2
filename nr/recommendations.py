@@ -3,10 +3,11 @@ from contextlib import closing
 from flask import jsonify, request
 
 import news_recommendations as recommendations
+import recommendation_learning as learning
 from nr import configuration
 
 
-def register(app, db, classification):
+def register(app, db, classification, learner):
     @app.get("/api/recommendations/pinned")
     def api_recommendation_pinned():
         with closing(db.connect()) as conn:
@@ -41,3 +42,45 @@ def register(app, db, classification):
             if resume:
                 classification.resume()
         return jsonify(ok=True, retried=retried)
+
+    @app.get("/api/recommendations/learning")
+    def api_recommendation_learning():
+        with closing(db.connect()) as conn:
+            conn.execute("BEGIN")
+            return jsonify(ok=True, **learning.status(conn))
+
+    @app.post("/api/recommendations/learn")
+    def api_learn_recommendations():
+        try:
+            return jsonify(ok=True, job_id=learner.manual()), 202
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 409
+
+    @app.post("/api/recommendations/learning/schedule-pause")
+    def api_pause_recommendation_learning():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or type(body.get("paused")) is not bool:
+            return jsonify(ok=False, error="invalid_schedule_pause"), 400
+        with closing(db.connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            learning.set_paused(conn, body["paused"], learner.clock())
+            control = learning.schedule_state(conn)
+        learner.wake.set()
+        return jsonify(ok=True, schedule=control)
+
+    @app.post("/api/recommendations/rules/<version>/activate", defaults={"action":"activate"})
+    @app.post("/api/recommendations/rules/<version>/discard", defaults={"action":"discard"})
+    def api_recommendation_version(version, action):
+        body = request.get_json(silent=True)
+        if body is not None and not isinstance(body, dict):
+            return jsonify(ok=False, error="invalid_payload"), 400
+        body = body or {}
+        try:
+            with closing(db.connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                learning.transition(conn, version, action, body.get("expected_active"), "expected_active" in body)
+                state = recommendations.state(conn)
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 409
+        learner.wake.set()
+        return jsonify(ok=True, recommendation_state=state)

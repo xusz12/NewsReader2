@@ -25,7 +25,8 @@ test.afterEach(async({request})=>{
 for(const width of [390,1440]) test('日报与周月报只有两组配置，独立保存撤销和重新载入 '+width,async({page,request})=>{
   await page.setViewportSize({width,height:900});
   await page.goto('/');await openSettings(page);await openSettingsItem(page, 'models');
-  await expect(page.locator('[data-model-feature]')).toHaveCount(5);
+  await expect(page.locator('#reportModelSettings [data-model-feature]')).toHaveCount(2);
+  await expect(page.locator('[data-model-feature="recommendations"]')).toHaveCount(1);
   await expect(page.locator('#modelSettings')).not.toContainText('自定义报告');
   await expect(page.locator('[data-model-feature="reports"] .section-card-title')).toHaveText('日报模型（早／午／晚）');
   await expect(page.locator('[data-model-feature="reports_periodic"] .section-card-title')).toHaveText('周报与月报模型');
@@ -43,7 +44,7 @@ for(const width of [390,1440]) test('日报与周月报只有两组配置，独�
   }
   expect(saved.feature_models.reports.pi.reasoning_effort).toBe('high');
   expect(saved.feature_models.reports.runtime).toBe('pi');
-  expect(Object.keys(saved.feature_models).sort()).toEqual(['reports','reports_periodic','summaries','topics']);
+  expect(Object.keys(saved.feature_models).sort()).toEqual(['recommendations','reports','reports_periodic','summaries','topics']);
   expect(saved.agent).toEqual(original.agent);
   await page.reload();await openSettings(page);await openSettingsItem(page, 'models');
   await expect(page.locator('[data-model-feature="reports"]').getByRole('combobox',{name:'模型',exact:true})).toHaveText('Test model');

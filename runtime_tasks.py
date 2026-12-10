@@ -9,7 +9,7 @@ from llm_client import _pi_subprocess_env
 
 
 def run(config, prompt, *, task, timeout):
-    if task not in {"translation", "connection_test"}:
+    if task not in {"translation", "connection_test", "recommendation_rules"}:
         raise ValueError("invalid_runtime_task")
     runtime = config.get("runtime")
     if runtime not in {"pi", "dsh", "codex"} or (task == "translation" and runtime == "codex"):

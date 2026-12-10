@@ -147,7 +147,7 @@ def test_dsh_native_capacity_and_material_tasks(external_dsh):
     limits = report_model.capacity(selected)
     assert limits["context_window"] == 65536 and limits["max_output_tokens"] == 8192
     assert not calls
-    for task in ("chat_archive", "material_summary", "connection_test", "translation", "report"):
+    for task in ("chat_archive", "material_summary", "connection_test", "translation", "report", "recommendation_rules"):
         payload = request | {"task":task}
         if task == "report":
             payload.update(output_tokens=4096, delegation=False)

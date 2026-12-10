@@ -44,6 +44,7 @@ GET /api/personal-assistant/reminders/calendar personal_assistant.reminder_calen
 GET /api/personal-assistant/reply-notice personal_assistant.reply_notice
 GET /api/personal-assistant/threads/<thread_id> personal_assistant.thread
 GET /api/reading-checkpoint api_get_reading_checkpoint
+GET /api/recommendations/learning api_recommendation_learning
 GET /api/recommendations/pinned api_recommendation_pinned
 GET /api/recommendations/progress api_recommendation_progress
 GET /api/release-notes api_release_notes
@@ -102,7 +103,11 @@ POST /api/personal-assistant/model-options personal_assistant.model_options
 POST /api/personal-assistant/reply-notice personal_assistant.reply_notice
 POST /api/personal-assistant/threads/<thread_id>/messages personal_assistant.send
 POST /api/personal-assistant/threads/<thread_id>/stop personal_assistant.stop
+POST /api/recommendations/learn api_learn_recommendations
+POST /api/recommendations/learning/schedule-pause api_pause_recommendation_learning
 POST /api/recommendations/retry api_retry_recommendations
+POST /api/recommendations/rules/<version>/activate api_recommendation_version
+POST /api/recommendations/rules/<version>/discard api_recommendation_version
 POST /api/reports/<report_id>/read api_report_read
 POST /api/reports/<report_id>/retry api_report_retry
 POST /api/reports/manual api_report_create_manual

@@ -26,6 +26,7 @@ def test_pi_effort_persists_per_feature_and_reaches_task_snapshots(tmp_path, mon
     settings.save_app_settings(saved)
     loaded = configuration.current_runtime_settings()
     assert loaded["llm"]["pi_chat"] == pi
+    assert settings.feature_model_config(loaded, "recommendations")["pi"] == pi
     assert agent_sessions._agent_executor_settings()["executor_config"] == {"reasoning_effort": effort}
     for feature in ("topics", "summaries"):
         captured = news_summaries.capture_config(loaded, feature)

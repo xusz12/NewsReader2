@@ -8,6 +8,7 @@ import news_collection
 import news_recommendations
 import news_summaries
 import periodic_reports
+import recommendation_learning
 import topic_tracking
 import trading_calendar
 from database_schema import apply_schema
@@ -22,6 +23,7 @@ from settings import resolve_db_path
 class BackgroundServices:
     classification: news_classification.Service
     collection: news_collection.Service
+    learning: recommendation_learning.LearningService
     reports: periodic_reports.Service
     summaries: news_summaries.Service
     topics: topic_tracking.Service
@@ -32,6 +34,7 @@ class BackgroundServices:
         self.classification.start()
         self.topics.start()
         self.reports.start()
+        self.learning.start()
         self.collection.start()
 
 
@@ -56,6 +59,7 @@ class Workbench:
                 backup_config=tasks.classification_config, recommendation_queue=news_recommendations,
             ),
             collection=news_collection.Service(db.connect, settings, enqueue_detail=details.enqueue_detail_job),
+            learning=recommendation_learning.LearningService(db.connect, settings),
             reports=periodic_reports.Service(db.connect, settings, index_lock=report_lock),
             summaries=news_summaries.Service(
                 lambda: db.path, settings, lambda: str(resolve_db_path().expanduser().resolve()),

@@ -384,6 +384,19 @@ def test_settings_default_pi_and_ignore_unknown_executor_fields(tmp_path: Path, 
     assert persisted["llm"]["pi_chat"] == {"provider": "ollama", "model": "qwen3.5:4b"}
 
 
+def test_recommendation_learning_model_saves_independently_from_reports(tmp_path, monkeypatch):
+    from test_news_classification import classification_api
+    _, client = classification_api(tmp_path, monkeypatch)
+    initial = client.get('/api/settings').json['feature_models']
+    selected = {'runtime':'pi','pi':{'provider':'test','model':'learning-model'}}
+    saved = client.put('/api/settings', json={'feature_models':{'recommendations':selected}})
+    assert saved.status_code == 200
+    loaded = client.get('/api/settings').json['feature_models']
+    assert loaded['recommendations']['pi'] == selected['pi']
+    assert {key:value for key,value in loaded.items() if key != 'recommendations'} == {
+        key:value for key,value in initial.items() if key != 'recommendations'}
+
+
 def test_concurrent_page_saves_merge_llm_settings_and_keep_unrelated_values(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("NEWS_READER_DB_PATH", str(tmp_path / "news.sqlite3"))
     monkeypatch.setattr(preferences, "has_secret", lambda name: False)

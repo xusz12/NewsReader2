@@ -169,7 +169,7 @@ test('初次状态读取失败保持可见并提供重新读取，不伪造空�
   await page.route('**/api/tasks/progress',route=>route.fulfill({status:503,json:{ok:false}}));
   await page.route('**/api/news/classification',route=>route.fulfill({json:{enabled:false,batch:{}}}));
   await page.goto('/');await expect(indicator(page)).toBeVisible();await indicator(page).focus();
-  await expect(panel(page)).toContainText('暂时无法读取主题追踪与日报进度');
+  await expect(panel(page)).toContainText('暂时无法读取任务进度');
   await expect(page.locator('#taskProgressRefresh')).toBeVisible();
   await expect(meter(page)).not.toHaveAttribute('aria-valuenow');
 });

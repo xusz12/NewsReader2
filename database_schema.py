@@ -13,6 +13,7 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
     if "archived_at" not in {r[1] for r in conn.execute("PRAGMA table_info(event_topics)")}:
         conn.execute("ALTER TABLE event_topics ADD COLUMN archived_at TEXT")
     for table, additions in {
+        "article_note_metadata": (("origin_item_id", "TEXT"),),
         "item_state": (("read_source", "TEXT"),),
         "item_feed_keys": (("source_key", "TEXT"),),
         "detail_jobs": (("next_attempt_at", "TEXT"), ("worker_pid", "INTEGER"), ("worker_start", "TEXT"),
@@ -72,6 +73,8 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_state_important ON item_state(item_id) WHERE important_at IS NOT NULL")
     conn.execute("""CREATE INDEX IF NOT EXISTS idx_state_read_later ON item_state(item_id)
                     WHERE read_later_at IS NOT NULL OR read_later_done_at IS NOT NULL""")
+    for field in ("read_at", "important_at", "favorite_at", "read_later_at", "read_later_done_at"):
+        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_learning_{field} ON item_state({field}) WHERE {field} IS NOT NULL")
     tracked_topic_cols = {
         r[1]
         for r in conn.execute("PRAGMA table_info(tracked_topics)").fetchall()
@@ -99,5 +102,5 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
             WHERE st.read_later_at IS NULL AND st.read_later_done_at IS NULL
             ON CONFLICT(item_id) DO UPDATE SET read_later_at=excluded.read_later_at""")
         conn.execute("INSERT INTO news_version_migrations VALUES ('explicit_read_later')")
-    task_notices.install(conn, ("classification", "topic", "matching"))
+    task_notices.install(conn, ("classification", "topic", "matching", "recommendation_learning"))
     conn.commit()

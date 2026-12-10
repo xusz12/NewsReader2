@@ -18,7 +18,7 @@ const section = (page, feature) => page.locator(`[data-model-feature="${feature}
 const box = (page, feature, name) => section(page, feature).getByRole('combobox',{name,exact:true});
 const pick = (page, feature, name, label) => choosePicker(page, name, label, feature);
 const reportFeatures = ['reports','reports_periodic'];
-const allFeatures = ['chat','topics','summaries',...reportFeatures];
+const allFeatures = ['chat','topics','summaries','recommendations',...reportFeatures];
 
 for (const width of [390,1440]) test('连接测试状态区分成功失败与运行中，主题切换与重绘保持状态 '+width,async({page,request})=>{
   const original=await (await request.get('/api/settings')).json();

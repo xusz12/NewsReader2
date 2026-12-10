@@ -14,6 +14,10 @@
   register('input', 'invalid_translation_model', '翻译模型名称格式无效。');
   register('model', 'TRANSLATION_PROVIDERS_FAILED', '启用的翻译服务均未完成翻译，请在「API 密钥与连接」中检查密钥与模型后重试。');
   register('input', 'invalid_classification_concurrency', '分类并发上限必须是 1–32 的整数。');
+  register('input', 'recommendation_learning_busy', '已有推荐规则学习任务正在等待或执行。');
+  register('input', 'recommendation_version_changed', '学习规则版本已切换，请查看最新版本和草稿。');
+  register('model', 'invalid_recommendation_rules', '模型返回的规则或样本引用无效，请重新学习。');
+  register('model', 'learning_interrupted', '学习任务多次中断，请重新学习。');
   register('input', 'invalid_report_schedule', '请为每类报告选择有效的小时和分钟。');
   register('input', 'collection_schedule_invalid', '采集时间请使用 HH:MM 格式，以顿号、逗号或空格分隔；每组最多 48 个时刻。');
   register('input', 'collection_schedule_empty', '启用定时采集时，请至少设置一个采集时刻。');

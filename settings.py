@@ -32,7 +32,7 @@ MAX_CLASSIFICATION_CONCURRENCY = 32
 
 REPORT_MODEL_FEATURES = {kind: "reports_periodic" if kind in {"weekly", "monthly"} else "reports"
                          for kind in report_schedule.DEFAULT_TIMES}
-MODEL_FEATURES = ("topics", "summaries", "reports", "reports_periodic")
+MODEL_FEATURES = ("topics", "summaries", "reports", "reports_periodic", "recommendations")
 LEGACY_REPORT_MODEL_FEATURES = tuple(f"reports_{kind}" for kind in report_schedule.DEFAULT_TIMES)
 
 

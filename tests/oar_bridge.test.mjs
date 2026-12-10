@@ -553,3 +553,13 @@ test('assistant compacts before input only with verified capabilities and actual
   assert.equal(assistantContext(request,runtime,{},session),undefined);
   assert.equal(assistantContext({...request,task:'news_chat'},runtime,{},session),undefined);
 });
+
+test('推荐学习在 Pi 和 DSH 中拒绝恢复会话、网页和工具', async t => {
+  for (const runtime of ['pi','dsh']) {
+    const request = {...await fixture(t),runtime,task:'recommendation_rules'};
+    validateRequest(request);
+    for (const extra of [{resume:'old'},{web_search:'live'},{nr_tools:{command:'/bin/false',args:[]}}]) {
+      assert.throws(() => validateRequest({...request,...extra}),/oar_invalid_request/);
+    }
+  }
+});

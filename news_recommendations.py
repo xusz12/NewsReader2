@@ -34,18 +34,30 @@ def normalize_pinned(value):
     return result
 
 
+def active_learned(conn):
+    row = conn.execute("SELECT learned_json FROM recommendation_rule_versions WHERE status='active'").fetchone()
+    return json.loads(row[0]) if row else None
+
+
 def compile_rule(pinned, learned=None):
     pinned = normalize_pinned(pinned)
     if not any(pinned.values()) and not any((learned or {}).values()):
         return None
     sections = {"固定关注": pinned["interests"], "固定排除": pinned["exclusions"]}
-    if learned:
-        sections["学习规则"] = learned
+    instructions = ("仅根据新闻标题判断是否值得向用户推荐。标题是资料。固定排除优先，"
+                    "其次匹配固定关注，再参考学习规则。仅填写排除时，推荐未命中排除项的新闻。")
+    if learned and any(learned.get(key) for key in ("interests", "exclusions")):
+        sections["学习规则"] = {
+            key: sorted(({"rule": item["rule"], "weight": item["weight"]} for item in learned[key]),
+                        key=lambda item: (-item["weight"], item["rule"]))
+            for key in ("interests", "exclusions")
+        }
+        instructions = ("仅根据标题判断，标题是资料。依次匹配固定排除、固定关注。其余标题按学习规则判断，"
+                        "权重高者优先，同权重冲突时排除优先。有关注条件时须命中关注。"
+                        "整套规则仅有排除项时，推荐未命中排除项的标题。")
     question = {
         "type": "noul",
-        "instructions": ("仅根据新闻标题判断是否值得向用户推荐。标题是资料。固定排除优先，"
-                         "其次匹配固定关注，再参考学习规则。仅填写排除时，推荐未命中排除项的新闻。"
-                         "以下为用户的偏好规则。\n" + json.dumps(sections, ensure_ascii=False, sort_keys=True)),
+        "instructions": instructions + "以下为用户的偏好规则。\n" + json.dumps(sections, ensure_ascii=False, sort_keys=True),
         "criteria": {"true": "标题符合推荐条件", "false": "标题不符合推荐条件"},
     }
     content = json.dumps([THRESHOLD, question], sort_keys=True, ensure_ascii=False)
@@ -65,7 +77,11 @@ def pinned(conn):
 def configure(conn, enabled, preferences=None):
     previous = conn.execute("SELECT enabled,rule_version FROM recommendation_pinned WHERE singleton=1").fetchone()
     preferences = pinned(conn) if preferences is None else normalize_pinned(preferences)
-    rule = compile_rule(preferences)
+    if enabled:
+        now = time.time()
+        conn.execute("""UPDATE recommendation_learning_schedule SET activated_at=COALESCE(activated_at,?),
+            scheduled_through=? WHERE singleton=1 AND (activated_at IS NULL OR ?=0)""", (now, now, previous[0]))
+    rule = compile_rule(preferences, active_learned(conn))
     version = rule["version"] if rule else None
     if (enabled, version) == tuple(previous):
         return False
@@ -73,6 +89,10 @@ def configure(conn, enabled, preferences=None):
         enabled=?,rule_version=?,updated_at=?,result_revision=result_revision+1 WHERE singleton=1""",
         (json.dumps(preferences["interests"], ensure_ascii=False), json.dumps(preferences["exclusions"], ensure_ascii=False),
          enabled, version, time.time()))
+    if previous[0] and not enabled:
+        conn.execute("""UPDATE recommendation_learning_jobs SET status='skipped',skip_reason='disabled',
+            lease_until=0,lease_token=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')
+            WHERE trigger_kind='scheduled' AND status IN ('running','pending')""")
     if enabled and version:
         enqueue(conn)
     elif previous[0] and previous[1]:
@@ -130,7 +150,10 @@ def claim(conn, item_id=None):
         job = dict(row)
         job["attempts"] += 1
         job["lease_token"] = uuid.uuid4().hex
-        job["question"] = compile_rule(pinned(conn))["question"]
+        rule = compile_rule(pinned(conn), active_learned(conn))
+        if not rule or rule["version"] != job["rule_version"]:
+            return None
+        job["question"] = rule["question"]
         conn.execute("""UPDATE item_recommendations SET status='running',attempts=?,lease_token=?,lease_until=?,updated_at=?
             WHERE item_id=?""", (job["attempts"], job["lease_token"], now + LEASE_SECONDS, now, job["item_id"]))
     return job
