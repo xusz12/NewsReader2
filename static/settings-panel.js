@@ -85,7 +85,10 @@ export class SettingsPanel {
     this.collectionEnvironment = new CollectionEnvironment();
     this.learning = new RecommendationLearning(() => this.open && this.page === "collection" &&
       (!singlePane.matches || $("#feedView").classList.contains("settings-detail-active")),
-      state => document.dispatchEvent(new CustomEvent("recommendations:changed", {detail:state})));
+      (state, switched) => {
+        document.dispatchEvent(new CustomEvent("recommendations:changed", {detail:state}));
+        if (switched) void this.refreshRecommendations();
+      });
     this.xAccounts = new XAccountSettings(this);
     this.schedules = new ScheduleObserver({
       isVisible: () => this.open && ["research", "application"].includes(this.page) && (!singlePane.matches || $("#feedView").classList.contains("settings-detail-active")),

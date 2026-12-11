@@ -1,5 +1,6 @@
 import hashlib
 import json
+import time
 from contextlib import closing
 from datetime import datetime, timedelta
 
@@ -88,8 +89,10 @@ def test_feedback_times_unknown_history_notes_legacy_and_independent_events(env)
         conn.execute("UPDATE item_recommendations SET title='另一个标题' WHERE item_id='changed'")
         story('bulk','批量已读的新闻', source='bulk_read')
         story('legacy','早期逐条浏览的标题', (AT-timedelta(days=5)).isoformat(), None)
+        batch = AT - timedelta(days=4)
         for i in range(10):
-            story(f'old-batch{i}', '同秒批量记录' + str(i), (AT-timedelta(days=4)).isoformat(), None)
+            stamp = batch.replace(tzinfo=None).isoformat() if i < 5 else batch.isoformat()
+            story(f'old-batch{i}', '同秒批量记录' + str(i), stamp, None)
         for key, title in [('note-user','金星表面温度测量'),('note-agent','新发掘的玛雅古迹'),('other-title','此链接后来的另一个标题')]:
             story(key, title, OLD, 'action')
         conn.execute("UPDATE items SET url='same-url' WHERE id IN ('note-agent','other-title')")
@@ -108,6 +111,10 @@ def test_feedback_times_unknown_history_notes_legacy_and_independent_events(env)
         records = {r['item_id']:r for r in picked.values()}
         assert {k for k,r in records.items() if r['signal'] in ('title_interest','confirmed_value')} == {'kept','later','done','note-user','note-agent','late'}
         assert stats['positive'] == 6 and stats['negative'] == 6
+        assert stats['marked_rate'] == .5
+        assert stats['signals'] == {'confirmed_value':4, 'title_interest':2, 'historical_unmarked':1, 'unmarked':5}
+        material, _ = rules.prompt_material(EMPTY, EMPTY, stats, picked)
+        assert material['counts']['marked_rate'] == .5 and material['counts']['signals'] == stats['signals']
         assert stats['historical_negative'] == 1 and stats['duplicates'] == 3
         assert records['kept']['quadrant'] == 'TP' and records['later']['quadrant'] == 'FN'
         assert records['pending']['quadrant'] == records['unknown']['quadrant'] == 'unknown'
@@ -126,6 +133,17 @@ def test_cold_guard_stores_counts_preserves_draft_and_spends_no_call(env):
     assert result['draft'] is result['active'] is None
 
 
+def test_learning_material_uses_marked_rate_before_title_sampling(env):
+    db, _, _ = env
+    seed(db, 16, 250)
+    with closing(db.connect()) as conn:
+        stats, picked = samples.collect(conn, OLD, AT.isoformat(), False)
+    material, shown = rules.prompt_material(EMPTY, EMPTY, stats, picked)
+    assert material['counts']['signals'] == {'confirmed_value':16, 'unmarked':250}
+    assert material['counts']['marked_rate'] == round(16/266, 4)
+    assert len(shown) < 266
+
+
 def test_draft_lifecycle_uses_latest_pinned_and_same_period_decay(env):
     db, client, service = env
     seed(db)
@@ -137,7 +155,8 @@ def test_draft_lifecycle_uses_latest_pinned_and_same_period_decay(env):
     assert act(client, first['version']).status_code == 200
     with closing(db.connect()) as conn:
         job = online.claim(conn,'unread')
-        assert '核电机组' in job['question']['instructions'] and '体育' in job['question']['instructions']
+        assert '核电机组' in job['question']['criteria']['true']
+        assert '体育' in job['question']['criteria']['false']
         assert online.finish(conn,job,dict(noul=.9,provider='local',model='test'),None)
         conn.execute("INSERT INTO item_state(item_id,read_at,updated_at) VALUES('unread',?,?)",(MARK,MARK))
         conn.commit()
@@ -204,8 +223,8 @@ def test_job_keeps_model_snapshot_and_latest_fixed_preferences_can_activate(env)
     assert act(client,draft['version']).status_code == 200
     with closing(db.connect()) as conn:
         combined = online.compile_rule(online.pinned(conn), online.active_learned(conn))
-        assert '商业广告' in combined['question']['instructions']
-        assert '核电机组' in combined['question']['instructions']
+        assert '商业广告' in combined['question']['criteria']['false']
+        assert '核电机组' in combined['question']['criteria']['true']
 
 
 def test_valid_draft_replaces_previous_and_insufficient_contrasts_preserve_it(env):
@@ -282,6 +301,57 @@ def test_disabling_recommendations_during_scheduled_inference_discards_its_resul
     assert after['draft']['version'] == prior['version'] and after['schedule']['next_at'] is None
 
 
+def test_long_interruption_recovers_lease_and_enqueues_only_the_latest_slot(env):
+    db, client, service = env
+    before = AT.replace(year=2027, month=11)
+    assert client.put('/api/settings', json={'recommendations':{'enabled':True}}).status_code == 200
+    with closing(db.connect()) as conn, conn:
+        conn.execute("UPDATE recommendation_learning_schedule SET scheduled_through=?", (before.timestamp(),))
+    service.clock = lambda: before.replace(month=12).timestamp()
+    service.schedule()
+    old = service.claim()
+    assert old['period_key'] == '2027-12'
+    service.clock = lambda: AT.timestamp()
+    service.schedule()
+    recovered = service.claim()
+    assert recovered['id'] == old['id'] and recovered['lease_token'] != old['lease_token']
+    service.finish(recovered, {}, skip='insufficient_samples')
+    service.schedule()
+    assert state(client)['job']['period_start'] == '2028-02-01T00:00:00+08:00'
+    assert state(client)['schedule']['next_at'] == '2028-06-01T08:00:00+08:00'
+    latest = service.claim()
+    service.finish(latest, {}, skip='insufficient_samples')
+    service.schedule()
+    with closing(db.connect()) as conn:
+        periods = conn.execute("SELECT period_key FROM recommendation_learning_jobs ORDER BY period_key")
+        assert [row[0] for row in periods] == ['2027-12','2028-04']
+        through = conn.execute("SELECT scheduled_through FROM recommendation_learning_schedule").fetchone()[0]
+        assert through == learning.slot_at(AT).timestamp()
+
+
+@pytest.mark.skipif(not hasattr(time, 'tzset'), reason='需要切换进程时区')
+def test_naive_read_and_mark_boundaries_follow_beijing_in_another_host_zone(env, monkeypatch):
+    db, _, _ = env
+    try:
+        with monkeypatch.context() as context:
+            context.setenv('TZ', 'America/New_York')
+            time.tzset()
+            midnight = '2028-04-01 00:00:00'
+            assert samples.timestamp(midnight) == samples.timestamp('2028-03-31T16:00:00Z')
+            assert samples.timestamp(midnight) == samples.timestamp('2028-04-01T00:00:00+08:00')
+            end = '2028-04-02 00:00:00'
+            with closing(db.connect()) as conn, conn:
+                for key, stamp, mark in [('first', midnight, None), ('last', '2028-04-01 23:59:59', None),
+                                         ('outside', end, None), ('marked', OLD, midnight), ('late-mark', OLD, end)]:
+                    insert(conn, key, key)
+                    conn.execute("INSERT INTO item_state(item_id,read_at,read_source,important_at,updated_at) VALUES(?,?,'feed_scroll',?,?)",
+                                 (key, stamp, mark, stamp))
+                material = samples.read_samples(conn, midnight, end, False)
+                assert {row['item_id'] for row in material} == {'first', 'last', 'marked'}
+    finally:
+        time.tzset()
+
+
 def test_similarity_prefilter_preserves_jaccard_containment_and_time_boundaries():
     core = '航天探测器进入预定轨道'
     long = '科学团队正式发布最新测量结果并证实' + core + '地面人员正在开展设备检查和数据核验'
@@ -309,5 +379,24 @@ def test_strict_rules_evidence_and_natural_expiry():
             rules.validated_changes(json.dumps(dict(interests=proposal,exclusions=[],removals=[])),{},EMPTY,sample)
     version = online.compile_rule(EMPTY,active)['version']
     assert version == online.compile_rule(EMPTY,{**active,'interests':[{**active['interests'][0],'reason':'不同措辞'}]})['version']
-    fixed = dict(interests=['核电进展'], exclusions=['足球行情'])
-    assert online.compile_rule(fixed, EMPTY)['version'] == 'acce7fe7ee357a89fad4d070c8cc2fa766d85c57c345e65edc5eddfd23f8c4f7'
+
+
+def test_fenced_response_and_exact_baseline_retention_without_evidence():
+    original = dict(id='core', rule='建设进度', weight=.8, reason='已标记建设进度')
+    active = dict(interests=[original], exclusions=[])
+    baseline = rules.decayed(active, '2028-06', '2028-04')
+    kept = dict(baseline['interests'][0], reason='原样保留', evidence=[])
+    proposal = dict(interests=[kept], exclusions=[], removals=[])
+    raw = json.dumps(proposal, ensure_ascii=False)
+    expected = rules.validated_changes(json.dumps({**EMPTY, 'removals':[]}), active, baseline, {})
+    assert expected[0] == baseline and expected[1][0]['evidence'] == []
+    for answer in (raw, '  \n'+raw+'\n ', '```json\n'+raw+'\n```', '\n```\n'+raw+'\n```\n'):
+        assert rules.validated_changes(answer, active, baseline, {}) == expected
+    invalid = [dict(interests=[dict(kept, **edit)], exclusions=[], removals=[])
+               for edit in ({'weight':.59}, {'weight':.8}, {'weight':True}, {'rule':'新建工期'}, {'id':'other'})]
+    invalid.extend([dict(interests=[], exclusions=[kept], removals=[]), dict(proposal, interests=[kept,kept]),
+                    {**EMPTY, 'removals':[dict(id='core', reason='合并', evidence=[])]}])
+    for answer in [*(json.dumps(value) for value in invalid), '说明\n```json\n'+raw+'\n```',
+                   '```json\n```json\n'+raw+'\n```\n```', '```json\n'+raw+'\n```\n```json\n'+raw+'\n```']:
+        with pytest.raises(ValueError, match='invalid_recommendation_rules'):
+            rules.validated_changes(answer, active, baseline, {})

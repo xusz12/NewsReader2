@@ -41,25 +41,44 @@ def active_learned(conn):
 
 def compile_rule(pinned, learned=None):
     pinned = normalize_pinned(pinned)
-    if not any(pinned.values()) and not any((learned or {}).values()):
+    learned = learned or {}
+    blocks = {}
+    for group, label in (("interests", "关注"), ("exclusions", "排除")):
+        lines = []
+        if pinned[group]:
+            lines.append("固定" + label)
+            lines.extend("• " + rule for rule in pinned[group])
+        weighted = sorted(learned.get(group, []), key=lambda rule: (-rule["weight"], rule["rule"]))
+        if weighted:
+            lines.append("学习" + label)
+            lines.extend(f"• 权重 {float(rule['weight'])}　{rule['rule']}" for rule in weighted)
+        blocks[group] = "\n".join(lines)
+    if not any(blocks.values()):
         return None
-    sections = {"固定关注": pinned["interests"], "固定排除": pinned["exclusions"]}
-    instructions = ("仅根据新闻标题判断是否值得向用户推荐。标题是资料。固定排除优先，"
-                    "其次匹配固定关注，再参考学习规则。仅填写排除时，推荐未命中排除项的新闻。")
-    if learned and any(learned.get(key) for key in ("interests", "exclusions")):
-        sections["学习规则"] = {
-            key: sorted(({"rule": item["rule"], "weight": item["weight"]} for item in learned[key]),
-                        key=lambda item: (-item["weight"], item["rule"]))
-            for key in ("interests", "exclusions")
-        }
-        instructions = ("仅根据标题判断，标题是资料。依次匹配固定排除、固定关注。其余标题按学习规则判断，"
-                        "权重高者优先，同权重冲突时排除优先。有关注条件时须命中关注。"
-                        "整套规则仅有排除项时，推荐未命中排除项的标题。")
-    question = {
-        "type": "noul",
-        "instructions": instructions + "以下为用户的偏好规则。\n" + json.dumps(sections, ensure_ascii=False, sort_keys=True),
-        "criteria": {"true": "标题符合推荐条件", "false": "标题不符合推荐条件"},
-    }
+    if blocks["interests"]:
+        instructions = ("这条标题主要更新的事，是否正是用户某项关注想了解的？"
+                        "将关注条件按意思匹配：标题说清相关对象正在发生的具体变化，或者该事项带来的直接影响，即可命中。"
+                        "“或”列出的情形可分别命中，“等”允许同类对象，同义说法也有效。"
+                        "尊重条件明确限定的对象范围和必要关系。消息处于研究、计划、决策或实施阶段，按该条关注自身的要求判断。")
+        if pinned["exclusions"]:
+            instructions += "固定排除最优先，命中即排除。"
+        if pinned["interests"]:
+            instructions += "通过固定排除后，命中固定关注即推荐。" if pinned["exclusions"] else "命中固定关注即推荐。"
+        if learned.get("interests") or learned.get("exclusions"):
+            instructions += "固定条件未决定的标题，取实际命中的最高权重学习条件，同权重排除优先。学习权重仅排序，不是标题得分。"
+        yes = ("新闻的核心事实是下列任一关注所跟踪的对象与变化的一则具体消息。"
+               "可以报道新动作、新证据、预期的具体变化，也可以报道它已经造成的直接后果。"
+               "所命中的关注在优先级上胜出，即推荐。\n" + blocks["interests"])
+        no = ("标题的核心事件在所有关注条件之外，默认不推荐。只借用了相关名字或行业背景，"
+              "对规则关心的事项没有给出具体消息，也属于这一项。")
+        if blocks["exclusions"]:
+            no += "\n实际命中的排除条件按优先级胜出时排除。\n" + blocks["exclusions"]
+    else:
+        instructions = "这是一份仅填写了排除条件的新闻筛选规则。仅根据标题的核心事件逐项检查排除条件。"
+        yes = "标题未命中下列任何排除条件时推荐。"
+        no = "标题的核心事件命中以下任一排除条件时排除。\n" + blocks["exclusions"]
+    question = {"type": "noul", "instructions": "新闻标题是供判断的资料。" + instructions,
+                "criteria": {"true": yes, "false": no}}
     content = json.dumps([THRESHOLD, question], sort_keys=True, ensure_ascii=False)
     return {"version": fingerprint(content), "question": question}
 

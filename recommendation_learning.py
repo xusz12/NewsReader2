@@ -177,12 +177,13 @@ class LearningService:
             state = schedule_state(conn)
             if not state['next_at']:
                 return 60
-            slot = datetime.fromisoformat(state['next_at'])
-            if slot.timestamp() > now or conn.execute(f"SELECT 1 FROM recommendation_learning_jobs WHERE {BUSY}").fetchone():
+            if datetime.fromisoformat(state['next_at']).timestamp() > now or conn.execute(f"SELECT 1 FROM recommendation_learning_jobs WHERE {BUSY}").fetchone():
                 return 60
+            at = datetime.fromtimestamp(now, TZ)
+            slot = slot_at(at)
             if not conn.execute("""SELECT 1 FROM recommendation_learning_jobs WHERE trigger_kind='scheduled'
                     AND period_key=?""", (slot.strftime('%Y-%m'),)).fetchone():
-                self.create_job(conn, 'scheduled', datetime.fromtimestamp(now, TZ), slot)
+                self.create_job(conn, 'scheduled', at, slot)
             conn.execute("UPDATE recommendation_learning_schedule SET scheduled_through=? WHERE singleton=1", (slot.timestamp(),))
             return 0
 

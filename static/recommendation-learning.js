@@ -130,7 +130,7 @@ export class RecommendationLearning {
       }
       try {
         const result = await api("/api/recommendations/" + path, {method:"POST",body});
-        if (result.recommendation_state) this.onVersion(result.recommendation_state);
+        if (result.recommendation_state) this.onVersion(result.recommendation_state, action !== "discard");
         document.dispatchEvent(new Event("tasks:changed"));
       } catch (err) {
         await this.refresh();

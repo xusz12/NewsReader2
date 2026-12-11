@@ -24,6 +24,66 @@ def enable(client, pinned=PINNED):
     assert data.status_code == 200
 
 
+def test_compiled_rules_separate_interests_and_exclusions_by_priority():
+    learned = {
+        "interests": [{"rule":"新建机组获批", "weight":.6}, {"rule":"开始商运", "weight":1}],
+        "exclusions": [{"rule":"重复转载", "weight":.6}],
+    }
+    compiled = recommendations.compile_rule(PINNED, learned)
+    question = compiled["question"]
+    yes, no = question["criteria"]["true"], question["criteria"]["false"]
+    assert question["type"] == "noul"
+    assert yes.index("模型发布") < yes.index("开始商运") < yes.index("新建机组获批")
+    assert no.index("融资") < no.index("重复转载") and "默认不推荐" in no
+    assert "模型发布" not in no and "重复转载" not in yes and "未命中下列任何排除条件时推荐" not in yes
+    order = question["instructions"]
+    assert order.index("固定排除最优先") < order.index("命中固定关注即推荐") < order.index("最高权重学习条件")
+    assert "同权重排除优先" in order
+    equivalent = {**learned, "interests":[dict(rule, weight=float(rule["weight"]), reason="变更理由", evidence=["S1"])
+                                         for rule in reversed(learned["interests"])]}
+    assert recommendations.compile_rule(PINNED, equivalent) == compiled
+    equivalent["interests"][0]["weight"] = .7
+    assert recommendations.compile_rule(PINNED, equivalent)["version"] != compiled["version"]
+    empty = {"interests":[], "exclusions":[]}
+    assert recommendations.compile_rule(empty, empty) is None
+    fixed = {"interests":[], "exclusions":["商业广告"]}
+    pure = recommendations.compile_rule(fixed, empty)["question"]
+    assert "未命中下列任何排除条件时推荐" in pure["criteria"]["true"]
+    assert "商业广告" in pure["criteria"]["false"] and "学习" not in str(pure)
+    single = recommendations.compile_rule({"interests":["许可"], "exclusions":[]})["question"]
+    assert "许可" in single["criteria"]["true"] and "固定排除" not in str(single) and "学习" not in str(single)
+
+
+def test_compiler_upgrade_requeues_unread_and_freezes_scores_at_first_read(api):
+    module, client = api
+    fixed = {"interests":["核电进展"], "exclusions":["足球行情"]}
+    old_version = "acce7fe7ee357a89fad4d070c8cc2fa766d85c57c345e65edc5eddfd23f8c4f7"
+    enable(client, fixed)
+    with closing(module.runtime.db.connect()) as conn:
+        with conn:
+            conn.execute("UPDATE recommendation_pinned SET rule_version=?", (old_version,))
+            conn.execute("""UPDATE item_recommendations SET rule_version=?,status='done',recommended=1,probability=.87,
+                provider='jev',model='old',attempts=1,updated_at=1234""", (old_version,))
+        assert client.post("/api/news/mark-read-by-ids", json={"source":"feed_scroll","item_ids":["n00"]}).status_code == 200
+        def record(key):
+            return dict(conn.execute("SELECT * FROM item_recommendations WHERE item_id=?", (key,)).fetchone())
+        frozen = record("n00")
+        module.ensure_db()
+        current = recommendations.compile_rule(fixed)["version"]
+        queued = record("n01")
+        assert current != old_version and recommendations.state(conn)["version"] == current
+        assert record("n00") == frozen and recommendations.claim(conn, "n00") is None
+        assert queued["rule_version"] == current and queued["status"] == "pending"
+        assert queued["probability"] is queued["recommended"] is None
+        for key, score in [("n01", .60), ("n02", .5999)]:
+            job = recommendations.claim(conn, key)
+            assert recommendations.finish(conn, job, {**ANSWER, "noul":score}, None)
+            assert record(key)["recommended"] == (key == "n01")
+        completed = record("n01")
+        module.ensure_db()
+        assert record("n00") == frozen and record("n01") == completed
+
+
 def test_read_source_migration_and_first_acknowledgement(api):
     module, client = api
     with closing(module.runtime.db.connect()) as conn, conn:

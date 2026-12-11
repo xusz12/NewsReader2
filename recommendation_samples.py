@@ -5,6 +5,7 @@ import re
 import unicodedata
 from collections import Counter, defaultdict, deque
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import news_classification
 from feed_sources import derive_source_key
@@ -13,6 +14,7 @@ from feed_sources import derive_source_key
 MARKS = ("important_at", "favorite_at", "read_later_at", "read_later_done_at")
 WINDOW = 72 * 3600
 TITLE_SIMILARITY = 0.45
+BEIJING = ZoneInfo("Asia/Shanghai")
 
 
 def timestamp(value):
@@ -21,7 +23,10 @@ def timestamp(value):
     if value.endswith("Z"):
         value = value[:-1] + "+00:00"
     try:
-        return datetime.fromisoformat(value).timestamp()
+        moment = datetime.fromisoformat(value)
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=BEIJING)
+        return moment.timestamp()
     except (TypeError, ValueError, OverflowError):
         return None
 
@@ -50,14 +55,20 @@ def note_owners(conn, lower, upper, start, end):
     return owners
 
 
+def read_second(value):
+    moment = timestamp(value)
+    return int(moment) if moment is not None else None
+
+
 def read_samples(conn, period_start, period_end, historical):
     start, end = timestamp(period_start), timestamp(period_end)
-    lower = (datetime.fromtimestamp(start) - timedelta(days=1)).date().isoformat()
-    upper = (datetime.fromtimestamp(end) + timedelta(days=2)).date().isoformat()
+    lower = (datetime.fromtimestamp(start, BEIJING) - timedelta(days=1)).date().isoformat()
+    upper = (datetime.fromtimestamp(end, BEIJING) + timedelta(days=2)).date().isoformat()
     owners = note_owners(conn, lower, upper, start, end)
     batch_seconds = set()
     if historical:
-        batch_seconds = {row[0] for row in conn.execute("""SELECT strftime('%Y-%m-%d %H:%M:%S',read_at)
+        conn.create_function("learning_read_second", 1, read_second, deterministic=True)
+        batch_seconds = {row[0] for row in conn.execute("""SELECT learning_read_second(read_at)
             FROM item_state WHERE read_at>=? AND read_at<? GROUP BY 1 HAVING count(*)>=10""", (lower, upper))}
     fields = ("read_at", *MARKS)
     candidates = " UNION ".join(f"SELECT item_id FROM item_state WHERE {key}>=? AND {key}<?" for key in fields)
@@ -65,8 +76,7 @@ def read_samples(conn, period_start, period_end, historical):
         SELECT i.id,i.url,i.title,i.source_type,i.source,i.published_at,s.read_at,s.read_source,
             {','.join('s.' + key for key in MARKS)},c.category,
             CASE WHEN r.status='done' AND r.title=i.title THEN r.recommended END AS matched,r.rule_version,r.updated_at AS assessed_at,
-            EXISTS(SELECT 1 FROM article_notes n WHERE n.url=i.url) AS has_note,
-            strftime('%Y-%m-%d %H:%M:%S',s.read_at) AS read_second
+            EXISTS(SELECT 1 FROM article_notes n WHERE n.url=i.url) AS has_note
         FROM candidates k JOIN items i ON i.id=k.id JOIN item_state s ON s.item_id=k.id
         LEFT JOIN item_recommendations r ON r.item_id=k.id
         LEFT JOIN item_classifications c ON c.item_id=k.id AND c.title=i.title AND {news_classification.COMPLETED_RESULT_SQL}
@@ -87,7 +97,7 @@ def read_samples(conn, period_start, period_end, historical):
             continue
         elif row['read_source'] == 'feed_scroll':
             signal = "unmarked"
-        elif historical and row['read_source'] is None and row['read_second'] not in batch_seconds:
+        elif historical and row['read_source'] is None and int(read) not in batch_seconds:
             signal = "historical_unmarked"
         else:
             continue
@@ -200,7 +210,9 @@ def collect(conn, start, end, historical):
     events = positive + negative
     stats = dict(positive=len(positive), negative=len(negative), raw=len(rows), duplicates=len(rows)-len(events),
                  quadrants=dict(Counter(row['quadrant'] for row in events)),
-                 historical_negative=sum(row['signal'] == 'historical_unmarked' for row in negative))
+                 historical_negative=sum(row['signal'] == 'historical_unmarked' for row in negative),
+                 signals=dict(Counter(row['signal'] for row in events)),
+                 marked_rate=round(len(positive) / len(events), 4) if events else None)
     for facet in ('category', 'source'):
         counts = defaultdict(lambda: dict(positive=0, negative=0))
         for row in events:

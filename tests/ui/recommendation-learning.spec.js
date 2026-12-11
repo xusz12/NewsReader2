@@ -23,6 +23,7 @@ for (const width of [390,1440]) test('双月学习、草稿确认、纯学习推
   await openSettings(page);
   await openSettingsItem(page,'recommendations');
   const host=page.locator('#recommendationLearning');
+  const pending=page.locator('#recommendationSettings [data-recommendation-count="pending"]');
   const button=name=>host.getByRole('button',{name,exact:true});
   await button('暂停自动学习').click();
   await expect(host).toContainText('自动学习已暂停');
@@ -42,9 +43,11 @@ for (const width of [390,1440]) test('双月学习、草稿确认、纯学习推
     expect(await host.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
   }
   const first=(await observed(request)).draft.version;
+  await expect(pending).toHaveText('0');
   await button('启用草稿').click();
   await answerConfirm(page);
   await expect(host.locator('[data-learning-active]')).toContainText('核电技术取得进展');
+  await expect(pending).toHaveText(/^[1-9]\d*$/);
   expect((await observed(request)).active.version).toBe(first);
   await request.post('/__test/recommendation-results',{data:{ids:['ui-001']}});
   const matched=await (await request.get('/api/news?collection=feed&read_filter=unread&recommended=1')).json();
@@ -57,9 +60,11 @@ for (const width of [390,1440]) test('双月学习、草稿确认、纯学习推
   await button('退回仅用固定喜好').click();
   await answerConfirm(page);
   await expect(host.locator('[data-learning-active]')).toBeHidden();
+  await expect(pending).toHaveText('0');
   await button('回退到此版本').click();
   await answerConfirm(page);
   await expect(host.locator('[data-learning-active]')).toBeVisible();
+  await expect(pending).toHaveText(/^[1-9]\d*$/);
   await button('恢复自动学习').click();
   await expect(host).toContainText('下次自动学习');
   await page.locator(width<=920?'#mobNavFeed':'#closeSettingsBtn').click();
