@@ -117,10 +117,16 @@ def normalize_classification(value: object, *, defaults: dict | None = None, leg
     return result
 
 
-def normalize_recommendations(value):
-    if not isinstance(value, dict) or set(value) - {"enabled"} or type(value.get("enabled", False)) is not bool:
+def normalize_recommendations(value, *, defaults=None):
+    result = {"enabled": False, "learning_interval_months": 2}
+    if not isinstance(value, dict) or value.keys() - result.keys():
         raise ValueError("invalid_recommendation_settings")
-    return {"enabled": value.get("enabled", False)}
+    result.update(defaults or {})
+    result.update(value)
+    interval = result["learning_interval_months"]
+    if type(result["enabled"]) is not bool or type(interval) is not int or interval not in (1, 2, 3):
+        raise ValueError("invalid_recommendation_settings")
+    return result
 
 
 DEFAULT_APP_SETTINGS = {

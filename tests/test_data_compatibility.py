@@ -14,6 +14,7 @@ import pytest
 import app
 import feed_sources
 import news_classification
+import news_recommendations
 from database_schema import apply_schema
 from legacy_news_scanner import reindex
 
@@ -21,6 +22,26 @@ ROOT = Path(__file__).resolve().parents[1]
 STAMP = "2026-05-25 09:30:00"
 URL = "https://example.com/original-news"
 ITEM_ID = hashlib.sha256(f"2026-05-25|{URL}".encode()).hexdigest()
+
+
+def test_learning_schedule_migration_preserves_cursor_and_saved_interval(tmp_path):
+    path = tmp_path / "library.sqlite3"
+    schema = ROOT / "schema.sql"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("""CREATE TABLE recommendation_learning_schedule (
+            singleton INTEGER PRIMARY KEY, activated_at REAL, scheduled_through REAL,
+            paused INTEGER NOT NULL DEFAULT 0, paused_at REAL)""")
+        conn.execute("INSERT INTO recommendation_learning_schedule VALUES(1,100,200,0,NULL)")
+        apply_schema(conn, schema)
+        conn.execute("UPDATE recommendation_pinned SET enabled=1 WHERE singleton=1")
+        query = "SELECT learning_interval_months,activated_at,scheduled_through FROM recommendation_learning_schedule"
+        news_recommendations.configure(conn, True, learning_interval_months=2, now=250)
+        assert conn.execute(query).fetchone() == (2, 100, 200)
+        news_recommendations.configure(conn, True, learning_interval_months=3, now=300)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        apply_schema(conn, schema)
+        news_recommendations.configure(conn, True, learning_interval_months=3, now=400)
+        assert conn.execute(query).fetchone() == (3, 100, 300)
 
 
 def test_legacy_classification_failure_can_be_abandoned_across_restarts(tmp_path):

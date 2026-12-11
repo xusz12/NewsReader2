@@ -134,7 +134,7 @@ def test_settings_queue_versions_and_frozen_history(api):
     module, client = api
     endpoint = "/api/recommendations/pinned"
     assert client.get(endpoint).json["pinned"] == {"interests": [], "exclusions": []}
-    assert client.get("/api/settings").json["recommendations"] == {"enabled": False}
+    assert client.get("/api/settings").json["recommendations"] == {"enabled": False, "learning_interval_months": 2}
     assert client.put(endpoint, json={"interests": "bad", "exclusions": []}).status_code == 400
     assert client.put("/api/settings", json={"recommendations": {"enabled": 1}}).status_code == 400
     enable(client, {"interests": [], "exclusions": []})

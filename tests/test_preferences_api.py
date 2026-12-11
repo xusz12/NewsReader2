@@ -11,13 +11,15 @@ import textwrap
 import types
 import urllib
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from datetime import datetime
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import mock_open
 
 import pi_models
 import pytest
+from recommendation_learning import TZ
 from network_access import private_serve_origins
 from api_fixtures import _isolate_app_settings
 from legacy_news_seed import confirm_all_read
@@ -395,6 +397,57 @@ def test_recommendation_learning_model_saves_independently_from_reports(tmp_path
     assert loaded['recommendations']['pi'] == selected['pi']
     assert {key:value for key,value in loaded.items() if key != 'recommendations'} == {
         key:value for key,value in initial.items() if key != 'recommendations'}
+
+
+def test_recommendation_interval_validates_and_loads_legacy_settings(tmp_path, monkeypatch):
+    from test_news_classification import classification_api
+    (tmp_path / "settings.json").write_text(json.dumps({"recommendations": {"enabled": True}}))
+    _, client = classification_api(tmp_path, monkeypatch)
+    assert client.get("/api/settings").json["recommendations"] == {"enabled": True, "learning_interval_months": 2}
+
+    for interval in (1, 2, 3):
+        response = client.put("/api/settings", json={"recommendations": {"learning_interval_months": interval}})
+        assert response.status_code == 200
+        assert response.json["recommendations"] == {"enabled": True, "learning_interval_months": interval}
+    for value in (True, False, 0, 4, 2.0, "2", None, [], {}):
+        response = client.put("/api/settings", json={"recommendations": {"learning_interval_months": value}})
+        assert response.status_code == 400 and response.json["error"] == "invalid_recommendation_settings"
+    response = client.put("/api/settings", json={"recommendations": {"enabled": False}})
+    assert response.json["recommendations"] == {"enabled": False, "learning_interval_months": 3}
+
+
+def test_recommendation_interval_change_starts_after_save_and_repeated_save_keeps_due_slot(tmp_path, monkeypatch):
+    from test_news_classification import classification_api
+    module, client = classification_api(tmp_path, monkeypatch)
+    service = module.runtime.jobs.learning
+    now = datetime(2028, 10, 2, tzinfo=TZ)
+    service.clock = lambda: now.timestamp()
+    assert client.put("/api/settings", json={"recommendations": {"enabled": True}}).status_code == 200
+    original_cursor = now.timestamp()
+
+    now = datetime(2028, 11, 15, 12, 30, tzinfo=TZ)
+    monthly = {"recommendations": {"learning_interval_months": 1}}
+    def fail_save(_):
+        raise OSError("settings write failed")
+    with monkeypatch.context() as patch:
+        patch.setattr(preferences, "save_app_settings", fail_save)
+        assert client.put("/api/settings", json=monthly).status_code == 500
+    with closing(module.runtime.db.connect()) as conn:
+        row = conn.execute("SELECT learning_interval_months,scheduled_through FROM recommendation_learning_schedule").fetchone()
+        assert tuple(row) == (2, original_cursor)
+    assert client.put("/api/settings", json=monthly).status_code == 200
+    service.schedule()
+    status = client.get("/api/recommendations/learning").json
+    assert status["job"] is None and status["schedule"]["next_at"] == "2028-12-01T08:00:00+08:00"
+    with closing(module.runtime.db.connect()) as conn:
+        assert conn.execute("SELECT scheduled_through FROM recommendation_learning_schedule").fetchone()[0] == now.timestamp()
+
+    now = datetime(2028, 12, 1, 8, tzinfo=TZ)
+    assert client.put("/api/settings", json=monthly).status_code == 200
+    service.schedule()
+    status = client.get("/api/recommendations/learning").json
+    assert status["job"]["period_start"] == "2028-11-01T00:00:00+08:00"
+    assert status["schedule"]["next_at"] == "2029-01-01T08:00:00+08:00"
 
 
 def test_concurrent_page_saves_merge_llm_settings_and_keep_unrelated_values(tmp_path: Path, monkeypatch):

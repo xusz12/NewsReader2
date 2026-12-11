@@ -80,8 +80,8 @@ class Workbench:
             collection_environment.initialize(conn)
             highlights.migrate_article_highlights_schema(conn)
             news_classification.enqueue(conn)
-            enabled = configuration.current_runtime_settings()["recommendations"]["enabled"]
-            if not news_recommendations.configure(conn, enabled) and enabled:
+            recommendations = configuration.current_runtime_settings()["recommendations"]
+            if not news_recommendations.configure(conn, **recommendations) and recommendations["enabled"]:
                 news_recommendations.enqueue(conn)
             topic_tracking.enqueue_checks(conn)
             self.fetcher._cleanup_media_cache(conn)

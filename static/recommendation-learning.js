@@ -1,6 +1,7 @@
 import { $, api, busy, escapeHTML as e, errorText, updateMarkup } from "./ui.js";
 import { confirmAction } from "./confirm-dialog.js";
 import { disclosureChevron } from "./accordion.js";
+import { selectField } from "./form-controls.js?v=0.6.6";
 
 const format = new Intl.DateTimeFormat("zh-CN", {timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false});
 const at = stamp => format.format(new Date(stamp));
@@ -22,9 +23,11 @@ function versionButton(action, version, label) {
   return `<button type="button" class="btn-secondary" data-learning-action="${action}" data-version="${e(version)}">${label}</button>`;
 }
 
-export const learningControls = `<div class="section-stack" id="recommendationLearning">
-  <h3 class="nav-title">双月规则学习</h3><p class="muted" data-learning-schedule role="status">正在读取排期…</p>
-  <div class="button-row"><button type="button" class="btn-secondary" data-learning-action="learn" disabled>立即学习</button>
+export const learningControls = interval => `<div class="section-stack" id="recommendationLearning">
+  <h3 class="nav-title">自动规则学习</h3>
+  ${selectField("自动学习间隔", "recommendations.learning_interval_months", interval, [1, 2, 3].map(value => ({value, label:`每 ${value} 个月`})), null)}
+  <p class="muted" data-learning-schedule role="status">正在读取排期…</p>
+  <div class="button-row"><button type="button" class="btn-secondary" data-learning-action="learn" disabled>重新学习</button>
   <button type="button" class="reader-tool-btn" data-learning-action="pause" disabled>暂停自动学习</button></div>
   <p class="muted" role="status" data-learning-job hidden></p><p class="inline-error" role="alert" data-learning-error hidden></p>
   <div class="section-stack" data-learning-draft hidden></div><div class="section-stack" data-learning-active hidden></div>
@@ -90,13 +93,15 @@ export class RecommendationLearning {
     const box = $("[data-learning-draft]",host);
     box.hidden = !draft;
     if (draft) {
+      const kind = draft.trigger_kind === "scheduled" ? "定期增量草稿" :
+        draft.base_version && !draft.stats?.rebuilt ? "旧版手动学习草稿" : "重新学习草稿";
       const changes = draft.changes.map(change => {
         const rule = change.after || change.before;
         const action = !change.after ? "移除" : !change.before ? "新增" : "调整";
         return `<li><strong>${action} · ${e(rule.rule)}</strong> <span class="muted">${e(change.before?.weight ?? "—")} → ${e(change.after?.weight ?? "—")}</span>
           <p>${e(change.reason)}</p>${change.evidence.map(article => `<p class="muted">${e(article.title)}</p>`).join("")}</li>`;
       });
-      updateMarkup(box, `<h3 class="nav-title">待确认草稿</h3><p class="muted">北京时间 ${at(draft.period_start)} 至 ${at(draft.period_end)} · ${e(draft.model_label)}</p>
+      updateMarkup(box, `<h3 class="nav-title">待确认草稿</h3><p class="muted">${kind} · 北京时间 ${at(draft.period_start)} 至 ${at(draft.period_end)} · ${e(draft.model_label)}</p>
         <p>${sampleCounts(draft.stats)}</p>${ruleList(draft.learned)}${changes.length ? `<ul>${changes.join("")}</ul>` : '<p class="muted">本次规则与权重相同。</p>'}
         <div class="button-row">${versionButton("activate",draft.version,"启用草稿")}${versionButton("discard",draft.version,"放弃草稿")}</div>`);
     }

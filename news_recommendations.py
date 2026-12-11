@@ -93,13 +93,18 @@ def pinned(conn):
     return {"interests": json.loads(row[0]), "exclusions": json.loads(row[1])}
 
 
-def configure(conn, enabled, preferences=None):
+def configure(conn, enabled, preferences=None, *, learning_interval_months=None, now=None):
     previous = conn.execute("SELECT enabled,rule_version FROM recommendation_pinned WHERE singleton=1").fetchone()
     preferences = pinned(conn) if preferences is None else normalize_pinned(preferences)
-    if enabled:
-        now = time.time()
-        conn.execute("""UPDATE recommendation_learning_schedule SET activated_at=COALESCE(activated_at,?),
-            scheduled_through=? WHERE singleton=1 AND (activated_at IS NULL OR ?=0)""", (now, now, previous[0]))
+    if enabled or learning_interval_months is not None:
+        conn.execute("""UPDATE recommendation_learning_schedule SET
+            learning_interval_months=COALESCE(:interval,learning_interval_months),
+            activated_at=CASE WHEN :enabled THEN COALESCE(activated_at,:now) ELSE activated_at END,
+            scheduled_through=CASE WHEN :enabled THEN :now ELSE scheduled_through END
+            WHERE singleton=1 AND (learning_interval_months<>:interval OR
+                (:enabled AND (:was_disabled OR activated_at IS NULL)))""",
+            dict(interval=learning_interval_months, enabled=enabled, was_disabled=not previous[0],
+                 now=time.time() if now is None else now))
     rule = compile_rule(preferences, active_learned(conn))
     version = rule["version"] if rule else None
     if (enabled, version) == tuple(previous):

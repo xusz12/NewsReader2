@@ -18,6 +18,8 @@ from settings import feature_model_config
 TZ = ZoneInfo("Asia/Shanghai")
 LEASE_SECONDS = 600
 MAX_ATTEMPTS = 3
+REBUILD_WINDOW = timedelta(days=90)
+MIN_NEGATIVES = 50
 BUSY = "status IN ('pending','running')"
 JOB_FIELDS = "id,status,skip_reason,error,result_version,period_start,period_end,model_label,trigger_kind,stats_json,created_at,started_at,updated_at"
 
@@ -31,14 +33,15 @@ def month_shift(first, months):
     return first.replace(year=year, month=month + 1, day=1)
 
 
-def slot_at(at):
+def slot_at(at, interval=2):
     first = at.astimezone(TZ).replace(day=1, hour=8, minute=0, second=0, microsecond=0)
-    slot = month_shift(first, -(first.month % 2))
-    return slot if slot <= at else month_shift(slot, -2)
+    anchor = 2 if interval == 2 else 1
+    slot = month_shift(first, -((first.month - anchor) % interval))
+    return slot if slot <= at else month_shift(slot, -interval)
 
 
-def next_slot(cursor):
-    return month_shift(slot_at(datetime.fromtimestamp(cursor, TZ)), 2)
+def next_slot(cursor, interval=2):
+    return month_shift(slot_at(datetime.fromtimestamp(cursor, TZ), interval), interval)
 
 
 def current(conn):
@@ -48,8 +51,11 @@ def current(conn):
 def schedule_state(conn):
     row = conn.execute("""SELECT s.*,p.enabled FROM recommendation_learning_schedule s
         JOIN recommendation_pinned p ON p.singleton=s.singleton""").fetchone()
-    next_at = next_slot(row['scheduled_through']).isoformat() if row['enabled'] and not row['paused'] and row['scheduled_through'] is not None else None
-    return dict(paused=bool(row['paused']), enabled=bool(row['enabled']), next_at=next_at)
+    interval = row['learning_interval_months']
+    next_at = None
+    if row['enabled'] and not row['paused'] and row['scheduled_through'] is not None:
+        next_at = next_slot(row['scheduled_through'], interval).isoformat()
+    return dict(paused=bool(row['paused']), enabled=bool(row['enabled']), learning_interval_months=interval, next_at=next_at)
 
 
 def version_data(row):
@@ -132,16 +138,20 @@ class LearningService:
         self.stopped.set()
         self.wake.set()
 
-    def create_job(self, conn, trigger, at, slot):
+    def create_job(self, conn, trigger, at, slot=None, *, interval=None):
+        settings = self.settings()
+        if interval is None:
+            interval = settings['recommendations']['learning_interval_months']
+        if slot is None:
+            slot = slot_at(at, interval)
         active = current(conn)
         if trigger == 'scheduled':
             end = slot.replace(hour=0)
-            start = month_shift(end, -2)
+            start = month_shift(end, -interval)
         else:
             end = at
-            existing = conn.execute("SELECT 1 FROM recommendation_rule_versions LIMIT 1").fetchone()
-            start = at - timedelta(days=60 if existing else 90)
-        config = feature_model_config(self.settings(), 'recommendations')
+            start = at - REBUILD_WINDOW
+        config = feature_model_config(settings, 'recommendations')
         runtime = config['runtime']
         selected = config[runtime]
         config = {'runtime': runtime, runtime: selected}
@@ -160,7 +170,7 @@ class LearningService:
             conn.execute("BEGIN IMMEDIATE")
             if conn.execute(f"SELECT 1 FROM recommendation_learning_jobs WHERE {BUSY}").fetchone():
                 raise ValueError("recommendation_learning_busy")
-            key = self.create_job(conn, 'manual', at, slot_at(at))
+            key = self.create_job(conn, 'manual', at)
         self.wake.set()
         return key
 
@@ -180,10 +190,11 @@ class LearningService:
             if datetime.fromisoformat(state['next_at']).timestamp() > now or conn.execute(f"SELECT 1 FROM recommendation_learning_jobs WHERE {BUSY}").fetchone():
                 return 60
             at = datetime.fromtimestamp(now, TZ)
-            slot = slot_at(at)
+            interval = state['learning_interval_months']
+            slot = slot_at(at, interval)
             if not conn.execute("""SELECT 1 FROM recommendation_learning_jobs WHERE trigger_kind='scheduled'
                     AND period_key=?""", (slot.strftime('%Y-%m'),)).fetchone():
-                self.create_job(conn, 'scheduled', at, slot)
+                self.create_job(conn, 'scheduled', at, slot, interval=interval)
             conn.execute("UPDATE recommendation_learning_schedule SET scheduled_through=? WHERE singleton=1", (slot.timestamp(),))
             return 0
 
@@ -203,11 +214,14 @@ class LearningService:
                 conn.execute("""UPDATE recommendation_learning_jobs SET status='failed',error='learning_interrupted',
                     lease_token=NULL,lease_until=0,updated_at=? WHERE id=?""", (ts, row['id']))
                 return None
-            token = uuid.uuid4().hex
+            job = dict(row)
+            if job['trigger_kind'] == 'manual':
+                job['period_start'] = (datetime.fromisoformat(job['period_end']) - REBUILD_WINDOW).isoformat()
+            job['lease_token'] = uuid.uuid4().hex
             conn.execute("""UPDATE recommendation_learning_jobs SET status='running',attempts=attempts+1,lease_token=?,
-                lease_until=?,started_at=COALESCE(started_at,?),updated_at=? WHERE id=?""",
-                (token, now + LEASE_SECONDS, ts, ts, row['id']))
-            return {**dict(row), 'lease_token': token}
+                lease_until=?,started_at=COALESCE(started_at,?),updated_at=?,period_start=? WHERE id=?""",
+                (job['lease_token'], now + LEASE_SECONDS, ts, ts, job['period_start'], job['id']))
+            return job
 
     def renew(self, job, done):
         while not done.wait(60):
@@ -256,6 +270,7 @@ class LearningService:
         keeper = threading.Thread(target=self.renew, args=(job, done), daemon=True)
         keeper.start()
         stats = {}
+        rebuild = job['trigger_kind'] == 'manual'
         try:
             with closing(self.connect()) as conn:
                 conn.execute("BEGIN")
@@ -265,21 +280,29 @@ class LearningService:
                     self.finish(job, stats, skip='base_changed')
                     return True
                 pinned = news_recommendations.pinned(conn)
-                first = not conn.execute("SELECT 1 FROM recommendation_rule_versions LIMIT 1").fetchone()
-                stats, samples = recommendation_samples.collect(conn, job['period_start'], job['period_end'], first)
-            if stats['positive'] < 15 or stats['negative'] < 50:
+                window = (job['period_start'], job['period_end'])
+                stats, samples = recommendation_samples.collect(conn, *window, historical=False)
+                if stats['negative'] < MIN_NEGATIVES and (rebuild or not conn.execute(
+                        "SELECT 1 FROM recommendation_rule_versions LIMIT 1").fetchone()):
+                    stats, samples = recommendation_samples.collect(conn, *window, historical=True)
+            if stats['positive'] < 15 or stats['negative'] < MIN_NEGATIVES:
                 self.finish(job, stats, skip='insufficient_samples')
                 return True
             learned = json.loads(active['learned_json']) if active else {}
-            baseline = recommendation_rules.decayed(learned, job['period_key'], active['period_key'] if active else None)
+            if rebuild:
+                baseline = {'interests': [], 'exclusions': []}
+            else:
+                baseline = recommendation_rules.decayed(learned, job['period_key'], active['period_key'] if active else None)
             material, samples = recommendation_rules.prompt_material(pinned, baseline, stats, samples)
             stats["sampled"] = len(samples)
-            prompt = recommendation_rules.learning_prompt(material)
+            prompt = recommendation_rules.learning_prompt(material, rebuild=rebuild)
             with closing(self.connect()) as conn:
                 if not self.owns_job(conn, job):
                     return True
             answer = self.runner(json.loads(job['config_json']), prompt, task='recommendation_rules', timeout=600)
-            result = recommendation_rules.validated_changes(answer, learned, baseline, samples)
+            result = recommendation_rules.validated_changes(answer, learned, baseline, samples, rebuild=rebuild)
+            if rebuild:
+                stats['rebuilt'] = True
             self.finish(job, stats, result=result)
         except Exception as exc:
             logging.getLogger(__name__).warning("推荐规则学习失败：%s", exc)

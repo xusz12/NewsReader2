@@ -593,7 +593,7 @@ end try
             "report_schedule": periodic_reports.report_schedule.normalize(payload.get("report_schedule", {}), current_settings["report_schedule"]),
             "report_windows": periodic_reports.report_schedule.normalize_windows(payload.get("report_windows", {}), current_settings["report_windows"]),
             "feature_models": feature_models,
-            "recommendations": normalize_recommendations(payload.get("recommendations", current_settings["recommendations"])),
+            "recommendations": normalize_recommendations(payload.get("recommendations", {}), defaults=current_settings["recommendations"]),
             "api_models": model_apis.normalize_api_models(payload.get("api_models", current_settings["api_models"]), defaults=current_settings["api_models"]),
             "classification": normalize_classification(payload.get("classification", {}),
                 defaults=current_settings["classification"], legacy=legacy_classification),
@@ -852,7 +852,7 @@ def register(app, db, jobs, preferences, store, worker):
                     x_accounts.save(conn, body["x_accounts"], body.get("x_accounts_revision"))
                 if "recommendations" in body or "recommendation_pinned" in body:
                     pinned = news_recommendations.normalize_pinned(body["recommendation_pinned"]) if "recommendation_pinned" in body else None
-                    news_recommendations.configure(conn, normalized["recommendations"]["enabled"], pinned)
+                    news_recommendations.configure(conn, preferences=pinned, now=jobs.learning.clock(), **normalized["recommendations"])
                 save_app_settings(normalized)
                 if "classification" in body or "api_models" in body:
                     jobs.classification.configure(**normalized["classification"])

@@ -13,6 +13,7 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
     if "archived_at" not in {r[1] for r in conn.execute("PRAGMA table_info(event_topics)")}:
         conn.execute("ALTER TABLE event_topics ADD COLUMN archived_at TEXT")
     for table, additions in {
+        "recommendation_learning_schedule": (("learning_interval_months", "INTEGER NOT NULL DEFAULT 2 CHECK(learning_interval_months IN (1,2,3))"),),
         "article_note_metadata": (("origin_item_id", "TEXT"),),
         "item_state": (("read_source", "TEXT"),),
         "item_feed_keys": (("source_key", "TEXT"),),

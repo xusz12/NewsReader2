@@ -59,6 +59,31 @@ def generate(client, service):
     return state(client)
 
 
+@pytest.mark.parametrize(("interval", "due", "start", "following"), [
+    (1, "2028-01-01", "2027-12-01", "2028-02-01"),
+    (2, "2028-02-01", "2027-12-01", "2028-04-01"),
+    (3, "2028-01-01", "2027-10-01", "2028-04-01"),
+])
+def test_schedule_uses_saved_interval_and_complete_beijing_months(env, interval, due, start, following):
+    _, client, service = env
+    now = datetime(2027, 12, 15, tzinfo=learning.TZ)
+    service.clock = lambda: now.timestamp()
+    saved = client.put('/api/settings', json={'recommendations': {'enabled': True, 'learning_interval_months': interval}})
+    assert saved.status_code == 200
+    slot = datetime.fromisoformat(due + 'T08:00:00+08:00')
+    assert state(client)['schedule']['next_at'] == slot.isoformat()
+    now = slot - timedelta(seconds=1)
+    service.schedule()
+    assert state(client)['job'] is None
+    now = slot
+    service.schedule()
+    status = state(client)
+    assert status['job']['trigger_kind'] == 'scheduled'
+    assert status['job']['period_start'] == start + 'T00:00:00+08:00'
+    assert status['job']['period_end'] == due + 'T00:00:00+08:00'
+    assert status['schedule']['next_at'] == following + 'T08:00:00+08:00'
+
+
 def test_feedback_times_unknown_history_notes_legacy_and_independent_events(env):
     db, client, _ = env
     with closing(db.connect()) as conn, conn:
@@ -161,20 +186,28 @@ def test_draft_lifecycle_uses_latest_pinned_and_same_period_decay(env):
         conn.execute("INSERT INTO item_state(item_id,read_at,updated_at) VALUES('unread',?,?)",(MARK,MARK))
         conn.commit()
         frozen = tuple(conn.execute("SELECT * FROM item_recommendations WHERE item_id='unread'").fetchone())
-    service.clock = lambda: AT.replace(month=6).timestamp()
     with closing(db.connect()) as conn, conn:
-        when = AT.replace(month=6, day=2).isoformat()
+        when = AT.replace(month=3).isoformat()
         conn.execute("UPDATE item_state SET important_at=? WHERE important_at IS NOT NULL",(when,))
         conn.execute("UPDATE item_state SET read_at=? WHERE read_source='feed_scroll'",(when,))
+        conn.execute("UPDATE recommendation_learning_schedule SET scheduled_through=?", (AT.replace(month=3).timestamp(),))
     service.runner = lambda *args,**kw: json.dumps({**EMPTY,'removals':[]})
-    second = generate(client,service)['draft']
+    service.schedule()
+    assert service.process_one()
+    same_period = state(client)['draft']
+    assert same_period['trigger_kind'] == 'scheduled' and same_period['base_version'] == first['version']
+    assert same_period['learned'] == first['learned'] and not same_period['changes']
+    assert act(client,same_period['version'],'discard').status_code == 200
+    service.clock = lambda: AT.replace(month=6).timestamp()
+    with closing(db.connect()) as conn, conn:
+        conn.execute("UPDATE item_state SET important_at=? WHERE important_at IS NOT NULL",(MARK,))
+        conn.execute("UPDATE item_state SET read_at=? WHERE read_source='feed_scroll'",(MARK,))
+    service.schedule()
+    assert service.process_one()
+    second = state(client)['draft']
     assert second['learned']['interests'][0]['weight'] == .6
     assert second['changes'][0]['evidence'] == []
     assert act(client,second['version']).status_code == 200
-    third = generate(client,service)['draft']
-    assert third['learned']['interests'][0]['weight'] == .6
-    assert not third['changes']
-    assert act(client,third['version'],'discard').status_code == 200
     assert state(client)['active']['version'] == second['version']
     assert act(client,first['version']).status_code == 200
     assert act(client,'pinned-only').status_code == 200
@@ -200,6 +233,106 @@ def test_failed_or_stale_generation_never_replaces_current_rules(env):
     assert result['job']['skip_reason'] == 'base_changed' and result['draft'] is None
     assert result['active']['version'] == draft['version']
     assert act(client,'pinned-only',expected_active='stale').status_code == 409
+
+
+@pytest.mark.parametrize('clean', [49, 50])
+def test_rebuild_from_empty_baseline_uses_recent_samples_and_can_roll_back(env, clean, monkeypatch):
+    db, client, service = env
+    seed(db, negatives=51)
+    first = generate(client, service)['draft']
+    assert act(client, first['version']).status_code == 200
+    pinned = dict(interests=[], exclusions=['房产广告'])
+    assert client.put(URL + 'pinned', json=pinned).status_code == 200
+    with closing(db.connect()) as conn, conn:
+        when = (AT - timedelta(days=80)).isoformat()
+        conn.execute("UPDATE item_state SET read_at=? WHERE read_source='feed_scroll'", (when,))
+        conn.execute("UPDATE item_state SET read_source=NULL,read_at=? WHERE item_id='event-65'", (MARK,))
+        if clean == 49:
+            conn.execute("UPDATE items SET title=(SELECT title FROM items WHERE id='event-63') WHERE id='event-64'")
+    calls = []
+    collect = samples.collect
+    def record(conn, start, end, historical):
+        calls.append(historical)
+        return collect(conn, start, end, historical)
+    monkeypatch.setattr(samples, 'collect', record)
+    def rebuild(config, prompt, **kwargs):
+        material = json.loads(prompt.splitlines()[-1])
+        assert '从零重新构建学习规则' in prompt and INTEREST['rule'] not in prompt
+        assert material['decayed'] == EMPTY and material['pinned'] == pinned
+        return json.dumps(dict(interests=[dict(INTEREST, id='rail', rule='高铁新线开通')], exclusions=[], removals=[]))
+    service.runner = rebuild
+    pending = generate(client, service)
+    draft = pending['draft']
+    assert calls == ([False, True] if clean == 49 else [False])
+    assert pending['active']['version'] == first['version']
+    assert draft['period_start'] == (AT - timedelta(days=90)).isoformat() and draft['period_end'] == AT.isoformat()
+    assert draft['base_version'] == first['version'] and draft['trigger_kind'] == 'manual'
+    assert draft['stats']['rebuilt'] is True
+    assert draft['stats']['negative'] == 50 and draft['stats']['historical_negative'] == 50 - clean
+    assert [rule['id'] for rule in draft['learned']['interests']] == ['rail']
+    changes = {entry['id']:entry for entry in draft['changes']}
+    assert changes['nuclear']['after'] is None and changes['nuclear']['reason'] == '本次重新学习未保留该旧规则。'
+    assert changes['rail']['before'] is None and changes['rail']['evidence']
+    assert act(client, draft['version'], expected_active=first['version']).status_code == 200
+    activated = state(client)
+    assert activated['active']['version'] == draft['version'] and activated['history'][0]['version'] == first['version']
+    assert act(client, first['version'], expected_active=draft['version']).status_code == 200
+    assert state(client)['active']['learned'] == first['learned']
+
+
+@pytest.mark.parametrize('expired', [False, True])
+def test_legacy_manual_job_rebuilds_from_its_original_request_time(env, expired):
+    db, client, service = env
+    seed(db)
+    first = generate(client, service)['draft']
+    assert act(client, first['version']).status_code == 200
+    response = client.post(URL + 'learn')
+    assert response.status_code == 202
+    job_id = response.json['job_id']
+    if expired:
+        assert service.claim()['id'] == job_id
+    with closing(db.connect()) as conn, conn:
+        conn.execute("UPDATE recommendation_learning_jobs SET period_start=? WHERE id=?",
+                     ((AT - timedelta(days=60)).isoformat(), job_id))
+        conn.execute("UPDATE item_state SET read_at=? WHERE read_source='feed_scroll'",
+                     ((AT - timedelta(days=75)).isoformat(),))
+    service.clock = lambda: (AT + timedelta(days=20)).timestamp()
+    assert service.process_one()
+    result = state(client)
+    for record in (result['job'], result['draft']):
+        assert record['period_start'] == (AT - timedelta(days=90)).isoformat()
+        assert record['period_end'] == AT.isoformat()
+    assert result['draft']['base_version'] == result['active']['version'] == first['version']
+
+
+@pytest.mark.parametrize('clean', [49, 50])
+def test_scheduled_learning_only_uses_historical_fallback_on_first_version(env, clean):
+    db, client, service = env
+    seed(db, negatives=clean + 1)
+    assert client.put('/api/settings', json={'recommendations':{'enabled':True}}).status_code == 200
+    with closing(db.connect()) as conn, conn:
+        conn.execute("UPDATE item_state SET read_source=NULL,read_at=? WHERE item_id=?",
+                     ((AT - timedelta(days=1)).isoformat(), f'event-{15 + clean}'))
+        conn.execute("UPDATE recommendation_learning_schedule SET scheduled_through=?", (AT.timestamp(),))
+    service.clock = lambda: AT.replace(month=6).timestamp()
+    service.schedule()
+    assert service.process_one()
+    first = state(client)['draft']
+    assert first['stats']['negative'] == 50 and first['stats']['historical_negative'] == 50 - clean
+    assert act(client, first['version'], 'discard').status_code == 200
+    with closing(db.connect()) as conn, conn:
+        within = AT.replace(month=7).isoformat()
+        conn.execute("UPDATE item_state SET important_at=? WHERE important_at IS NOT NULL", (within,))
+        conn.execute("UPDATE item_state SET read_at=? WHERE read_source='feed_scroll'", (within,))
+        conn.execute("UPDATE item_state SET read_at=? WHERE read_source IS NULL", (AT.replace(month=7, day=2).isoformat(),))
+        if clean == 50:
+            conn.execute("UPDATE item_state SET read_source='bulk_read' WHERE item_id='event-15'")
+    service.clock = lambda: AT.replace(month=8).timestamp()
+    service.schedule()
+    assert service.process_one()
+    job = state(client)['job']
+    assert job['skip_reason'] == 'insufficient_samples'
+    assert job['stats']['negative'] == 49 and job['stats']['historical_negative'] == 0
 
 
 def test_job_keeps_model_snapshot_and_latest_fixed_preferences_can_activate(env):
@@ -400,3 +533,19 @@ def test_fenced_response_and_exact_baseline_retention_without_evidence():
                    '```json\n```json\n'+raw+'\n```\n```', '```json\n'+raw+'\n```\n```json\n'+raw+'\n```']:
         with pytest.raises(ValueError, match='invalid_recommendation_rules'):
             rules.validated_changes(answer, active, baseline, {})
+
+
+def test_rebuild_requires_empty_removals_and_at_least_one_evidenced_rule():
+    active = dict(interests=[{key:value for key, value in INTEREST.items() if key != 'evidence'}], exclusions=[])
+    sample = {'S1':dict(item_id='one', title='核电机组取得许可', signal='confirmed_value')}
+    new = dict(INTEREST, id='rail', rule='高铁新线开通')
+    for additions, removals in [
+        ([], []), ([dict(INTEREST, weight=.19)], []), ([dict(INTEREST, evidence=[])], []),
+        ([new], [dict(id='nuclear', reason='合并', evidence=['S1'])]),
+    ]:
+        proposal = json.dumps(dict(interests=additions, exclusions=[], removals=removals))
+        with pytest.raises(ValueError, match='invalid_recommendation_rules'):
+            rules.validated_changes(proposal, active, EMPTY, sample, rebuild=True)
+    proposal = json.dumps(dict(interests=[new, dict(INTEREST, weight=.19)], exclusions=[], removals=[]))
+    _, changes = rules.validated_changes(proposal, active, EMPTY, sample, rebuild=True)
+    assert next(entry for entry in changes if entry['id'] == 'nuclear')['reason'] == '本次重新学习未保留该旧规则。'

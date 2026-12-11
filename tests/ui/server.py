@@ -43,6 +43,7 @@ import news_summaries
 import news_versions
 import periodic_reports
 import pi_models
+import recommendation_learning
 import source_deletion
 import topic_tracking
 import x_accounts
@@ -265,6 +266,7 @@ def recommendation_learning_fixture():
     action = flask.request.get_json()['action']
     learn = module.runtime.jobs.learning
     if action == 'run':
+        learn.schedule()
         learn.runner = lambda *args, **kwargs: json.dumps({'interests':[{'id':'energy','rule':'核电技术取得进展',
             'weight':.8,'reason':'多个独立事件获得标记','evidence':['S1']}], 'exclusions':[], 'removals':[]})
         return {'ok':learn.process_one()}
@@ -277,8 +279,13 @@ def recommendation_learning_fixture():
             conn.execute("DELETE FROM items WHERE id LIKE 'learning-fixture-%'")
             import news_recommendations
             news_recommendations.configure(conn, news_recommendations.state(conn)['enabled'])
+        elif action == 'overdue':
+            conn.execute("UPDATE recommendation_learning_schedule SET scheduled_through=?", (time.time() - 365 * 86400,))
+        elif action == 'legacy-draft':
+            conn.execute("UPDATE recommendation_rule_versions SET stats_json=json_remove(stats_json,'$.rebuilt') WHERE status='draft'")
         elif action == 'seed':
-            stamp = (datetime.now() - timedelta(days=1)).isoformat(' ',timespec='seconds')
+            slot = recommendation_learning.slot_at(datetime.now(recommendation_learning.TZ), 2)
+            stamp = (slot - timedelta(days=1)).isoformat(' ',timespec='seconds')
             for i in range(68):
                 key = f'learning-fixture-{i}'
                 title = hashlib.sha256(key.encode()).hexdigest()[:20]

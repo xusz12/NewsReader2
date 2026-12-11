@@ -38,7 +38,7 @@ function set(object, path, value) {
   target[last] = value;
 }
 const pagePaths = {
-  collection: ["collection", "x_accounts", "classification", "recommendations", "recommendation_pinned", "llm.translation.provider", "llm.translation.fallback_enabled", "llm.translation.pi_fallback_enabled", "llm.translation.fallback_runtime"],
+  collection: ["collection", "x_accounts", "classification", "recommendations.enabled", "recommendations.learning_interval_months", "recommendation_pinned", "llm.translation.provider", "llm.translation.fallback_enabled", "llm.translation.pi_fallback_enabled", "llm.translation.fallback_runtime"],
   research: ["news_summary", "report_schedule", "report_windows", "agent", "llm.pi_chat", ...Object.keys(modelFeatures).filter(key => key !== "chat").map(key => "feature_models." + key)],
   services: ["llm.translation.model", "api_models"],
   application: ["appearance.theme", "appearance.fontSize", "feed", "keyboard", "database.configured_path"],
@@ -518,8 +518,8 @@ export class SettingsPanel {
     if (!input.name || !this.draft) return;
     const feature = input.closest("[data-model-feature]")?.dataset.modelFeature;
     const paths = this.modelPaths(feature), config = this.modelConfig(feature), state = feature ? this.modelState(feature) : null;
-    const value = input.type === "checkbox" ? input.checked : input.type === "number" || input.name === "agent.session_ttl_hours"
-      ? Number(input.value) : input.value;
+    const numeric = input.type === "number" || ["agent.session_ttl_hours", "recommendations.learning_interval_months"].includes(input.name);
+    const value = input.type === "checkbox" ? input.checked : numeric ? Number(input.value) : input.value;
     const unchanged = Object.is(get(this.draft, input.name), value);
     // Numeric fields emit change again on blur, after input already updated the draft.
     if (unchanged && (input.name.startsWith("news_summary.") || event.type !== "change")) return;
@@ -744,7 +744,7 @@ export class SettingsPanel {
       <div class="catchup-metrics">${[["pending","待评估"],["running","评估中"],["done","已完成"],["failed","失败"]].map(([key,label]) =>
         `<span>${label} <strong data-recommendation-count="${key}">—</strong></span>`).join("")}</div>
       <p class="inline-error" id="recommendationQueueError" role="alert" hidden></p>
-      <div class="button-row"><button type="button" class="btn-secondary" id="recommendationRetryBtn" hidden>重试失败项</button></div>${learningControls}</section>
+      <div class="button-row"><button type="button" class="btn-secondary" id="recommendationRetryBtn" hidden>重试失败项</button></div>${learningControls(d.recommendations?.learning_interval_months ?? 2)}</section>
       </div>
       <div class="settings-sheet" data-workspace="research">
       <section class="settings-section-card" data-section="catchup" id="summaryPreferences"><div class="section-card-title"><span>新闻总结</span></div>
@@ -1415,6 +1415,21 @@ export class SettingsPanel {
         for (const path of paths.filter(path => path !== "keyboard" && !path.startsWith("appearance."))) {
           if (matchesPath(this.draft, submitted, path)) set(this.draft, path, clone(get(data, path)));
           set(this.saved, path, clone(get(data, path)));
+        }
+        if (submitted.recommendations) {
+          for (const [key, value] of Object.entries(data.recommendations)) {
+            if (key in submitted.recommendations || this.saved.recommendations[key] === value) continue;
+            if (this.draft.recommendations[key] === this.saved.recommendations[key]) {
+              this.draft.recommendations[key] = value;
+              const input = $(`[name="recommendations.${key}"]`);
+              if (input?.type === "checkbox") input.checked = value;
+              else if (input) {
+                input.value = value;
+                this.selects.refresh(input.parentElement);
+              }
+            }
+            this.saved.recommendations[key] = value;
+          }
         }
         if (submitted.x_accounts) {
           this.saved.x_accounts_revision = this.draft.x_accounts_revision = data.x_accounts_revision;

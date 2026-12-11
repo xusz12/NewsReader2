@@ -519,7 +519,8 @@ CREATE TABLE IF NOT EXISTS recommendation_learning_schedule (
   activated_at REAL,
   scheduled_through REAL,
   paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0,1)),
-  paused_at REAL
+  paused_at REAL,
+  learning_interval_months INTEGER NOT NULL DEFAULT 2 CHECK(learning_interval_months IN (1,2,3))
 );
 INSERT OR IGNORE INTO recommendation_learning_schedule(singleton) VALUES(1);
 
