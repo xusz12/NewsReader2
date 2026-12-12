@@ -39,8 +39,12 @@ def _agent_oar_request(job: dict, session: dict, context: dict, history: list[di
             news_chat.build_agent_prompt(context, job["question"], quotes, history=history),
             resume_prompt=news_chat.build_agent_resume_prompt(job["question"], quotes),
             state_dir=runtime_dir, thread_id=codex_client.read_thread(runtime_dir, config), live_search=True)
+    if session.get("provider") == "antigravity":
+        prompt, _ = news_chat.bounded_agent_prompt(context,job["question"],quotes,history)
+    else:
+        prompt = news_chat.build_agent_prompt(context, job["question"], quotes, history=history)
     payload = bridge_request(
-        prompt=news_chat.build_agent_prompt(context, job["question"], quotes, history=history),
+        prompt=prompt,
         resume_prompt=news_chat.build_agent_resume_prompt(job["question"], quotes),
         state_dir=runtime_dir, provider=session.get("executor_provider") or DEFAULT_PI_CHAT_PROVIDER,
         model=job.get("model") or DEFAULT_PI_CHAT_MODEL,

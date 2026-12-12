@@ -150,7 +150,7 @@ def test_settings_queue_versions_and_frozen_history(api):
         client.post("/api/news/mark-read-by-ids", json={"item_ids":["n01","n03"], "source":"feed_scroll"})
         assert not recommendations.finish(conn, late, ANSWER, None)
         frozen = list(map(tuple, conn.execute("SELECT * FROM item_recommendations WHERE item_id IN ('n01','n03') ORDER BY item_id")))
-        assert client.put(endpoint, json={"interests": [], "exclusions": ["融资"]}).status_code == 200
+        assert client.put(endpoint, json={"interests": [], "exclusions": ["融资"], "edit_base": client.get(endpoint).json["edit_base"]}).status_code == 200
         assert not recommendations.finish(conn, in_flight, ANSWER, None)
         assert conn.execute("SELECT COUNT(*) FROM item_recommendations WHERE item_id='n00'").fetchone()[0] == 0
         assert conn.execute("SELECT status,rule_version FROM item_recommendations WHERE item_id='n02'").fetchone()[0] == "pending"
@@ -196,7 +196,7 @@ def test_pause_reuses_finished_results_and_freezes_items_read_while_paused(api):
         assert recommendations.claim(conn, "n01") is None
         assert recommendations.claim(conn, "n03")["attempts"] == 1
         assert client.put("/api/settings", json={"recommendations": {"enabled": False}}).status_code == 200
-        assert client.put("/api/recommendations/pinned", json={"interests": ["核电"], "exclusions": []}).status_code == 200
+        assert client.put("/api/recommendations/pinned", json={"interests": ["核电"], "exclusions": [], "edit_base": client.get("/api/recommendations/pinned").json["edit_base"]}).status_code == 200
         assert client.put("/api/settings", json={"recommendations": {"enabled": True}}).status_code == 200
         assert result("n00")["status"] == result("n01")["status"] == "pending"
         assert result("n02") == saved["n02"]
@@ -228,9 +228,9 @@ def test_worker_combines_decisions_and_runs_recommendations_alone(tmp_path, monk
     service = module.runtime.jobs.classification
     model = "jev-1.14.0" if provider == "jev" else decision_protocol.SUPPORTED_MODELS[provider][0]
     with closing(module.runtime.db.connect()) as conn:
-        insert(conn, "one")
-        insert(conn, "two")
-        insert(conn, "three")
+        insert(conn, "one","标题一")
+        insert(conn, "two","标题二")
+        insert(conn, "three","标题三")
         with conn:
             classification.enqueue(conn)
     enable(client)
@@ -326,3 +326,140 @@ def test_retries_recover_expired_lease_and_preserve_manual_budget(api):
         assert client.get("/api/recommendations/progress").json["failed"] == 1
         assert client.post("/api/recommendations/retry").json["retried"] == 1
         assert recommendations.claim(conn, "n00")["attempts"] == 1
+
+
+def test_pinned_cross_endpoint_field_revision_and_replay(api):
+    _, client = api
+    url = "/api/recommendations/pinned"
+    base = client.get(url).json["edit_base"]
+    first = dict(interests=["项目交付"], edit_base=base)
+    assert client.put(url, json=first).status_code == 200
+    data = dict(recommendation_pinned_base=base, recommendation_pinned=dict(interests=[], exclusions=["目标价"]))
+    merged = client.put("/api/settings", json=data).json
+    assert merged["recommendation_pinned"] == dict(interests=["项目交付"], exclusions=["目标价"])
+    assert merged["recommendation_pinned_base"]["revision"] == base["revision"] + 2
+    assert client.put(url, json=first).json["edit_base"] == merged["recommendation_pinned_base"]
+    assert client.put(url, json=PINNED).status_code == 409
+    assert client.put(url, json=dict(first, interests=["不同"])).status_code == 409
+    conflict = client.put("/api/settings", json={**data, "recommendation_pinned":{"interests":["不同"]},
+                                                  "recommendations":{"enabled":True}})
+    assert conflict.status_code == 409 and conflict.json["fields"] == ["interests"]
+    assert client.get("/api/settings").json["recommendations"]["enabled"] is False
+    assert client.get(url).json["pinned"] == merged["recommendation_pinned"]
+
+
+def test_read_entry_open_and_later_intent_are_independent(api):
+    module, client = api
+    page = client.get("/api/news").json
+    row = page['items'][0]
+    key = row["id"]
+    checkpoint = dict(item_id=key, url=row['url'], title=row['title'], library=page['library'])
+    endpoint = "/api/reading-checkpoint"
+    assert client.put(endpoint, json=checkpoint).status_code == 200
+    with closing(module.runtime.db.connect()) as conn:
+        assert not conn.execute("SELECT * FROM item_state WHERE first_opened_at IS NOT NULL").fetchone()
+        checkpoint["opened_by_user"] = True
+        for patch in ({"title":"错误"}, {"library":"其他"}):
+            assert client.put(endpoint, json=checkpoint | patch).status_code == 409
+        assert client.put(endpoint, json=checkpoint).status_code == 200
+        assert conn.execute("SELECT first_opened_at FROM item_state WHERE read_at IS NULL").fetchone()[0]
+        endpoint = "/api/news/mark-read-by-ids"
+        mark = dict(source="feed_end", surface="recommended", item_ids=[key], library=page["library"])
+        assert client.post(endpoint, json=dict(mark, surface="other")).status_code == 400
+        assert client.post(endpoint, json=mark).status_code == 200
+        assert client.post(endpoint, json=dict(mark, source="feed_scroll", surface="search")).status_code == 200
+        assert tuple(conn.execute("SELECT read_source,read_surface FROM item_state WHERE item_id=?", (key,)).fetchone()) == ("feed_end","recommended")
+        endpoint = f"/api/news/{key}/state"
+        assert client.patch(endpoint, json={"read_later":True}).status_code == 200
+        joined = conn.execute("SELECT read_later_joined_at FROM item_state WHERE item_id=?", (key,)).fetchone()[0]
+        assert joined
+        assert client.patch(endpoint, json={"read_later":False, "read_later_done":True}).status_code == 200
+        assert tuple(conn.execute("SELECT read_later_joined_at,read_later_completion FROM item_state WHERE item_id=?", (key,)).fetchone()) == (joined,"single")
+        assert client.patch(endpoint, json={"read_later":False}).status_code == 200
+        assert conn.execute("SELECT last_withdrawn_at FROM item_state WHERE item_id=? AND read_later_joined_at IS NULL", (key,)).fetchone()[0]
+
+def test_matching_scores_reused_only_with_same_route_and_question(tmp_path,monkeypatch):
+    module, client = classification_api(tmp_path, monkeypatch)
+    service = module.runtime.jobs.classification
+    service.configure(1,enabled=False)
+    with closing(module.runtime.db.connect()) as conn:
+        for i in range(3):
+            insert(conn,str(i),"重复发布的标题")
+    enable(client)
+    calls = []
+    def run(title, key, model, **options):
+        calls.append(model)
+        return {"_recommendation_result":dict(ANSWER,model=model)}
+    service.runner = run
+    assert service.process_one("key","first")
+    assert service.process_one("key","first")
+    assert service.process_one("key","other")
+    assert calls==["first","other"]
+    with closing(module.runtime.db.connect()) as conn:
+        assert conn.execute("SELECT count(*) FROM item_recommendations WHERE recommended=1").fetchone()[0]==3
+        assert conn.execute("SELECT count(*) FROM item_recommendations WHERE json_extract(usage_json,'$.reused')=1").fetchone()[0]==1
+        assert not recommendations.has_work(conn,1e12)
+        assert not recommendations.reusable(conn,dict(title="重复发布的标题",title_hash=classification.fingerprint("重复发布的标题"),
+            rule_version=recommendations.state(conn)["version"]),"openai-decisions","first")
+
+
+def test_empty_notice_tracks_source_scope_and_service(api,monkeypatch):
+    from nr import preferences
+    module,client=api
+    with closing(module.runtime.db.connect()) as conn:
+        for index in range(29):
+            insert(conn, f"pending-{index}", f"新增测试稿{index}")
+    enable(client)
+    def notice(q=""):
+        result=client.get("/api/news",query_string=dict(q=q,read_filter="unread",recommended=1,include_facets=1))
+        assert result.status_code==200
+        return result.json["recommendation_notice"]
+    assert notice()["code"] == "missing" and "65 条" in notice()["text"]
+    assert notice("模型发布")["code"]=="missing" and "12 条" in notice("模型发布")["text"]
+    assert notice("不存在的标题")["code"]=="empty"
+    monkeypatch.setattr(preferences,"provider_has_configured_key",lambda key:True)
+    assert notice()["code"]=="pending"
+    service=module.runtime.jobs.classification
+    service.lanes[service.provider].cooldown_until=service.lanes[service.provider].clock()+20
+    assert notice()["code"]=="limited"
+    service.lanes[service.provider].cooldown_until=0
+    service.error='bad_key'
+    assert notice()["code"]=="blocked"
+    service.error=''
+    with closing(module.runtime.db.connect()) as conn,conn:
+        conn.execute("UPDATE item_recommendations SET status='failed' WHERE item_id='n01'")
+        conn.execute("UPDATE item_recommendations SET status='done',recommended=0 WHERE title='市场新闻'")
+    assert notice()["code"]=="partial"
+    assert notice("市场新闻")["code"]=="unmatched"
+
+
+def test_impact_question_is_one_independent_change():
+    old=recommendations.compile_rule(PINNED)
+    new=recommendations.compile_rule(PINNED,{"policy":{"impact":True}})
+    assert old["score_key"]!=new["score_key"] and new["threshold"]==old["threshold"]==.6
+    assert new["question"]["type"]=="noul"
+    assert "重大证据反转" in new["question"]["criteria"]["true"]
+    assert "只有公司名" in new["question"]["criteria"]["false"]
+    assert "默认不推荐" not in new["question"]["criteria"]["false"] and "固定排除优先" in new["question"]["instructions"]
+
+
+def test_invisible_news_do_not_enter_initial_migration_retry_or_reopened_queue(api):
+    module, client = api
+    with closing(module.runtime.db.connect()) as conn, conn:
+        insert(conn, "video", "十分钟快讯")
+        insert(conn, "empty", "  ")
+        conn.execute("UPDATE items SET url='https://www.bloomberg.com/news/videos/2026-01-01/abc' WHERE id='video'")
+        version = recommendations.compile_rule(PINNED)["version"]
+        for key, title in (("video", "十分钟快讯"), ("empty", "  ")):
+            conn.execute("""INSERT INTO item_recommendations(item_id,title,title_hash,rule_version,updated_at)
+                            VALUES (?,?,?,?,1)""", (key, title, recommendations.fingerprint(title), version))
+        conn.execute("UPDATE recommendation_calibration SET queue_initialized=1")
+    module.ensure_db()
+    enable(client)
+    with closing(module.runtime.db.connect()) as conn, conn:
+        assert recommendations.progress(conn)["pending"] == 36
+        assert not conn.execute("SELECT 1 FROM recommendation_due WHERE item_id IN ('video','empty')").fetchone()
+        conn.execute("UPDATE item_recommendations SET status='failed' WHERE item_id IN ('video','empty')")
+        assert recommendations.retry_failed(conn) == 0
+        conn.execute("DELETE FROM item_recommendations WHERE item_id IN ('video','empty')")
+        assert recommendations.enqueue(conn) == recommendations.enqueue(conn, ["video", "empty"]) == 0

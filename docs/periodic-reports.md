@@ -121,7 +121,7 @@
 
 报告按所选运行时、服务商和模型核实上下文长度。Codex 优先读取本机解析后的 `model_context_window`，其次读取 `model_catalog_json` 指定的目录。只有使用默认 OpenAI 服务商且未指定目录时才读取 `models_cache.json`。Pi 使用自身模型注册表。DSH 使用本机 DSH 返回的上下文长度，输出上限依次取自该模型的显式配置、DSH 内置目录中的同一服务商和模型。
 
-AGY 从本机账户读取模型列表和推理档位，按完整模型 ID 与依赖中 Google、Anthropic 的内置规格匹配。可用目录只显示已知上下文及最大输出的型号。NR 为每轮报告最多按 131,072 token 规划，另按 OAR 对单条提示的 185,000 个 UTF-8 字节上限分批取材。长报告按页使用本期报告工具。[OAR Antigravity 适配器](https://github.com/botiverse/oar/blob/v0.147.0/docs/runtimes/antigravity.md)
+AGY 从本机账户读取模型列表和推理档位，按完整模型 ID 与依赖中 Google、Anthropic 的内置规格匹配。可用目录只显示已知上下文及最大输出的型号。NR 为每轮报告最多按 131,072 token 规划，另按 OAR 对单条提示的 185,000 个 UTF-8 字节上限分批取材。长报告按页使用本期报告工具。[OAR Antigravity 适配器](https://github.com/botiverse/oar/blob/v0.150.0/docs/runtimes/antigravity.md)
 
 计算输入预算时会应用模型有效上下文比例，扣除输出预留和 10% 的安全余量（至少 4,096 个 token）。Codex 最多预留 32,768 个输出 token。Pi 和 DSH 在启用推理时最多预留 65,536 个，关闭推理时最多预留 32,768 个，均受已知输出上限和上下文四分之一的约束。若 DSH 只提供上下文长度，则最多预留 32,768 个，长报告遇到截断时也沿用该预算。已有 Pi、DSH 任务在执行前按原模型和推理档位升级旧容量数据。AGY 每轮最多预留 32,768 个输出 token，含推理用量，并受所选模型上限约束。应用在回合结束时核对用量，原生截断、缺少用量或超预算时均不发布当轮结果。长报告已保存新成果时，可用原模型和推理档位接续完成后续工作。
 

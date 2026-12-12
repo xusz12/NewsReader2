@@ -16,6 +16,16 @@ import codex_client
 import oar_client
 
 
+def assert_isolated_tool(tool):
+    if tool.get("type") == "namespace":
+        assert tool["name"] == "message_user"
+        assert [(t["type"], t["name"]) for t in tool["tools"]] == [("function", "request_user_input")]
+    else:
+        assert not tool.get("type", "").startswith("web_search")
+        assert tool.get("name") in {"tool_search", "list_mcp_resources", "list_mcp_resource_templates",
+                                    "read_mcp_resource", "request_user_input"}
+
+
 @pytest.fixture
 def native_runtime(tmp_path):
     codex = shutil.which('codex')

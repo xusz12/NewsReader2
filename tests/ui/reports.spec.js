@@ -502,8 +502,11 @@ for(const width of [390,1440]) test('日期、连续七天和整月按北京时�
     ['weekly','周报','2026-10-21','2026-10-21T00:00:00+08:00','2026-10-28T00:00:00+08:00','weekly'],
     ['monthly','月报','2024-02','2024-02-01T00:00:00+08:00','2024-03-01T00:00:00+08:00','monthly'],
   ]) {
-    if(width<=920 && await page.locator('#feedView').evaluate(node=>node.classList.contains('mobile-reader-active')))
+    if(width<=920 && kind!=='morning') {
+      await expect(page.locator('#feedView')).toHaveClass(/mobile-reader-active/);
       await page.locator('#mobileReaderBackBtn').click();
+      await expect(page.locator('#feedView')).not.toHaveClass(/mobile-reader-active/);
+    }
     await page.locator('#createReportBtn').click();
     await page.getByRole('combobox',{name:'报告类型',exact:true}).click();
     await page.getByRole('option',{name:label,exact:true}).click();
@@ -529,7 +532,9 @@ for(const width of [390,1440]) test('日期、连续七天和整月按北京时�
     const response=await submitted, report=(await response.json()).report;
     expect(response.status()).toBe(202);expect(report.kind).toBe(kind);
     expect(report.period_start).toBe(start);expect(report.period_end).toBe(end);
+    await expect(page.locator('#reportCreationPopover')).toBeHidden();
     await expect(page.locator(`[data-report-kind="${tab}"]`)).toHaveAttribute('aria-pressed','true');
+    await expect(page.locator(`[data-report-id="${report.id}"]`)).toHaveCount(1);
     await expect(page.locator('#reportContent')).toContainText('等待生成');
   }
 });

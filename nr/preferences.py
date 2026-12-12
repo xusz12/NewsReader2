@@ -22,6 +22,7 @@ import model_apis
 import model_catalogs
 import news_collection
 import news_recommendations
+import edit_versions
 import news_summaries
 import periodic_reports
 import pi_models
@@ -478,8 +479,9 @@ end try
     def serialize_runtime_settings(self) -> dict:
         settings = configuration.current_runtime_settings()
         with closing(self.db.connect()) as conn:
+            conn.execute("BEGIN")
             accounts = x_accounts.snapshot(conn)
-            pinned = news_recommendations.pinned(conn)
+            pinned, pinned_base = news_recommendations.pinned_snapshot(conn)
         translation_model = (settings["llm"]["translation"].get("model") or "").strip()
         pi_chat_model = (settings["llm"]["pi_chat"].get("model") or "").strip()
         pi_chat_provider = (settings["llm"]["pi_chat"].get("provider") or "").strip()
@@ -510,6 +512,7 @@ end try
             "classification": settings["classification"],
             "recommendations": settings["recommendations"],
             "recommendation_pinned": pinned,
+            "recommendation_pinned_base": pinned_base,
             "api_providers": [{"id": provider, **config} for provider, config in model_apis.API_PROVIDERS.items()],
             "feed": settings["feed"],
             "feed_source_subkeys": feed_source_snapshot,
@@ -869,11 +872,13 @@ def register(app, db, jobs, preferences, store, worker):
                 if "x_accounts" in body:
                     x_accounts.save(conn, body["x_accounts"], body.get("x_accounts_revision"))
                 if "recommendations" in body or "recommendation_pinned" in body:
-                    pinned = news_recommendations.normalize_pinned(body["recommendation_pinned"]) if "recommendation_pinned" in body else None
+                    pinned = news_recommendations.merge_pinned(conn, body["recommendation_pinned"], body.get("recommendation_pinned_base")) if "recommendation_pinned" in body else None
                     news_recommendations.configure(conn, preferences=pinned, now=jobs.learning.clock(), **normalized["recommendations"])
                 save_app_settings(normalized)
                 if "classification" in body or "api_models" in body:
                     jobs.classification.configure(**normalized["classification"])
+        except edit_versions.EditConflict:
+            raise
         except ValueError as exc:
             return jsonify(ok=False, error=str(exc)), 409 if str(exc) == "x_accounts_changed" else 400
         if "recommendations" in body:

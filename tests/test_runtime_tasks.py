@@ -12,7 +12,7 @@ import llm_client
 import oar_client
 import runtime_tasks
 from test_oar_pi_news import pi_runtime
-from test_oar_codex_native import native_runtime
+from test_oar_codex_native import assert_isolated_tool, native_runtime
 
 
 @pytest.mark.parametrize('task', ['translation', 'connection_test', 'recommendation_rules'])
@@ -61,8 +61,7 @@ def test_installed_codex_connection_is_ephemeral_and_disables_external_mcp(nativ
     for call in calls:
         assert 'Local response' not in json.dumps(call['input'])
         for tool in call.get('tools', []):
-            assert tool.get('name') in {'tool_search', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'request_user_input'}
-            assert not tool.get('type', '').startswith('web_search')
+            assert_isolated_tool(tool)
     (native_home / 'config.toml').write_text(original_config)
 
 
@@ -86,7 +85,7 @@ if mode=='duplicate':emit({'type':'oar_result','outcome':'completed','answer':'s
 if mode=='linger' or mode=='partial':time.sleep(30)
 sys.exit(1 if mode=='nonzero' else 0)
 ''')
-    monkeypatch.setattr(oar_client, 'bridge_command', lambda *_: [sys.executable, str(script), str(record), str(pids), mode])
+    monkeypatch.setattr(oar_client, 'bridge_command', lambda *_: [sys.executable, "-I", "-S", str(script), str(record), str(pids), mode])
     monkeypatch.setattr(codex_client, 'require_ready', lambda: None)
     monkeypatch.setattr(codex_client, 'isolated_launch_args', lambda *_: [])
     monkeypatch.setattr(codex_client, 'executable', lambda: sys.executable)
@@ -109,7 +108,7 @@ def test_connection_requires_clean_completion_and_cleans_owned_processes(tmp_pat
             failures.append((type(exc).__name__, str(exc)))
             raise
     monkeypatch.setattr(runtime_tasks, 'run', recorded)
-    monkeypatch.setattr(connection_tests, 'TIMEOUT', .25 if mode in {'partial', 'linger'} else 3)
+    monkeypatch.setattr(connection_tests, 'TIMEOUT', 1 if mode in {'partial', 'linger'} else 3)
     config = {'runtime': runtime, 'pi': {'provider': 'p', 'model': 'm'}, 'codex': {'model': 'm'}}
     result = connection_tests.test_connection(config)
     assert result['category'] == category, failures

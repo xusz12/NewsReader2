@@ -33,7 +33,7 @@ def create_app(db=None):
     runtime.assistant = personal_assistant.register(app, lambda: db.path, load_app_settings, idea_loader=ideas.load_idea_rows)
     runtime.push.assistant_path = runtime.assistant.state_db
     browser_push.register(app, runtime.push)
-    reading.register(app, db)
+    reading.register(app, db, lambda: tasks.decision_service_status(runtime.jobs.classification))
     recommendations.register(app, db, runtime.jobs.classification, runtime.jobs.learning)
     read_state.register(app, db, details.enqueue_detail_job)
     highlights.register(app, db)

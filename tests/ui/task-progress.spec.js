@@ -408,8 +408,12 @@ test('离线可清理读取异常，刷新保留，恢复后再次断线重新�
     return r.fulfill(offline?{status:503,json:{ok:false}}:{json:empty()});
   });
   await page.route('**/api/tasks/progress/dismiss',r=>{writes++;return r.abort();});
-  await page.goto('/');await indicator(page).press('Enter');
-  await page.getByRole('button',{name:'清理异常'}).press('Enter');
+  await page.goto('/');
+  await expect(indicator(page).locator('.task-progress-alert')).toBeVisible();
+  await indicator(page).press('Enter');
+  await expect(panel(page)).toBeVisible();
+  await expect(panel(page).locator('#taskProgressErrorText')).toContainText('暂时无法读取任务进度');
+  await panel(page).getByRole('button',{name:'清理异常'}).press('Enter');
   await expect(indicator(page)).toBeHidden();
   await expect(page.locator('#upstreamErrorsBtn')).toBeFocused();
   const before=polls;await page.reload();await page.clock.runFor(30100);
@@ -472,9 +476,11 @@ test('清理分类异常只确认所见批次，进行中的分类继续显示�
     progress.unacknowledged_failed=0;progress.notices={};
     return r.fulfill({json:{ok:true}});
   });
-  await page.goto('/');await indicator(page).press('Enter');
+  await page.goto('/');
   await expect(indicator(page)).toHaveAttribute('data-status','failed');
-  await page.getByRole('button',{name:'清理异常'}).click();
+  await indicator(page).press('Enter');
+  await expect(panel(page)).toBeVisible();
+  await panel(page).getByRole('button',{name:'清理异常'}).click();
   await expect(indicator(page)).toHaveAttribute('data-status','running');
   await expect(meter(page)).toHaveAttribute('aria-valuenow','3');
   await expect(meter(page)).toHaveAttribute('aria-valuemax','6');

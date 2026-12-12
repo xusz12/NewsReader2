@@ -21,6 +21,7 @@ ERROR_MESSAGES = {
     "codex_protocol_error": "Codex 返回不完整或格式异常，本轮未成功，请重试。",
     "codex_empty_answer": "Codex 未返回有效最终答案，请重试。",
     "codex_turn_failed": "Codex 未完成本轮请求，请检查模型、网络和登录后重试。",
+    "codex_ephemeral_unsupported": "本机 Codex 未确认临时会话。请使用 0.169.0 或更高版本后重试。",
     "codex_runtime_failed": "Codex 运行失败，请在终端检查所选模型或配置。",
     "codex_session_invalid": "Codex 会话不可用或与当前运行方式不匹配，请明确开启新会话。",
     "codex_timeout": "Codex 请求超时，请重试。",

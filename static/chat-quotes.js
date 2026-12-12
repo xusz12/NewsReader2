@@ -19,6 +19,6 @@ export function quoteToolbar(count) {
 }
 
 export function articleQuoteCard(quote, index) {
-  const remove = index === undefined ? "" : `<button type="button" class="note-delete-btn" data-remove-quote="${index}" aria-label="移除引文">×</button>`;
+  const remove = index === undefined ? "" : `<button type="button" class="note-delete-btn" data-remove-quote="${index}" aria-label="移除引文，第 ${index+1} 段">×</button>`;
   return `<blockquote class="agent-message-quote">${remove}<span class="agent-quote-label">${e(quoteSourceLabel(quote.source, quote.paragraph))}</span>${e(quote.text)}</blockquote>`;
 }

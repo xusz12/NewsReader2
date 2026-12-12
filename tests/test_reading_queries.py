@@ -186,8 +186,8 @@ def test_idea_cursor_keeps_unseen_rows_after_saving_boundary_and_deleting_loaded
     first = get()
     assert first["items"] == original[:10]
     boundary = first["items"][-1]
-    client.patch(f"/api/standalone-ideas/{boundary['standalone_id']}", json={"note": "保存后移到最新位置"})
-    client.delete(f"/api/standalone-ideas/{first['items'][0]['standalone_id']}")
+    client.patch(f"/api/standalone-ideas/{boundary['standalone_id']}", json={"note": "保存后移到最新位置", "edit_base": boundary["edit_base"]})
+    client.delete(f"/api/standalone-ideas/{first['items'][0]['standalone_id']}",json={"edit_base":first['items'][0]['edit_base']})
     client.post("/api/standalone-ideas", json={"title": "续页 新增", "note": "新想法"})
     data, remaining, page = first, [], 1
     while data["has_more"]:
@@ -212,7 +212,7 @@ def test_idea_cursor_survives_deleted_boundary_in_both_directions(api, sort_orde
     original, first = get(per=100), get()
     cursor = first["next_cursor"]
     for idea in first["items"]:
-        client.delete(f"/api/standalone-ideas/{idea['standalone_id']}")
+        client.delete(f"/api/standalone-ideas/{idea['standalone_id']}",json={"edit_base":idea["edit_base"]})
     second = get(page=2, cursor_id=cursor["idea_id"], cursor_updated_at=cursor["updated_at"])
     assert second["items"] == original["items"][10:20]
     assert second["has_more"] and second["total"] == 15
@@ -337,6 +337,7 @@ def test_recommendation_source_and_preview_stay_scoped_across_reads_and_rule_cha
     with closing(module.runtime.db.connect()) as conn, conn:
         conn.execute("UPDATE item_state SET updated_at='first' WHERE item_id='n01'")
         frozen = tuple(conn.execute("SELECT * FROM item_recommendations WHERE item_id='n01'").fetchone())
+    settings["recommendation_pinned_base"] = client.get("/api/settings").json["recommendation_pinned_base"]
     settings["recommendation_pinned"]["interests"] = ["其他进展"]
     assert client.put("/api/settings", json=settings).status_code == 200
     with closing(module.runtime.db.connect()) as conn, conn:

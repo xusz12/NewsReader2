@@ -231,3 +231,63 @@ def test_large_bulk_completion_stays_atomic_with_legacy_sqlite_variable_limit(se
         assert conn.execute("SELECT COUNT(*) FROM detail_jobs WHERE status='pending'").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM item_state WHERE read_later_done_at IS NOT NULL").fetchone()[0] == 1002
         assert conn.execute("SELECT COUNT(*) FROM item_state WHERE read_at IS NOT NULL AND favorite_at IS NOT NULL").fetchone()[0] == 1001
+
+
+def test_first_open_surface_and_bulk_completion_keep_original_signal(setup):
+    app, client, item, path = setup
+    library = client.get('/api/news?collection=feed&read_filter=unread&include_facets=1').json['library']
+    checkpoint = dict(item_id=item['id'], url=item['url'], title=item['title'])
+    url = '/api/reading-checkpoint'
+
+    def stored():
+        with app.runtime.db.connect() as conn:
+            row = conn.execute('SELECT * FROM item_state WHERE item_id=?', (item['id'],)).fetchone()
+            return dict(row) if row else {}
+
+    assert client.put(url, json=checkpoint).status_code == 200
+    assert client.put(url, json=dict(checkpoint, library='other', opened_by_user=True)).status_code == 409
+    assert not stored().get('first_opened_at')
+    assert client.put(url, json=dict(checkpoint, library=library, opened_by_user=True)).status_code == 200
+    opened = stored()
+    assert opened['first_opened_at'] and not opened['read_at']
+    for source, surface in [('feed_end', 'recommended'), ('feed_scroll', 'feed')]:
+        request = dict(item_ids=[item['id']], source=source, surface=surface, library=library)
+        assert client.post('/api/news/mark-read-by-ids', json=request).status_code == 200
+    assert client.patch(path, json={'read_later': True}).status_code == 200
+    assert stored()['read_later_joined_at']
+    with app.runtime.db.connect() as conn:
+        conn.execute("UPDATE item_state SET read_later_joined_at='2026-10-01' WHERE item_id=?", (item['id'],))
+    assert client.post('/api/news/clear-read-later', json={'read_filter': 'unread'}).json['cleared'] == 1
+    done = stored()
+    assert done['read_later_completion'] == 'bulk' and done['read_later_joined_at'] == '2026-10-01'
+    assert done['first_opened_at'] == opened['first_opened_at']
+    assert (done['read_source'], done['read_surface']) == ('feed_end', 'recommended')
+    assert client.patch(path, json={'read_later': False}).status_code == 200
+    assert stored()['last_withdrawn_at'] and not stored()['read_later_joined_at']
+
+
+def test_removing_last_personal_note_records_withdrawal_on_origin(setup):
+    app, client, item, _ = setup
+    url = f"/api/news/{item['id']}/notes"
+    note_id = client.post(url, json={'note': '值得留意的约束'}).json['notes'][-1]['id']
+    with app.runtime.db.connect() as conn:
+        origin = conn.execute('SELECT origin_item_id FROM article_note_metadata WHERE note_id=?', (note_id,)).fetchone()
+        assert origin[0] == item['id']
+    assert client.delete(f'{url}/{note_id}').json['note_count'] == 0
+    with app.runtime.db.connect() as conn:
+        assert conn.execute('SELECT last_withdrawn_at FROM item_state WHERE item_id=?', (item['id'],)).fetchone()[0]
+
+
+@pytest.mark.parametrize('bulk', [False, True])
+def test_finishing_legacy_queue_item_preserves_accurate_join_time(setup, bulk):
+    app, client, item, path = setup
+    client.patch(path, json={'read_later': True})
+    with app.runtime.db.connect() as conn:
+        conn.execute("UPDATE item_state SET read_later_joined_at=NULL,read_later_at='2026-09-14' WHERE item_id=?", (item['id'],))
+    if bulk:
+        assert client.post('/api/news/clear-read-later', json={'read_filter': 'unread'}).json['cleared'] == 1
+    else:
+        assert client.patch(path, json=dict(read_later=False, read_later_done=True)).status_code == 200
+    with app.runtime.db.connect() as conn:
+        saved = conn.execute('SELECT read_later_joined_at,read_later_completion FROM item_state WHERE item_id=?', (item['id'],)).fetchone()
+        assert tuple(saved) == ('2026-09-14', 'bulk' if bulk else 'single')

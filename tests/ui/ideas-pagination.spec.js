@@ -22,7 +22,9 @@ test.beforeEach(async ({ request }) => {
   }
 });
 test.afterEach(async ({ request }) => {
-  for (const idea of created) await request.delete(`/api/standalone-ideas/${idea.standalone_id}`);
+  const ids=new Set(created.map(row=>row.idea_id));
+  const latest=(await (await request.get('/api/ideas?type=standalone&per=100&q='+encodeURIComponent(prefix))).json()).items;
+  for (const idea of latest.filter(row=>ids.has(row.idea_id))) await request.delete(`/api/standalone-ideas/${idea.standalone_id}`, {data:{edit_base:idea.edit_base}});
 });
 
 async function start(page, width = 1440) {

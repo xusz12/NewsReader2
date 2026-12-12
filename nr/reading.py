@@ -6,6 +6,7 @@ from contextlib import closing
 
 from flask import jsonify, request
 
+import edit_versions
 import news_classification
 import news_collection
 import news_query
@@ -234,7 +235,7 @@ def source_counts(rows, *, split=False):
     return (ordered(matched) if split else all_sources), all_sources
 
 
-def register(app, db):
+def register(app, db, decision_status):
     @app.get("/api/nav-summary")
     def api_nav_summary():
         conn = db.connect()
@@ -299,6 +300,10 @@ def register(app, db):
                 offset=0 if cursor_mode else (page - 1) * per,
             )
             if combined and collection == "feed":
+                if recommended and not count_only and not result["total"]:
+                    counts = news_recommendations.scope_progress(conn, joins, where+clause, [*args,*batch_args], recommendation)
+                    result["recommendation_notice"] = news_recommendations.notice(
+                        recommendation,counts,decision_status(),filtered=bool(request.args.get("q") or request.args.get("source_filter","all")!="all"))
                 result["recommendation_state"] = recommendation
             ids = result.pop("ids")
             if not combined:
@@ -310,6 +315,7 @@ def register(app, db):
             item_map = reader_items.load_news_item_map(conn, ids)
             items = [item_map[ident] for ident in ids if ident in item_map]
             revision = news_classification.completed_revision(conn)
+            result["library"] = edit_versions.library(conn)
         next_cursor = None
         if cursor_mode and has_more and items:
             last = items[-1]
@@ -324,6 +330,9 @@ def register(app, db):
 
     @app.get("/api/ideas")
     def api_ideas():
+        if request.args.get("catalog_only") == "1":
+            with closing(db.connect()) as conn:
+                return jsonify(ok=True, **ideas.tag_catalog(conn, request.args.get("tags_revision")))
         page = max(1, int(request.args.get("page", "1")))
         per = min(100, max(10, int(request.args.get("per", "30"))))
         cursor_mode = request.args.get("cursor_mode") == "1"
@@ -347,7 +356,7 @@ def register(app, db):
                 tag=request.args.get("tag", "").strip(), query=(request.args.get("q") or "").strip(), ascending=sort_order == "reverse",
                 cursor=cursor, limit=per + int(cursor_mode), offset=0 if cursor_mode else (page - 1) * per,
             )
-            catalog = ideas.available_tags(conn)
+            catalog = ideas.tag_catalog(conn, request.args.get("tags_revision"))
             page_items = ideas.load_idea_rows(conn, idea_type, sort_order, selection["ids"][:per])
         total = selection["total"]
         date_counts = selection["date_counts"]
@@ -360,7 +369,7 @@ def register(app, db):
         return jsonify(
             {
                 "items": page_items,
-                "available_tags": catalog,
+                **catalog,
                 "total": total,
                 "date_counts": date_counts,
                 "page": page,

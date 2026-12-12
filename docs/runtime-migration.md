@@ -6,7 +6,7 @@ OAR 负责管理底层 runtime。底层仍需要 Pi RPC 进程和 Codex app-serv
 
 ## Antigravity 与 Gemini（2026-12-11）
 
-NewsReader 使用 OAR 0.147.0 的 Antigravity 适配器调用本机 `agy acp`。安装并登录 Antigravity CLI 后，在「研读与助手 → 文章问答」等功能的运行时菜单选择「Antigravity (AGY)」，点击「刷新模型目录」，选定模型和推理强度后保存。也可以用 `OAR_ANTIGRAVITY_BIN` 指定 CLI。模型 ID 和推理档位来自当前账户。打开设置只读取本地缓存，点击「测试连接」会发送一条固定的模型请求。[OAR Antigravity 运行时](https://github.com/botiverse/oar/blob/v0.147.0/docs/runtimes/antigravity.md)
+NewsReader 使用 OAR 0.150.0 的 Antigravity 适配器调用本机 `agy acp`。安装并登录 Antigravity CLI 后，在「研读与助手 → 文章问答」等功能的运行时菜单选择「Antigravity (AGY)」，点击「刷新模型目录」，选定模型和推理强度后保存。也可以用 `OAR_ANTIGRAVITY_BIN` 指定 CLI。模型 ID 和推理档位来自当前账户。打开设置只读取本地缓存，点击「测试连接」会发送一条固定的模型请求。[OAR Antigravity 运行时](https://github.com/botiverse/oar/blob/v0.150.0/docs/runtimes/antigravity.md)
 
 文章与报告正文问答、对话归档、个人助手、新闻总结、主题追踪、推荐规则学习和翻译后备支持 AGY。文章问答和个人助手每轮在临时工作目录中启动，通过 NR 保存的对话重建上下文。问答与联网研究可使用 NR 的网页搜索和抓取，个人助手还可使用新闻库、讨论、提醒和记忆工具。材料总结、翻译、归档、推荐规则学习和连接测试使用独立的无业务工具会话。新闻总结按 AGY 的 185,000 字节单次输入上限预检材料。
 
@@ -16,9 +16,9 @@ NewsReader 使用 OAR 0.147.0 的 Antigravity 适配器调用本机 `agy acp`。
 
 ## 外置 DSH 与 DeepSeek 联网工具（2026-11-20）
 
-NewsReader 通过 OAR 0.147.0 调用本机 DSH。探测时优先使用 `OAR_DSH_BIN` 指定的可执行文件，其次使用 `PATH` 中可用的 `dsh`。macOS 还会在个人与系统「应用程序」目录查找官方 DeepSeek Harness 桌面版，并通过系统注册的应用标识 `com.deepseek.dsh` 查找移到其他位置的安装。OAR 直接调用应用包内的 `Contents/Resources/runtime/cli/bin/dsh`，设置页显示识别出的桌面版本和模型数量。另装 CLI 的方式是 `npm install -g @deepseek-ai/dsh`。[官方桌面版说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)
+NewsReader 通过 OAR 0.150.0 调用本机 DSH。探测时优先使用 `OAR_DSH_BIN` 指定的可执行文件，其次使用 `PATH` 中可用的 `dsh`。macOS 还会在个人与系统「应用程序」目录查找官方 DeepSeek Harness 桌面版，并通过系统注册的应用标识 `com.deepseek.dsh` 查找移到其他位置的安装。OAR 直接调用应用包内的 `Contents/Resources/runtime/cli/bin/dsh`，设置页显示识别出的桌面版本和模型数量。另装 CLI 的方式是 `npm install -g @deepseek-ai/dsh`。[官方桌面版说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)
 
-设置中选择 DSH 后才探测安装并读取目录，成功的目录缓存两分钟，可手动刷新。各功能分别保存服务商、模型和推理档位。先读取 DSH 的 ACP 与全局模型配置；仅有旧桌面或 Web 配置时，优先读取桌面配置中的模型路由。[OAR DSH 适配器](https://github.com/botiverse/oar/blob/v0.147.0/docs/runtimes/dsh.md)
+设置中选择 DSH 后才探测安装并读取目录，成功的目录缓存两分钟，可手动刷新。各功能分别保存服务商、模型和推理档位。先读取 DSH 的 ACP 与全局模型配置；仅有旧桌面或 Web 配置时，优先读取桌面配置中的模型路由。[OAR DSH 适配器](https://github.com/botiverse/oar/blob/v0.150.0/docs/runtimes/dsh.md)
 
 报告预检从 DSH 读取所选模型的上下文长度，优先采用该模型显式配置的输出上限。若服务商在 DSH 内置模型目录中，预检可按同一服务商和模型 ID 补全输出上限。只提供上下文长度时，报告最多预留 32,768 个输出 token，且不超过上下文的四分之一。缺少有效上下文长度时，预检会提示检查模型配置。
 
@@ -68,7 +68,7 @@ Pi 与 DSH 在这些会话中直接暴露 NR 注册的工具。个人助手也�
 耗时对照：迁移前使用 `codex exec --ephemeral`，同样读取完整对话、沿用原模型／推理强度，并在超长时再次生成。对同一段材料测量，旧 CLI 启动约 0.13 秒，总耗时 54.5 秒，输出 312 字；OAR 会话启动约 0.14 秒，使用 Schema 的整轮耗时 45.9 秒，输出 300 字。两次都使用相同模型及 `max` 推理强度，但输出约束不同且每条路径仅测一次，不能据此声称普遍性能差异；可确认本次主要等待发生在模型生成阶段。没有过去具体成功操作的耗时日志，无法还原当时更快的完整原因。
 
 - **Pi：** OAR 管理 RPC；原生 `--no-session` 不落盘原生会话，`--no-tools` 与通配排除禁用工具，不读项目上下文或技能。临时配置和 NR 目录在结束或超时后清理。
-- **Codex：** OAR 0.147.0 的临时会话沿用 NewsReader 的适配。`scripts/oar_codex_ephemeral.mjs` 在加载锁定版本时校验 OAR 源码，再向原生 `thread/start` 补充 `ephemeral:true`。版本或代码接缝改变时明确报错。归档关闭 web search，维持只读沙箱，并要求只整理给定材料。OAR 的 Codex 接口目前仍提供其他内置工具。
+- **Codex** 通过 OAR 原生 `ephemeral` 选项打开临时会话。Codex CLI 版本低于 0.169.0、版本不明或线程没有确认临时属性时，停止本次请求。归档关闭网页搜索，维持只读沙箱，仅整理给定材料。普通对话保留会话续接。
 
 升级 OAR 时必须重新检查该补丁和原生归档用例；上游提供等价公开能力后删除补丁，改用公开选项。DSH 的后台任务可能越过主轮次，宿主跟踪任务 ID，在会话释放前停止仍在运行的任务。
 
@@ -292,3 +292,7 @@ OAR 升至 0.145.0，继续与项目共用 Pi 1.8.0。此版遇到临时目录�
 OAR 从 0.145.0 升至 0.147.0，继续共用 Pi 1.8.0。0.146.0 新增实验性 Codex 语音接口。0.147.0 为安装探测提供整体超时，扩展运行时探测、登录等结果的凭据脱敏，并调整 `sideQuestion` 的返回格式。NewsReader 的提问通过会话发送。[OAR 0.146.0 发布说明](https://github.com/botiverse/oar/releases/tag/v0.146.0) · [OAR 0.147.0 发布说明](https://github.com/botiverse/oar/releases/tag/v0.147.0)
 
 两个 npm 发布包的 `dist/runtimes/codex/open.js` 逐字节相同。临时归档由版本和源码校验继续向原生 `thread/start` 传入 `ephemeral: true`。回归使用本机 Codex 和隔离的模型端点，核对每次归档的线程、工具与会话历史文件。[原生 Codex 归档测试](../tests/test_oar_codex_native.py)
+
+### 2026-12-12　原生 Codex 临时会话
+
+OAR 由 0.147.0 升至 0.150.0，与项目共享 Pi 1.9.0。移除本地加载补丁，临时任务使用上游会话选项。原生 Codex 0.174.0 和 0.177.1 对接本机模拟服务验证了归档、续接、工具隔离和会话清理。0.177.1 将内置的 `request_user_input` 放在 `message_user` 命名空间中。隔离测试只接受包含这一项的分组，报告工作区仍逐项核对专用工具，连接和规则学习不开放外部 MCP。模拟旧版 0.167.2 及不确认临时属性的服务均在发送正文前停止。[0.148.0](https://github.com/botiverse/oar/releases/tag/v0.148.0) · [0.149.0](https://github.com/botiverse/oar/releases/tag/v0.149.0) · [0.150.0](https://github.com/botiverse/oar/releases/tag/v0.150.0)

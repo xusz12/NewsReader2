@@ -74,6 +74,7 @@
   register('input', 'input summary_input_limit context_length_exceeded input_too_large', '输入内容超过处理上限。');
   register('input', 'too_many_messages', '对话超过 200 条消息，无法完整归档，本次未保存。');
   register('input', 'message_too_long', '单条对话超过 20000 字符，无法完整归档，本次未保存。');
+  register('input', 'agent_input_too_large', '本轮正文、问题和引文合计超过 AGY 的 185,000 字节上限。草稿已保留，请缩短问题或引文，或换用其他模型。');
   register('input', 'quote_too_long', '每段引用最多 4000 字符，每轮合计最多 12000 字符。');
   register('input', 'invalid_agent_quotes', '每轮最多可附 10 条有效引文。');
   register('input', 'invalid_quote_message invalid_quote_source', '引文来源无效，请重新选择已完成的消息或阅读段落。');
@@ -88,6 +89,10 @@
   register('missing', 'x_account_unavailable', '无法获取该账号的内容，请确认账号存在且可访问。');
   register('connection', 'x_account_test_failed', '无法确认该账号能否获取内容，请检查采集环境后重试。');
   register('input', 'invalid_idea_tags', '最多可添加 20 个标签，每个标签为 1–30 个字符，不能含换行或逗号。');
+  register('input', 'edit_conflict', '另一端已经修改，请核对最新内容。本机输入已保留。');
+  register('input', 'edit_base_required', '请刷新后核对最新内容，本机输入已保留。');
+  register('input', 'edit_library_changed', '新闻库已切换，请切回原库继续保存。');
+  register('input', 'idea_deleted idea_not_found', '另一端已删除这条想法，本机内容可另存为副本。');
   register('input', 'invalid_note note_too_long', '想法内容为空或超过长度限制。');
   register('input', 'invalid_model invalid_codex_model', '模型名称格式无效。');
   register('config', 'invalid_agent_runtime invalid_codex_provider invalid_codex_profile invalid_codex_settings invalid_codex_sandbox', '模型运行配置无效。');
@@ -104,6 +109,7 @@
   register('missing', 'codex_missing cli_missing oar_node_missing oar_dependency_missing', '缺少所需的本机程序或依赖。');
   register('missing', 'oar_node_version cli_incompatible', '本机程序版本不兼容。');
   register('missing', 'oar_compatibility_mismatch', '归档组件版本不兼容，请更新应用后重试。');
+  register('missing', 'codex_ephemeral_unsupported', '本机 Codex 未确认临时会话，请升级至 0.169.0 或更高版本。');
   register('missing', 'codex_probe_failed', '本机程序检测失败。');
   register('protocol', 'codex_protocol_error oar_protocol_error INVALID_JSON invalid_answer', '返回结果格式无效。');
   register('protocol', 'EMPTY_RESULT empty_model_response codex_empty_answer oar_empty_answer', '返回内容为空。');

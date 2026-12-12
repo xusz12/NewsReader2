@@ -38,7 +38,7 @@ function set(object, path, value) {
   target[last] = value;
 }
 const pagePaths = {
-  collection: ["collection", "x_accounts", "classification", "recommendations.enabled", "recommendations.learning_interval_months", "recommendation_pinned", "llm.translation.provider", "llm.translation.fallback_enabled", "llm.translation.pi_fallback_enabled", "llm.translation.fallback_runtime"],
+  collection: ["collection", "x_accounts", "classification", "recommendations.enabled", "recommendations.learning_interval_months", "recommendation_pinned.interests", "recommendation_pinned.exclusions", "llm.translation.provider", "llm.translation.fallback_enabled", "llm.translation.pi_fallback_enabled", "llm.translation.fallback_runtime"],
   research: ["news_summary", "report_schedule", "report_windows", "agent", "llm.pi_chat", ...Object.keys(modelFeatures).filter(key => key !== "chat").map(key => "feature_models." + key)],
   services: ["llm.translation.model", "api_models"],
   application: ["appearance.theme", "appearance.fontSize", "feed", "keyboard", "database.configured_path"],
@@ -752,6 +752,7 @@ export class SettingsPanel {
         `<label class="field-item"><span class="field-label">${label}</span><textarea class="field-input" rows="3" name="recommendation_pinned.${key}" placeholder="每行一条">${e((d.recommendation_pinned?.[key] || []).join("\n"))}</textarea></label>`).join("")}</div>
       <div class="catchup-metrics">${[["pending","待评估"],["running","评估中"],["done","已完成"],["failed","失败"]].map(([key,label]) =>
         `<span>${label} <strong data-recommendation-count="${key}">—</strong></span>`).join("")}</div>
+      <p class="muted" id="recommendationQueueStatus" role="status" hidden></p>
       <p class="inline-error" id="recommendationQueueError" role="alert" hidden></p>
       <div class="button-row"><button type="button" class="btn-secondary" id="recommendationRetryBtn" hidden>重试失败项</button></div>${learningControls(d.recommendations?.learning_interval_months ?? 2)}</section>
       </div>
@@ -1212,6 +1213,9 @@ export class SettingsPanel {
       const data = await api("/api/recommendations/progress");
       if (!host.isConnected || sequence !== this.recommendationSequence) return;
       for (const count of $$("[data-recommendation-count]", host)) count.textContent = data[count.dataset.recommendationCount];
+      const status = $("#recommendationQueueStatus",host);
+      status.hidden = !data.notice || !!data.blocked_error || data.notice.code === "unmatched";
+      status.textContent = data.notice?.text || "";
       const retry = $("#recommendationRetryBtn", host);
       retry.hidden = !data.failed && !data.blocked_error;
       retry.textContent = data.blocked_error ? "恢复推荐评估" : "重试失败项";
@@ -1379,6 +1383,24 @@ export class SettingsPanel {
       actions[button.id]();
     } else if (actions[button.id]) busy(button, actions[button.id]);
   }
+  syncPinned(pinned, base, submitted = null) {
+    base = clone(base);
+    for (const [key, value] of Object.entries(pinned)) {
+      const path = "recommendation_pinned." + key;
+      const changed = !matchesPath(this.draft, this.saved, path);
+      if (submitted && !(key in submitted) && changed && JSON.stringify(this.draft.recommendation_pinned[key]) !== JSON.stringify(value)) {
+        base.fields[key] = this.saved.recommendation_pinned_base.fields[key];
+        continue;
+      }
+      if (!changed || (submitted && key in submitted && JSON.stringify(this.draft.recommendation_pinned[key]) === JSON.stringify(submitted[key]))) {
+        set(this.draft, path, clone(value));
+        const input = $(`[name="${path}"]`);
+        if (input) input.value = value.join("\n");
+      }
+      set(this.saved, path, clone(value));
+    }
+    this.saved.recommendation_pinned_base = this.draft.recommendation_pinned_base = base;
+  }
   async save() {
     const page = this.page;
     if (!this.pageDirty(page) || this.savingSections.has(page)) return;
@@ -1412,6 +1434,7 @@ export class SettingsPanel {
     const submitted = {};
     for (const path of paths) set(submitted, path, clone(get(this.draft, path)));
     const body = clone(submitted);
+    if (submitted.recommendation_pinned) body.recommendation_pinned_base = this.saved.recommendation_pinned_base;
     delete body.keyboard;
     delete body.appearance;
     if (submitted.database) body.database = {path:submitted.database.configured_path};
@@ -1423,7 +1446,8 @@ export class SettingsPanel {
     try {
       if (Object.keys(body).length) {
         const data = await api("/api/settings", {method:"PUT", body});
-        for (const path of paths.filter(path => path !== "keyboard" && !path.startsWith("appearance."))) {
+        if (submitted.recommendation_pinned) this.syncPinned(data.recommendation_pinned, data.recommendation_pinned_base, submitted.recommendation_pinned);
+        for (const path of paths.filter(path => path !== "keyboard" && !path.startsWith("appearance.") && !path.startsWith("recommendation_pinned."))) {
           if (matchesPath(this.draft, submitted, path)) set(this.draft, path, clone(get(data, path)));
           set(this.saved, path, clone(get(data, path)));
         }
@@ -1496,6 +1520,17 @@ export class SettingsPanel {
     } catch (error) {
       failed = true;
       message = errorText(error);
+      if (submitted.recommendation_pinned && ["edit_conflict", "edit_base_required"].includes(error.code)) {
+        const data = await api("/api/recommendations/pinned");
+        if (this.saved.recommendation_pinned_base?.library !== data.edit_base.library) return;
+        const labels = Object.entries(data.pinned).map(([key, rows]) =>
+          (key === "interests" ? "固定关注为" : "固定排除为") + (rows.join("、") || "空")).join("。");
+        if (await confirmAction({title:"固定喜好已在另一端修改", message: `最新的${labels}。保留本机输入后，请核对并再次保存。取消将继续保留未提交的草稿。`,action:"保留本机输入"})) {
+          this.syncPinned(data.pinned, data.edit_base);
+          message = "本机输入已保留，请核对后再次保存。";
+        }
+        return;
+      }
       throw new Error(message);
     } finally {
       this.savingSections.delete(page);

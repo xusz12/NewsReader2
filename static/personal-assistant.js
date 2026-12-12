@@ -94,7 +94,8 @@ export class PersonalAssistant {
       if (remove || event.target.closest("#personalAssistantQuote [data-clear-quotes]")) {
         this.quotes = remove ? this.quotes.filter((_, i) => i !== Number(remove.dataset.personalRemoveQuote)) : [];
         this.saveDraft(); this.renderQuote(); this.resize();
-        if (!mobileViewport.matches) this.input.focus({preventScroll:true});
+        const next = Math.min(Number(remove?.dataset.personalRemoveQuote),this.quotes.length-1);
+        ($(`[data-personal-remove-quote="${next}"]`) || this.input).focus({preventScroll:true});
       }
     });
     document.addEventListener("personal-assistant:profile", event => {this.profile=event.detail;this.renderIdentity();this.renderStatus();if(!this.snapshot?.messages.length)this.renderMessages();});
@@ -206,10 +207,18 @@ export class PersonalAssistant {
     }
     if (!this.chatVisible) return;
     const row = this.input.parentElement, style = getComputedStyle(row);
-    const line = parseFloat(getComputedStyle(this.input).lineHeight);
-    const fixed = [...this.chat.children].filter(node => node !== row && node !== this.stream.parentElement)
+    const inputStyle = getComputedStyle(this.input);
+    const line = parseFloat(inputStyle.lineHeight);
+    const extra = ["paddingTop","paddingBottom","borderTopWidth","borderBottomWidth"]
+      .reduce((n,k)=>n+parseFloat(inputStyle[k]),0);
+    const quotes = $("#personalAssistantQuote");
+    const fixed = [...this.chat.children].filter(node => node !== row && node !== this.stream.parentElement && node !== quotes)
       .reduce((sum, node) => sum + node.offsetHeight, 0);
-    const available = this.chat.clientHeight - fixed - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - parseFloat(style.borderTopWidth) - line;
+    const free = this.chat.clientHeight - fixed - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - parseFloat(style.borderTopWidth);
+    const minimum = line * 2 + extra;
+    if (!quotes.hidden) quotes.style.maxHeight = `min(160px, 24dvh, ${Math.max(line,free-minimum)}px)`;
+    const room = free - quotes.offsetHeight;
+    const available = Math.min(room,Math.max(minimum,room-line));
     resizeAgentInput(this.input, 5, available);
   }
   saveDraft() {
@@ -223,7 +232,7 @@ export class PersonalAssistant {
       ? `<a href="${e(quote.url)}" target="_blank" rel="noopener noreferrer">${e(quote.title || quote.item_id)}</a>`
       : e(quote.title || quote.item_id);
     const label = quoteSourceLabel(quote.quote_source, quote.quote_paragraph);
-    return `<blockquote class="thought-quote${index !== undefined ? " draft-quote" : ""}"><div><strong>${title} · ${e(label)}</strong><p>${e(quote.quote_text)}</p></div>${index !== undefined ? `<button class="note-delete-btn" type="button" data-personal-remove-quote="${index}" aria-label="移除引文" title="移除引文">×</button>` : ""}</blockquote>`;
+    return `<blockquote class="thought-quote${index !== undefined ? " draft-quote" : ""}"><div><strong>${title} · ${e(label)}</strong><p>${e(quote.quote_text)}</p></div>${index !== undefined ? `<button class="note-delete-btn" type="button" data-personal-remove-quote="${index}" aria-label="移除引文，第 ${index+1} 段" title="移除引文">×</button>` : ""}</blockquote>`;
   }
   updateQuoteSelection() {
     if (this.chatVisible && !this.actions.active && document.activeElement === this.quoteSelectionButton && this.selectedQuote && getSelection()?.isCollapsed) return;

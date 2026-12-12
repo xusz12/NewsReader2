@@ -82,7 +82,12 @@ CREATE TABLE IF NOT EXISTS item_state (
   read_later_done_at TEXT,
   favorite_at TEXT,
   updated_at TEXT NOT NULL,
-  read_source TEXT
+  read_source TEXT,
+  read_surface TEXT,
+  first_opened_at TEXT,
+  read_later_joined_at TEXT,
+  read_later_completion TEXT,
+  last_withdrawn_at TEXT
 );
 
 CREATE TRIGGER IF NOT EXISTS item_state_read_later_insert
@@ -300,13 +305,25 @@ CREATE TABLE IF NOT EXISTS media_cache (
 CREATE INDEX IF NOT EXISTS idx_media_cache_created_at ON media_cache(created_at);
 CREATE INDEX IF NOT EXISTS idx_media_cache_status ON media_cache(status);
 
+CREATE TABLE IF NOT EXISTS library_edits (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  identity TEXT NOT NULL,
+  tags_revision INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO library_edits(singleton,identity) VALUES(1,lower(hex(randomblob(16))));
+
+CREATE TABLE IF NOT EXISTS deleted_idea_requests (
+  request_id TEXT PRIMARY KEY NOT NULL
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS standalone_ideas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  request_id TEXT
+  request_id TEXT,
+  revision INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS standalone_idea_tags (
@@ -317,6 +334,15 @@ CREATE TABLE IF NOT EXISTS standalone_idea_tags (
 );
 
 CREATE INDEX IF NOT EXISTS idx_standalone_idea_tags_tag ON standalone_idea_tags(tag, idea_id);
+
+CREATE TRIGGER IF NOT EXISTS idea_tag_added AFTER INSERT ON standalone_idea_tags
+BEGIN
+  UPDATE library_edits SET tags_revision=tags_revision+1 WHERE singleton=1;
+END;
+CREATE TRIGGER IF NOT EXISTS idea_tag_removed AFTER DELETE ON standalone_idea_tags
+BEGIN
+  UPDATE library_edits SET tags_revision=tags_revision+1 WHERE singleton=1;
+END;
 
 CREATE TRIGGER IF NOT EXISTS standalone_ideas_delete_tags AFTER DELETE ON standalone_ideas
 BEGIN
@@ -478,6 +504,7 @@ CREATE TABLE IF NOT EXISTS recommendation_pinned (
   enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
   rule_version TEXT,
   result_revision INTEGER NOT NULL DEFAULT 0,
+  pinned_revision INTEGER NOT NULL DEFAULT 0,
   updated_at REAL NOT NULL DEFAULT 0
 );
 INSERT OR IGNORE INTO recommendation_pinned(singleton) VALUES(1);
@@ -560,4 +587,117 @@ CREATE INDEX IF NOT EXISTS idx_recommendation_queue ON item_recommendations(stat
 CREATE INDEX IF NOT EXISTS idx_recommended_items ON item_recommendations(recommended,status,rule_version,item_id);
 CREATE TRIGGER IF NOT EXISTS item_recommendations_delete AFTER DELETE ON items BEGIN
   DELETE FROM item_recommendations WHERE item_id=OLD.id;
+END;
+
+CREATE TABLE IF NOT EXISTS recommendation_due (
+  item_id TEXT PRIMARY KEY,
+  rule_version TEXT NOT NULL,
+  published_at TEXT NOT NULL,
+  due REAL NOT NULL,
+  running INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_due_priority ON recommendation_due(rule_version, published_at DESC, item_id DESC);
+CREATE INDEX IF NOT EXISTS idx_due_time ON recommendation_due(rule_version, running, due);
+CREATE TRIGGER IF NOT EXISTS recommendation_add_due AFTER INSERT ON item_recommendations
+WHEN NEW.status IN ('pending','running') BEGIN
+  INSERT OR REPLACE INTO recommendation_due SELECT NEW.item_id,NEW.rule_version,published_at,
+    CASE NEW.status WHEN 'running' THEN NEW.lease_until ELSE NEW.next_attempt_at END,NEW.status='running'
+    FROM items WHERE id=NEW.item_id AND title=NEW.title
+    AND NOT EXISTS(SELECT 1 FROM item_state WHERE item_id=NEW.item_id AND read_at IS NOT NULL);
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_update_due
+AFTER UPDATE OF status,lease_until,next_attempt_at,title,rule_version ON item_recommendations BEGIN
+  DELETE FROM recommendation_due WHERE item_id=OLD.item_id;
+  INSERT INTO recommendation_due SELECT NEW.item_id,NEW.rule_version,published_at,
+    CASE NEW.status WHEN 'running' THEN NEW.lease_until ELSE NEW.next_attempt_at END,NEW.status='running'
+    FROM items WHERE id=NEW.item_id AND title=NEW.title AND NEW.status IN ('pending','running')
+    AND NOT EXISTS(SELECT 1 FROM item_state WHERE item_id=NEW.item_id AND read_at IS NOT NULL);
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_forget_due AFTER DELETE ON item_recommendations BEGIN
+  DELETE FROM recommendation_due WHERE item_id=OLD.item_id;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_retime_due AFTER UPDATE OF published_at,title ON items
+WHEN NEW.published_at IS NOT OLD.published_at OR NEW.title IS NOT OLD.title BEGIN
+  UPDATE recommendation_due SET published_at=NEW.published_at WHERE item_id=NEW.id;
+  DELETE FROM recommendation_due WHERE item_id=NEW.id AND NEW.title IS NOT OLD.title;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_read_due AFTER INSERT ON item_state WHEN NEW.read_at IS NOT NULL BEGIN
+  DELETE FROM recommendation_due WHERE item_id=NEW.item_id;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_finish_due AFTER UPDATE OF read_at ON item_state
+WHEN NEW.read_at IS NOT NULL AND OLD.read_at IS NULL BEGIN
+  DELETE FROM recommendation_due WHERE item_id=NEW.item_id;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_unread_due AFTER DELETE ON item_state WHEN OLD.read_at IS NOT NULL BEGIN
+  INSERT OR REPLACE INTO recommendation_due SELECT r.item_id,r.rule_version,i.published_at,
+    CASE r.status WHEN 'running' THEN r.lease_until ELSE r.next_attempt_at END,r.status='running'
+    FROM item_recommendations r JOIN items i ON i.id=r.item_id AND i.title=r.title
+    WHERE r.item_id=OLD.item_id AND r.status IN ('pending','running');
+END;
+CREATE INDEX IF NOT EXISTS idx_recommendation_new_results ON item_recommendations(rule_version,updated_at,item_id) WHERE status='done';
+CREATE INDEX IF NOT EXISTS idx_recommendation_reuse ON item_recommendations(title_hash,rule_version,provider,model,updated_at DESC) WHERE status='done';
+CREATE TABLE IF NOT EXISTS recommendation_calibration (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  revision INTEGER NOT NULL DEFAULT 0,
+  activity INTEGER NOT NULL DEFAULT 0,
+  checked INTEGER NOT NULL DEFAULT 0,
+  next_check REAL DEFAULT NULL,
+  candidate_json TEXT,
+  previous_json TEXT,
+  latest_json TEXT,
+  cooldown_json TEXT,
+  queue_initialized INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO recommendation_calibration(singleton) VALUES(1);
+CREATE TABLE IF NOT EXISTS recommendation_snapshot (
+  item_id TEXT PRIMARY KEY,
+  title_hash TEXT NOT NULL,
+  version TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  probability REAL NOT NULL,
+  recommended INTEGER NOT NULL,
+  assessed REAL NOT NULL
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS recommendation_snapshot_read AFTER INSERT ON item_state WHEN NEW.read_at IS NOT NULL BEGIN
+  DELETE FROM recommendation_snapshot WHERE item_id=NEW.item_id;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_snapshot_consumed AFTER UPDATE OF read_at ON item_state
+WHEN NEW.read_at IS NOT NULL AND OLD.read_at IS NULL BEGIN
+  DELETE FROM recommendation_snapshot WHERE item_id=NEW.item_id;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_snapshot_removed AFTER DELETE ON items BEGIN
+  DELETE FROM recommendation_snapshot WHERE item_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_feedback_titles AFTER UPDATE OF title ON items WHEN OLD.title IS NOT NEW.title BEGIN
+  UPDATE recommendation_calibration SET activity=activity+1 WHERE singleton=1 AND next_check IS NOT NULL;
+  DELETE FROM recommendation_snapshot WHERE item_id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_feedback_delete AFTER DELETE ON items BEGIN
+  UPDATE recommendation_calibration SET activity=activity+1 WHERE singleton=1 AND next_check IS NOT NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_observe_cold AFTER INSERT ON items BEGIN
+  UPDATE recommendation_calibration SET activity=activity+1 WHERE singleton=1 AND candidate_json IS NOT NULL
+    AND EXISTS(SELECT 1 FROM recommendation_pinned WHERE singleton=1 AND enabled=1 AND rule_version IS NULL);
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_feedback_insert AFTER INSERT ON item_state BEGIN
+  UPDATE recommendation_calibration SET activity=activity+1
+    WHERE singleton=1 AND next_check IS NOT NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_feedback_change AFTER UPDATE ON item_state BEGIN
+  UPDATE recommendation_calibration SET activity=activity+1
+    WHERE singleton=1 AND next_check IS NOT NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_feedback_note AFTER INSERT ON article_note_metadata WHEN NEW.author='user' BEGIN
+  UPDATE recommendation_calibration SET activity=activity+1
+    WHERE singleton=1 AND next_check IS NOT NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_feedback_removed AFTER DELETE ON article_note_metadata WHEN OLD.author='user' BEGIN
+  UPDATE recommendation_calibration SET activity=activity+1
+    WHERE singleton=1 AND next_check IS NOT NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS recommendation_feedback_decision AFTER UPDATE OF status ON item_recommendations
+WHEN NEW.status='done' BEGIN
+  UPDATE recommendation_calibration SET activity=activity+1
+    WHERE singleton=1 AND next_check IS NOT NULL;
 END;

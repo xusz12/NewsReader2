@@ -7,8 +7,9 @@ import subprocess
 import sys
 import time
 
+version = os.environ.get('NR_RPC_VERSION','0.174.0')
 if '--version' in sys.argv:
-    print('codex-cli 0.167.2')
+    print('codex-cli ' + version)
     sys.exit()
 if '--help' in sys.argv:
     print('Usage: codex app-server [OPTIONS] [COMMAND]')
@@ -33,12 +34,12 @@ for line in sys.stdin:
         continue
     result = {}
     if method == 'initialize':
-        result = {'userAgent': 'codex-cli/0.167.2'}
+        result = {'userAgent': 'codex-cli/' + version}
     elif method == 'config/read':
         result = {'config': {'developer_instructions': 'Fixture developer instructions.'}}
     elif method in ('thread/start', 'thread/resume'):
         thread_id = params.get('threadId', thread_id)
-        result = {'thread': {'id': thread_id}, 'model': params.get('model', 'fixture'),
+        result = {'thread': {'id': thread_id, 'ephemeral': params.get('ephemeral', False) and mode != 'persistent'}, 'model': params.get('model', 'fixture'),
                   'reasoningEffort': params.get('config', {}).get('model_reasoning_effort', 'high')}
     elif method == 'turn/start':
         result = {'turn': {'id': 'turn-fixture'}}

@@ -33,7 +33,7 @@ import { browserPush } from "./browser-push.js?v=0.6.11";
 import { ClassificationProgress } from "./classification-progress.js?v=0.6.4";
 import { TaskProgress } from "./task-progress.js?v=0.6.8";
 import { ResearchNotes } from "./research-notes.js?v=0.6.15";
-import { StandaloneIdeas, standaloneTitle } from "./standalone-ideas.js?v=0.5.5";
+import { StandaloneIdeas, standaloneTitle } from "./standalone-ideas.js?v=0.7.8";
 import { ReaderHighlights, readerInline, readerMarkdown, readerBilingual } from "./reader-highlights.js?v=0.6.16";
 import { UpstreamErrors } from "./upstream-errors.js?v=0.6.19";
 import { ItemStateQueue, ReadBatchWriter } from "./item-state.js";
@@ -101,8 +101,10 @@ const stateLabels = {
   read_later: "稍后再看",
   favorite: "收藏",
 };
-const readWrites = new ReadBatchWriter((ids, source) =>
-  api("/api/news/mark-read-by-ids", { method: "POST", body: { item_ids: ids, source } }));
+const readWrites = new ReadBatchWriter((ids, key) => {
+  const [source, surface, library] = key.split(":");
+  return api("/api/news/mark-read-by-ids", { method: "POST", body: {item_ids: ids, source, surface, library: library || undefined} });
+});
 const readOperations = new Map();
 const stateWrites = new ItemStateQueue({
   loadedUnreadIds: () => {
@@ -207,8 +209,7 @@ const settings = new SettingsPanel({
     resetEdgeSwipe();
     closeNav();
     $("#selectionPopover").classList.remove("show");
-    clearTimeout(feedEndTimer);
-    feedEndTimer = null;
+    resetFeedTracking();
   },
   onViewChange: () => {
     resetEdgeSwipe();
@@ -258,19 +259,20 @@ const settings = new SettingsPanel({
   },
 });
 const researchNotes = new ResearchNotes({ onUpdate: updateResearchNotes });
-let ideaCatalogRevision = 0;
+let ideaCatalogRevision = 0, ideaTagVersion;
 const standaloneIdeas = new StandaloneIdeas({
+  onSelect: idea => selectIdea(idea),
   catalog: () => state.availableIdeaTags,
   onQuote: quote => personalAssistant.attachQuote(quote),
   onDraftChange: id => updateStandaloneCard(standaloneIdeas.newDrafts.find(idea => idea.idea_id === id), id),
-  onSaved: (idea, oldId, catalog) => {
-    updateIdeaCatalog(catalog, true);
+  onSaved: (idea, oldId, catalog, version) => {
+    updateIdeaCatalog(catalog, true, version);
     recordIdeaChange(idea.idea_id, idea);
     if (state.idea?.idea_id === oldId || state.idea?.idea_id === idea.idea_id) state.idea = idea;
     updateStandaloneCard(idea, oldId);
   },
-  onDeleted: (idea, catalog) => {
-    updateIdeaCatalog(catalog, true);
+  onDeleted: (idea, catalog, version) => {
+    updateIdeaCatalog(catalog, true, version);
     recordIdeaChange(idea.idea_id, null);
     if (state.idea?.idea_id === idea.idea_id) {
       state.idea = null;
@@ -533,6 +535,14 @@ function setRecommendationState(latest) {
   return invalidated;
 }
 
+function recommendationEmpty() {
+  const notice = state.recommendationNotice;
+  const action = notice?.section || (!state.recommendation.version ? "recommendations" : "");
+  const label = action === "classification" ? "检查判断服务" : "设置新闻推荐";
+  return `<li class="list-message" role="status">${e(notice?.text || "暂无匹配的推荐新闻。")}
+    ${action ? `<button type="button" class="btn-secondary" id="openRecommendationSettings">${label}</button>` : ""}</li>`;
+}
+
 function renderCategories() {
   const row = $("#newsCategoryFilters");
   row.hidden = state.collection !== "feed";
@@ -746,8 +756,8 @@ function renderFeed(added = null) {
   html += state.loading
     ? '<li class="list-message" role="status">正在读取新闻…</li>'
     : !state.items.length
-      ? state.category === "recommended" && state.collection === "feed" && !state.recommendation.version
-        ? '<li class="list-message">填写固定喜好或启用学习规则后即可筛选推荐新闻。 <button type="button" class="btn-secondary" id="openRecommendationSettings">设置新闻推荐</button></li>'
+      ? state.category === "recommended" && state.collection === "feed"
+        ? recommendationEmpty()
         : '<li class="list-message">当前范围没有新闻。可切换筛选，或前往设置「采集与处理 → 采集排期」立即采集。</li>'
       : state.more
         ? '<li class="load-more-row"><button class="btn-secondary" id="loadMoreBtn" type="button">加载更多</button></li>'
@@ -849,6 +859,8 @@ async function loadFeed(append = false) {
     const invalidated = setRecommendationState(data.recommendation_state);
     if (invalidated && (append || state.category !== "recommended")) return loadFeed();
     state.batch = data.batch;
+    state.feedLibrary = data.library;
+    state.recommendationNotice = data.recommendation_notice;
     for (const item of data.items) stateRead.reconcile(item);
     if (!append) state.items = [];
     const known = new Set(state.items.map((item) => item.id));
@@ -1353,6 +1365,7 @@ async function selectNews(item, mobile = true, openedByUser = false, { skipRemem
   // a fetch finishing in the open reader must leave the article pending.
   const completeOnOpen = openedByUser && state.collection === "read_later" && readLaterState(item).phase === "ready";
   const readLaterAt = item.read_later_at;
+  const openedLibrary = openedByUser && !state.previewing && state.collection === "feed" ? state.feedLibrary : null;
   const collectionSequence = state.collectionSequence;
   if (!skipRemember) rememberReader();
   clearTimeout(detailTimer);
@@ -1390,6 +1403,7 @@ async function selectNews(item, mobile = true, openedByUser = false, { skipRemem
         method: "PUT",
         body: {
           scope: "feed",
+          ...(openedLibrary && { opened_by_user: true, library: openedLibrary }),
           item_id: item.id,
           url: item.url,
           title: item.title,
@@ -1672,16 +1686,22 @@ function feedVisible() {
   return state.collection === "feed" && !settings.open && !$("#feedView").inert && !mobileReaderOpen() &&
     !document.hidden && !document.querySelector("dialog[open]") && $("#feedCardList").getBoundingClientRect().width > 0;
 }
+function resetFeedTracking() {
+  enteredCards.clear();
+  clearTimeout(feedEndTimer);
+  feedEndTimer = null;
+}
 function markReadIds(ids) {
+  const surface = state.query ? "search" : state.category === "recommended" ? "recommended" : "feed";
   const items = new Map(state.items.map(item => [item.id, item]));
   for (const id of ids) {
     const item = items.get(id);
     if (item && !item.read_at && !stateWrites.has(id, "read"))
-      void setReadState(item, true, true, "feed_scroll");
+      void setReadState(item, true, true, [enteredCards.has(id) ? "feed_scroll" : "feed_end", surface, state.feedLibrary].join(":"));
   }
 }
 function trackFeedReading() {
-  if (!feedVisible() || state.previewing) { clearTimeout(feedEndTimer); feedEndTimer = null; return; }
+  if (!feedVisible() || state.previewing) return resetFeedTracking();
   const list = $("#feedCardList"), bounds = list.getBoundingClientRect();
   const down = list.scrollTop > lastFeedScroll;
   const ids = [];
@@ -1703,9 +1723,9 @@ function trackFeedReading() {
     const readingIds = state.items.filter(item => !item.read_at).map(item => item.id);
     feedEndTimer = setTimeout(() => {
       feedEndTimer = null;
-      if (sequence === state.sequence && feedVisible() && !state.more) {
+      if (sequence === state.sequence && feedVisible() && !state.previewing && !state.loading && !state.more) {
         const rect = $(".feed-end", list)?.getBoundingClientRect();
-        if (rect && rect.top < list.getBoundingClientRect().bottom) markReadIds(readingIds);
+        if (rect && rect.top < list.getBoundingClientRect().bottom && rect.bottom > list.getBoundingClientRect().top) markReadIds(readingIds);
       }
     }, 5000);
   }
@@ -1766,7 +1786,22 @@ function renderIdeaTagFilters() {
     if (changed && tag === focusedTag) button.focus({preventScroll:true});
   }
 }
-function updateIdeaCatalog(tags, mutation = false) {
+async function refreshIdeaTags() {
+  if (state.collection !== "notes") return;
+  const revision = ideaCatalogRevision;
+  try {
+    const data = await api("/api/ideas?catalog_only=1&tags_revision=" + (ideaTagVersion ?? ""));
+    if (state.collection !== "notes" || revision !== ideaCatalogRevision) return;
+    if (standaloneIdeas.library && data.library !== standaloneIdeas.library) {
+      ideaTagVersion = undefined;
+      return loadIdeas();
+    }
+    updateIdeaCatalog(data.available_tags, true, data.tags_revision);
+  } catch {}
+}
+function updateIdeaCatalog(tags, mutation = false, version) {
+  if (version < ideaTagVersion) return;
+  if (version !== undefined) ideaTagVersion = version;
   if (!Array.isArray(tags)) return;
   if (mutation) ideaCatalogRevision++;
   state.availableIdeaTags = tags;
@@ -1812,7 +1847,9 @@ async function loadIdeas({ append = false } = {}) {
     }
     const data = await api(`/api/ideas?${params}`, { signal: ideasController.signal });
     if (sequence !== state.ideaSequence || state.collection !== "notes") return;
-    if (catalogRevision === ideaCatalogRevision) updateIdeaCatalog(data.available_tags);
+    if (standaloneIdeas.library !== data.library) ideaTagVersion = undefined;
+    standaloneIdeas.setLibrary(data.library);
+    if (catalogRevision === ideaCatalogRevision) updateIdeaCatalog(data.available_tags, false, data.tags_revision);
     const known = new Set(state.ideas.map(idea => idea.idea_id));
     for (const row of data.items) {
       let idea = ideaChanges.has(row.idea_id) ? ideaChanges.get(row.idea_id) : row;
@@ -1873,7 +1910,9 @@ function updateStandaloneCard(idea, previousId) {
 }
 function visibleIdeas() {
   const query = $("#ideasSearchInput").value.trim().toLowerCase();
-  return [...standaloneIdeas.newDrafts, ...state.ideas].filter(idea => matchesIdea(idea, query));
+  const drafts = standaloneIdeas.newDrafts;
+  const localIds = new Set(drafts.map(idea => idea.idea_id));
+  return [...drafts, ...state.ideas.filter(idea => !localIds.has(idea.idea_id))].filter(idea => matchesIdea(idea, query));
 }
 function renderIdeasFooter() {
   const list = $("#ideasCardList");
@@ -2144,7 +2183,7 @@ document.addEventListener("click", (event) => {
     $(`[data-body-mode="${state.bodyMode}"]`, $("#detailContent"))?.focus({ preventScroll: true });
   }
   if (button?.dataset.closeShortcuts !== undefined) shortcutsDialog(false);
-  if (button?.id === "openRecommendationSettings") void settings.show("recommendations");
+  if (button?.id === "openRecommendationSettings") void settings.show(state.recommendationNotice?.section || "recommendations");
   if (button?.id === "loadMoreBtn") loadFeed(true);
   if (button?.id === "retryIdeasBtn") loadIdeas();
   if (button?.id === "loadMoreIdeasBtn") loadIdeas({append: true});
@@ -2206,6 +2245,11 @@ new ResizeObserver(scheduleFeedDateHeaders).observe($("#feedCardList"));
 $("#sortNewsBtn").onclick = () => { state.sortOrder = state.sortOrder === "default" ? "reverse" : "default"; loadFeed(); };
 $("#markAllReadBtn").onclick = event => busy(event.currentTarget, markAllRead);
 document.addEventListener("visibilitychange", trackFeedReading);
+const feedLayerObserver = new MutationObserver(() => {
+  if (state.collection === "feed") trackFeedReading();
+});
+for (const node of [$("#feedView"), ...$$("dialog")])
+  feedLayerObserver.observe(node, {attributes:true, attributeFilter:["open", "inert"]});
 function syncVisibleCounts() {
   if (document.hidden) return;
   refreshBadges();
@@ -2213,6 +2257,7 @@ function syncVisibleCounts() {
 document.addEventListener("visibilitychange", syncVisibleCounts);
 window.addEventListener("focus", () => {
   syncVisibleCounts();
+  void refreshIdeaTags();
   if (!classification.refreshing) void classification.refresh();
   if (!tasks.refreshing) void tasks.refresh();
 });

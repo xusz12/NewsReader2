@@ -183,3 +183,17 @@ def test_stored_quote_metadata_matches_its_source_after_upgrade():
                       {"source":"original","text":"段落越界"}]
     assert news_chat.normalize_agent_quotes({"quotes":quotes}) == quotes
     assert "精读要点第 2 条" in news_chat.agent_quote_block(quotes)
+
+
+def test_agy_omission_count_skips_unanswered_questions_and_blank_replies():
+    history = [
+        dict(role="user", content="已停止"),
+        dict(role="user", content="助手失败"),
+        dict(role="assistant", content="  "),
+        dict(role="user", content="保留问题"),
+        dict(role="assistant", content="保留回答"),
+    ]
+    prompt, omitted = news_chat.bounded_agent_prompt({}, "追问", [], history)
+    assert omitted == 0
+    assert "已停止" not in prompt and "助手失败" not in prompt
+    assert "保留问题" in prompt and "保留回答" in prompt

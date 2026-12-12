@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import {codexOptions, executeCodex, codexFailure, completedCodexText, codexArchiveText} from '../scripts/oar_codex.mjs';
-import {ephemeralSource} from '../scripts/oar_codex_ephemeral.mjs';
 
 const id = '0199a213-81c0-7800-8aa1-bbab2a035a53';
 const request = {runtime: 'codex', cwd: os.tmpdir(), prompt: 'first question', resume_prompt: 'follow-up',
@@ -19,7 +18,7 @@ test('assistant attaches its NR MCP on every new or resumed OAR session', () => 
     assert.equal(options.appendSystemPrompt, assistant.system_instructions);
     assert.ok(options.launchArgs.includes('project_doc_max_bytes=0'));
     assert.ok(options.launchArgs.includes('sandbox_mode="read-only"'));
-    assert.equal(options.nrEphemeral, undefined);
+    assert.equal(options.ephemeral, undefined);
   }
   assert.throws(() => codexOptions(assistant), /codex_session_invalid/);
   assert.throws(() => codexOptions({...request, system_instructions:'outside assistant'}), /codex_session_invalid/);
@@ -32,7 +31,7 @@ test('assistant attaches its NR MCP on every new or resumed OAR session', () => 
 test('archives are independent ephemeral OAR turns, with web research disabled', () => {
   const archive = {...request, task: 'chat_archive'};
   const options = codexOptions(archive);
-  assert.equal(options.nrEphemeral, true);
+  assert.equal(options.ephemeral, true);
   assert.equal(options.resume, undefined);
   assert.ok(options.launchArgs.includes('web_search="disabled"'));
   assert.deepEqual(options.outputSchema, {type: 'object', properties: {summary: {type: 'string', maxLength: 300}},
@@ -45,7 +44,6 @@ test('archives are independent ephemeral OAR turns, with web research disabled',
   for (const extra of [{resume: id}, {web_search: 'live'}, {task: 'unknown'}]) {
     assert.throws(() => codexOptions({...archive, ...extra}), /codex_session_invalid/);
   }
-  assert.throws(() => ephemeralSource('changed upstream'), /oar_compatibility_mismatch/);
 });
 
 test('Codex OAR pins NR permissions, standard tier and live search on new and resumed sessions', () => {
@@ -163,7 +161,7 @@ test('material summaries and research use isolated OAR turns with distinct searc
   for (const [task, search] of [['material_summary', 'disabled'], ['web_research', 'live']]) {
     const value = {...request, task, web_search: search};
     const options = codexOptions(value);
-    assert.equal(options.nrEphemeral, true);
+    assert.equal(options.ephemeral, true);
     assert.equal(options.outputSchema, undefined);
     assert.equal(options.model, request.codex.model);
     assert.equal(options.effort, request.codex.reasoning_effort);
@@ -176,7 +174,7 @@ test('material summaries and research use isolated OAR turns with distinct searc
 test('学习规则使用独立无工具会话并应用隔离启动参数', () => {
   const turn={...request,task:'recommendation_rules',task_launch_args:['--disable','shell_tool']};
   const options=codexOptions(turn);
-  assert.equal(options.nrEphemeral,true);
+  assert.equal(options.ephemeral,true);
   for(const arg of ['project_doc_max_bytes=0','web_search="disabled"','shell_tool']) assert.ok(options.launchArgs.includes(arg));
   for(const extra of [{resume:id},{web_search:'live'}]) {
     assert.throws(()=>codexOptions({...turn,...extra}),/codex_session_invalid/);

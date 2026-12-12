@@ -81,7 +81,7 @@ test.beforeEach(async ({ request }) => {
   await clearArticleNotes(request, path);
   await request.post(path + '/notes', { data: { note: '既有研究判断', quote: { text: '原文引用证据', source: 'original', paragraph: 2 } } });
   const ideas = (await (await request.get('/api/ideas?type=standalone&per=100')).json()).items;
-  for (const idea of ideas) await request.delete(`/api/standalone-ideas/${idea.standalone_id}`);
+  for (const idea of ideas) await request.delete(`/api/standalone-ideas/${idea.standalone_id}`, {data:{edit_base:idea.edit_base}});
   standalone = (await (await request.post('/api/standalone-ideas', { data: {
     title: '研究备忘', note: '政策信号与市场定价之间仍有距离。\n\n- 继续观察融资利率\n- 核实准备金变化',
   } })).json()).idea;
@@ -317,7 +317,8 @@ test('连续输入合并保存，长时间输入也会提交，修改标题只�
   await expect(status).toHaveText('已保存');
   await expect(title).toHaveValue('abc'.repeat(10) + ' ');
   expect(writes.map(write => write.method)).toEqual(['POST','PATCH']);
-  expect(Object.keys(writes[1].body)).toEqual(['title']);
+  expect(Object.keys(writes[1].body).sort()).toEqual(['edit_base','title']);
+  expect(Object.keys(writes[1].body.edit_base.fields)).toEqual(['title']);
   expect(await card.evaluate((node, original) => node === original, originalCard)).toBe(true);
   await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 300));
@@ -329,6 +330,66 @@ test('连续输入合并保存，长时间输入也会提交，修改标题只�
   await page.clock.runFor(700);
   await expect(status).toHaveText('已保存');
   expect(writes).toHaveLength(4);
+});
+
+for (const [field, selector, width, theme, remoteTags] of [
+  ['note', '#ideaNote', 390, 'light', false], ['title', '#ideaTitle', 1440, 'dark', false],
+  ['note', '#ideaNote', 1440, 'system', true], ['title', '#ideaTitle', 390, 'eink', true],
+]) test(`独立想法清空唯一内容后可继续自动保存 ${field} ${width}`, async ({ page, request }) => {
+  await start(page, width);
+  await chooseTheme(page, theme);
+  await page.locator('#newIdeaBtn').click();
+  const input = page.locator(selector), status = page.locator('#ideaToolbarTime');
+  const created = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/standalone-ideas'));
+  await input.fill('准备重写');
+  const {idea} = await (await created).json();
+  await expect(status).toHaveText('已保存');
+  const path = '/api/standalone-ideas/' + idea.standalone_id;
+  if (remoteTags) {
+    const tagged = await request.patch(path, {data:{tags:['备忘'], edit_base:idea.edit_base}});
+    expect(tagged.ok()).toBeTruthy();
+  }
+  const patch = () => page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith(path));
+  const clearing = patch();
+  await input.press('ControlOrMeta+a');
+  await input.press('Backspace');
+  const cleared = await clearing;
+  expect(cleared.status()).toBe(200);
+  const {title, note} = idea.edit_base.fields;
+  expect(cleared.request().postDataJSON()).toEqual({[field]:'', edit_base:{...idea.edit_base, fields:{title, note}}});
+  expect((await cleared.json()).idea).toMatchObject({title:'', note:'', tags:remoteTags ? ['备忘'] : []});
+  await expect(status).toHaveText('已保存');
+  await expect(page.locator('#ideaSaveError')).toBeHidden();
+  const rewriting = patch();
+  await input.fill('重写完成');
+  const rewritten = await rewriting;
+  expect(rewritten.status()).toBe(200);
+  expect(Object.keys(rewritten.request().postDataJSON().edit_base.fields)).toEqual([field]);
+  expect((await rewritten.json()).idea[field]).toBe('重写完成');
+  await expect(status).toHaveText('已保存');
+});
+
+test('两端分别清空想法标题和正文时保留最后的内容', async ({ page, request }) => {
+  await start(page);
+  await standaloneCard(page).click();
+  await expect(page.locator('#ideaTitle')).toHaveValue(standalone.title);
+  const path = '/api/standalone-ideas/' + standalone.standalone_id;
+  const remote = await request.patch(path, {data:{title:'', edit_base:standalone.edit_base}});
+  expect(remote.ok()).toBeTruthy();
+  const saving = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith(path));
+  const note = page.locator('#ideaNote');
+  await note.press('ControlOrMeta+a');
+  await note.press('Backspace');
+  const response = await saving;
+  expect(response.status()).toBe(409);
+  expect(Object.keys(response.request().postDataJSON().edit_base.fields)).toEqual(['note']);
+  expect((await response.json()).idea).toEqual((await remote.json()).idea);
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('本机草稿');
+  await expect(page.locator('#ideaTitle')).toHaveValue(standalone.title);
+  await page.getByRole('button', {name:'采用最新内容'}).click();
+  await answerConfirm(page);
+  await expect(page.locator('#ideaTitle')).toHaveValue('');
+  await expect(note).toContainText('政策信号与市场定价之间仍有距离');
 });
 
 test('创建响应丢失后刷新标签页会补存最新输入，数据库只有一条新记录', async ({ page, request }) => {
@@ -505,4 +566,77 @@ for (const width of [1440, 1100, 390]) test.describe('独立标签 ' + width, ()
     await expect(page.locator('#ideaTitle')).toHaveValue('研究备忘');
     await expect(standaloneCard(page)).toHaveCount(0);
   });
+});
+
+test('仅填写标签保留本机草稿，可清除或补充后保存一次', async ({page}) => {
+  await start(page, 390);
+  const writes = [];
+  page.on('request', req => { if (req.method() === 'POST' && req.url().endsWith('/api/standalone-ideas')) writes.push(req.postDataJSON()); });
+  for (const save of [false,true]) {
+    await page.locator('#newIdeaBtn').click();
+    await page.locator('#ideaTagInput').fill('研发');
+    await page.locator('#ideaTagInput').press('Enter');
+    await expect(page.locator('#ideaToolbarTime')).toHaveText('填写标题或正文后自动保存');
+    await page.locator('#ideaTitle').press('ControlOrMeta+Enter');
+    expect(writes).toHaveLength(0);
+    if (save) {
+      await page.locator('#ideaTitle').fill('补充标题');
+      await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
+      expect(writes).toHaveLength(1);
+      expect(writes[0].tags).toEqual(['研发']);
+    } else {
+      await page.locator('#deleteIdeaBtn').click();
+      await answerConfirm(page);
+    }
+  }
+});
+
+test('同一字段跨端冲突后可另存，列表与编辑器同时定位到副本', async ({page,request}) => {
+  await start(page);
+  await standaloneCard(page).click();
+  const title = page.locator('#ideaTitle');
+  await expect(title).toHaveValue(standalone.title);
+  const other = await request.patch('/api/standalone-ideas/'+standalone.standalone_id,
+    {data:{title:'另一端的标题',edit_base:standalone.edit_base}});
+  expect(other.ok()).toBeTruthy();
+  await title.fill('本机的标题');
+  const copy = page.getByRole('button',{name:'另存本机副本'});
+  await expect(copy).toBeVisible();
+  await expect(title).toHaveValue('本机的标题');
+  await copy.click();
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
+  await expect(standaloneCard(page)).toContainText('另一端的标题');
+  await expect(page.locator('#ideasCardList .is-active').first()).toContainText('本机的标题');
+  await expect(title).toHaveValue('本机的标题');
+  const {items}=await (await request.get('/api/ideas?type=standalone')).json();
+  expect(items.map(row=>row.title).sort()).toEqual(['另一端的标题','本机的标题'].sort());
+});
+
+
+for (const dirty of [false, true]) test('跨端修改后删除冲突可继续处理 ' + (dirty ? '保留本机草稿' : '刷新最新内容'), async ({page,request}) => {
+  await start(page,dirty ? 390 : 1440);
+  await standaloneCard(page).click();
+  const title = page.locator('#ideaTitle');
+  await expect(title).toHaveValue(standalone.title);
+  const path = '/api/standalone-ideas/'+standalone.standalone_id;
+  const result = await request.patch(path,{data:{edit_base:standalone.edit_base,title:'对端更新',note:'最新正文'}});
+  expect(result.ok()).toBeTruthy();
+  if (dirty) await title.fill('本机修改');
+  const remove = page.locator('#deleteIdeaBtn');
+  await remove.click();
+  const conflict = page.waitForResponse(r=>r.request().method()==='DELETE' && r.url().endsWith(path));
+  await answerConfirm(page);
+  expect((await conflict).status()).toBe(409);
+  if (dirty) {
+    await expect(page.getByRole('button',{name:'另存本机副本'})).toBeVisible();
+    await expect(title).toHaveValue('本机修改');
+    await page.getByRole('button',{name:'采用最新内容'}).click();
+    await answerConfirm(page);
+  }
+  await expect(title).toHaveValue('对端更新');
+  await expect(page.locator('#ideaNote')).toContainText('最新正文');
+  await expect(standaloneCard(page)).toContainText('对端更新');
+  await remove.click();
+  await answerConfirm(page);
+  await expect(standaloneCard(page)).toHaveCount(0);
 });

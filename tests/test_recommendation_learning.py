@@ -14,7 +14,7 @@ from test_news_classification import classification_api, insert
 
 
 AT = datetime(2028, 4, 3, 12, tzinfo=learning.TZ)
-MARK = (AT - timedelta(days=2)).isoformat()
+MARK = (AT - timedelta(days=10)).isoformat()
 OLD = (AT - timedelta(days=140)).isoformat()
 INTEREST = {"id":"nuclear","rule":"核电机组取得许可","weight":.8,"reason":"用户标记了核电进展","evidence":["S1"]}
 EMPTY = {"interests": [], "exclusions":[]}
@@ -36,8 +36,8 @@ def seed(db, positives=15, negatives=50):
             ident = f'event-{i}'
             title = hashlib.blake2s(ident.encode()).hexdigest()[:24]
             insert(conn, ident, title)
-            conn.execute("""INSERT INTO item_state(item_id,read_at,read_source,important_at,updated_at)
-                VALUES (?,?,?,?,?)""", (ident, OLD if i < positives else MARK, 'action' if i < positives else 'feed_scroll',
+            conn.execute("""INSERT INTO item_state(item_id,read_at,read_source,important_at,updated_at,read_surface)
+                VALUES (?,?,?,?,?,'feed')""", (ident, OLD if i < positives else MARK, 'action' if i < positives else 'feed_scroll',
                 MARK if i < positives else None, MARK))
         insert(conn, 'unread', '核电项目获得许可')
 
@@ -89,15 +89,15 @@ def test_feedback_times_unknown_history_notes_legacy_and_independent_events(env)
     with closing(db.connect()) as conn, conn:
         def story(key, title, read=MARK, source='feed_scroll', important=None, later=None, done=None, match=None):
             insert(conn, key, title)
-            conn.execute("""INSERT INTO item_state(item_id,read_at,read_source,important_at,read_later_at,read_later_done_at,updated_at)
-                VALUES (?,?,?,?,?,?,?)""", (key, read, source, important, later, done, MARK))
+            conn.execute("""INSERT INTO item_state(item_id,read_at,read_source,important_at,read_later_at,read_later_done_at,updated_at,read_surface,read_later_joined_at)
+                VALUES (?,?,?,?,?,?,?,'feed',?)""", (key, read, source, important, later, done, MARK, later))
             if match is not None:
                 conn.execute("""INSERT INTO item_recommendations(item_id,title,title_hash,rule_version,status,recommended,updated_at)
                     VALUES (?,?,?,'historic','done',?,0)""", (key,title,online.fingerprint(title),match))
         story('kept','联邦政府批准海上核电示范堆商运', OLD, 'action', important=MARK, match=1)
         story('copy','联邦政府批准海上核电示范堆商运！')
         story('later','旅行者一号重新发回遥测数据', OLD, None, later=MARK, match=0)
-        story('later-copy','旅行者一号重新发回遥测数据！', later=MARK)
+        story('later-copy','旅行者一号重新发回遥测数据！', later=MARK, match=0)
         story('done','肾病临床试验达到主要终点', done=MARK)
         story('never','没有浏览过的标题', None, None, important=MARK)
         story('too-old','从前已标记的旧标题', OLD, important=OLD)
@@ -134,10 +134,10 @@ def test_feedback_times_unknown_history_notes_legacy_and_independent_events(env)
         bounds = ((AT-timedelta(days=60)).isoformat(), AT.isoformat())
         stats, picked = samples.collect(conn, *bounds, True)
         records = {r['item_id']:r for r in picked.values()}
-        assert {k for k,r in records.items() if r['signal'] in ('title_interest','confirmed_value')} == {'kept','later','done','note-user','note-agent','late'}
-        assert stats['positive'] == 6 and stats['negative'] == 6
+        assert {k for k,r in records.items() if r['signal'] in ('title_interest','confirmed_value')} == {'kept','later','never','note-user','late'}
+        assert stats['positive'] == 5 and stats['negative'] == 6
         assert stats['marked_rate'] == .5
-        assert stats['signals'] == {'confirmed_value':4, 'title_interest':2, 'historical_unmarked':1, 'unmarked':5}
+        assert stats['signals'] == {'confirmed_value':4, 'title_interest':1, 'historical_unmarked':1, 'unmarked':5}
         material, _ = rules.prompt_material(EMPTY, EMPTY, stats, picked)
         assert material['counts']['marked_rate'] == .5 and material['counts']['signals'] == stats['signals']
         assert stats['historical_negative'] == 1 and stats['duplicates'] == 3
@@ -194,25 +194,21 @@ def test_draft_lifecycle_uses_latest_pinned_and_same_period_decay(env):
     service.runner = lambda *args,**kw: json.dumps({**EMPTY,'removals':[]})
     service.schedule()
     assert service.process_one()
-    same_period = state(client)['draft']
-    assert same_period['trigger_kind'] == 'scheduled' and same_period['base_version'] == first['version']
-    assert same_period['learned'] == first['learned'] and not same_period['changes']
-    assert act(client,same_period['version'],'discard').status_code == 200
+    same_period = state(client)
+    assert not same_period['draft'] and same_period['job']['skip_reason'] == 'unchanged'
+    assert same_period['active']['version'] == first['version']
     service.clock = lambda: AT.replace(month=6).timestamp()
     with closing(db.connect()) as conn, conn:
-        conn.execute("UPDATE item_state SET important_at=? WHERE important_at IS NOT NULL",(MARK,))
-        conn.execute("UPDATE item_state SET read_at=? WHERE read_source='feed_scroll'",(MARK,))
+        when = AT.replace(day=8).isoformat()
+        conn.execute("UPDATE item_state SET important_at=? WHERE important_at IS NOT NULL",(when,))
+        conn.execute("UPDATE item_state SET read_at=? WHERE read_source='feed_scroll'",(when,))
     service.schedule()
     assert service.process_one()
-    second = state(client)['draft']
-    assert second['learned']['interests'][0]['weight'] == .6
-    assert second['changes'][0]['evidence'] == []
-    assert act(client,second['version']).status_code == 200
-    assert state(client)['active']['version'] == second['version']
-    assert act(client,first['version']).status_code == 200
+    assert not state(client)['draft'] and state(client)['active']['learned']['interests'][0]['weight']==.8
+    assert rules.decayed(state(client)['active']['learned'],'2028-06','2028-04')['interests'][0]['weight']==.6
     assert act(client,'pinned-only').status_code == 200
     after = state(client)
-    assert after['active'] is None and len(after['history']) == 2
+    assert after['active'] is None and len(after['history']) == 1
     with closing(db.connect()) as conn:
         assert online.state(conn)['version'] == online.compile_rule(online.pinned(conn))['version']
         assert tuple(conn.execute("SELECT * FROM item_recommendations WHERE item_id='unread'").fetchone()) == frozen
@@ -251,9 +247,10 @@ def test_rebuild_from_empty_baseline_uses_recent_samples_and_can_roll_back(env, 
             conn.execute("UPDATE items SET title=(SELECT title FROM items WHERE id='event-63') WHERE id='event-64'")
     calls = []
     collect = samples.collect
-    def record(conn, start, end, historical):
+    def record(conn, start, end, historical, *, include_legacy_later):
+        assert include_legacy_later
         calls.append(historical)
-        return collect(conn, start, end, historical)
+        return collect(conn, start, end, historical, include_legacy_later=include_legacy_later)
     monkeypatch.setattr(samples, 'collect', record)
     def rebuild(config, prompt, **kwargs):
         material = json.loads(prompt.splitlines()[-1])
@@ -312,14 +309,16 @@ def test_scheduled_learning_only_uses_historical_fallback_on_first_version(env, 
     assert client.put('/api/settings', json={'recommendations':{'enabled':True}}).status_code == 200
     with closing(db.connect()) as conn, conn:
         conn.execute("UPDATE item_state SET read_source=NULL,read_at=? WHERE item_id=?",
-                     ((AT - timedelta(days=1)).isoformat(), f'event-{15 + clean}'))
+                     ((AT+timedelta(days=1)).isoformat(), f'event-{15 + clean}'))
+        conn.execute("UPDATE item_state SET important_at=? WHERE important_at IS NOT NULL",(AT.isoformat(),))
+        conn.execute("UPDATE item_state SET read_at=? WHERE read_source='feed_scroll'",(AT.isoformat(),))
         conn.execute("UPDATE recommendation_learning_schedule SET scheduled_through=?", (AT.timestamp(),))
     service.clock = lambda: AT.replace(month=6).timestamp()
     service.schedule()
     assert service.process_one()
-    first = state(client)['draft']
+    first = state(client)['job']
     assert first['stats']['negative'] == 50 and first['stats']['historical_negative'] == 50 - clean
-    assert act(client, first['version'], 'discard').status_code == 200
+    assert state(client)['draft'] is None
     with closing(db.connect()) as conn, conn:
         within = AT.replace(month=7).isoformat()
         conn.execute("UPDATE item_state SET important_at=? WHERE important_at IS NOT NULL", (within,))
@@ -480,17 +479,17 @@ def test_naive_read_and_mark_boundaries_follow_beijing_in_another_host_zone(env,
                 for key, stamp, mark in [('first', midnight, None), ('last', '2028-04-01 23:59:59', None),
                                          ('outside', end, None), ('marked', OLD, midnight), ('late-mark', OLD, end)]:
                     insert(conn, key, key)
-                    conn.execute("INSERT INTO item_state(item_id,read_at,read_source,important_at,updated_at) VALUES(?,?,'feed_scroll',?,?)",
+                    conn.execute("INSERT INTO item_state(item_id,read_at,read_source,important_at,updated_at,read_surface) VALUES(?,?,'feed_scroll',?,?,'feed')",
                                  (key, stamp, mark, stamp))
                 material = samples.read_samples(conn, midnight, end, False)
-                assert {row['item_id'] for row in material} == {'first', 'last', 'marked'}
+                assert {row['item_id'] for row in material} == {'marked'}
     finally:
         time.tzset()
 
 
 def test_similarity_prefilter_preserves_jaccard_containment_and_time_boundaries():
     core = '航天探测器进入预定轨道'
-    long = '科学团队正式发布最新测量结果并证实' + core + '地面人员正在开展设备检查和数据核验'
+    long = '据报道' + core + '消息'
     base = dict(positive=True,published=0,read=0)
     for first, second, gap, match in [
         (core, long, 72*3600, True), (long, core, 72*3600, True),
@@ -552,3 +551,31 @@ def test_rebuild_requires_empty_removals_and_at_least_one_evidenced_rule():
     proposal = json.dumps(dict(interests=[new, dict(INTEREST, weight=.19)], exclusions=[], removals=[]))
     _, changes = rules.validated_changes(proposal, active, EMPTY, sample, rebuild=True)
     assert next(entry for entry in changes if entry['id'] == 'nuclear')['reason'] == '本次重新学习未保留该旧规则。'
+
+
+def test_compound_exclusion_can_use_distinct_relevant_words():
+    refs = {str(i): dict(item_id=str(i), event=str(i), title=title, reliable=True, signal="unmarked")
+            for i, title in enumerate(["券商调整目标价", "年末持仓披露", "跨境物流数据"])}
+    def propose(keys):
+        row = dict(id="views", rule="分析师目标价调整或机构持仓评论", reason="反复略过的角度", weight=.4, evidence=keys)
+        raw = json.dumps(dict(interests=[], exclusions=[row], removals=[]))
+        return rules.validated_changes(raw, EMPTY, EMPTY, refs, rebuild=True)
+    assert propose(["0", "1"])[0]["exclusions"][0]["id"] == "views"
+    with pytest.raises(ValueError):
+        propose(["0", "2"])
+    refs["1"]["uncertain"] = True
+    with pytest.raises(ValueError):
+        propose(["0", "1"])
+
+
+def test_manual_ninety_day_rebuild_with_enough_recent_contrasts_keeps_legacy_interest(env):
+    db, client, service = env
+    seed(db, positives=14, negatives=50)
+    with closing(db.connect()) as conn, conn:
+        for key, title in [("queue", "港口扩容"), ("done", "电力市场改革")]:
+            insert(conn, key, title)
+            conn.execute("""INSERT INTO item_state(item_id,read_at,read_later_at,read_later_done_at,updated_at)
+                            VALUES(?,?,?,?,?)""", (key, OLD, MARK if key == "queue" else None, MARK if key == "done" else None, MARK))
+    result = generate(client, service)
+    assert result["draft"]["stats"]["sent"]["title_interest"] == 2
+    assert result["draft"]["stats"]["historical_negative"] == 0

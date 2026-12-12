@@ -185,3 +185,13 @@ def test_summary_runner_uses_installed_oar_and_checks_native_search(runtime, mon
     opened = next(c for c in calls if c['method'] == 'thread/start')
     assert opened['params']['ephemeral'] is True
     assert ('web_search="live"' if web else 'web_search="disabled"') in opened['args']
+
+@pytest.mark.parametrize("mode,version", [("persistent","0.174.0"), ("success","0.167.2")])
+def test_no_private_prompt_sent_without_ephemeral_support(runtime,mode,version):
+    runtime[1].update(task='chat_archive',web_search='disabled')
+    runtime[2].update(NR_RPC_MODE=mode,NR_RPC_VERSION=version)
+    with pytest.raises(RuntimeError,match="^codex_ephemeral_unsupported$"):
+        run(runtime)
+    log = Path(runtime[2]['NR_RPC_LOG'])
+    calls = log.read_text() if log.exists() else ""
+    assert "turn/start" not in calls and "private first prompt" not in calls

@@ -90,6 +90,7 @@ export async function runAntigravity(request, directory, emit, signal) {
     throw new Error('oar_invalid_request');
   }
   if (!request.prompt?.trim()) throw new Error('oar_invalid_session');
+  if (Buffer.byteLength(request.prompt, 'utf8') > 185_000) throw new Error('oar_input_too_large');
   if (request.provider !== 'antigravity' || !request.model.trim()) throw new Error('oar_model_unavailable');
   const installation = await antigravityInstallation();
   const servers = [];

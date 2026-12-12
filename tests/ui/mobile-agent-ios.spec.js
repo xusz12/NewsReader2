@@ -80,6 +80,13 @@ for (const legacy of [false, true]) test(`助手草稿自动折行、回车换�
   expect(await input.evaluate(node => node.scrollHeight > node.clientHeight && node.scrollWidth <= node.clientWidth)).toBe(true);
   const send = await page.locator('#personalAssistantSend').boundingBox();
   expect(send.y + send.height).toBeLessThanOrEqual(268);
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(wrapped);
+  expect(await input.evaluate(node => node.selectionStart === node.value.length && node.getBoundingClientRect().bottom<=268)).toBe(true);
+  expect(await page.locator('#personalAssistantSend').evaluate(node=>{
+    const box=node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+  })).toBe(true);
   await trigger.click();
   await trigger.click();
   await expect(input).toHaveValue(wrapped);

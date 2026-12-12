@@ -18,12 +18,13 @@ def test_title_round_trip_and_older_client_preserves_title(fixture):
     assert created["title"] == "研究方向"
     assert created["note"] == "**证据**\n\n待核实"
     path = f"/api/standalone-ideas/{created['standalone_id']}"
-    updated = client.patch(path, json={"note": "旧客户端补充"}).json["idea"]
+    assert client.patch(path, json={"note": "旧客户端补充"}).status_code == 409
+    updated = client.patch(path, json={"note": "新客户端补充", "edit_base": created["edit_base"]}).json["idea"]
     assert updated["title"] == "研究方向"
     assert updated["created_at"] == created["created_at"]
     listed = client.get("/api/ideas?type=standalone").json["items"][0]
     assert listed == updated
-    assert client.patch(path, json={"title": "", "note": "无标题"}).json["idea"]["title"] == ""
+    assert client.patch(path, json={"title": "", "edit_base": updated["edit_base"], "note": "无标题"}).json["idea"]["title"] == ""
 
 
 def test_autosave_retries_change_each_record_once(fixture):
@@ -40,15 +41,15 @@ def test_autosave_retries_change_each_record_once(fixture):
     assert created["title"] == "只有标题" and created["note"] == ""
     assert client.post(url, json=data).json["idea"] == created
     path = f"{url}/{created['standalone_id']}"
-    edited = client.patch(path, json={"title": "", "note": "补充正文"}).json["idea"]
+    edited = client.patch(path, json={"title": "", "edit_base": created["edit_base"], "note": "补充正文"}).json["idea"]
     assert client.patch(path, json={"note": " 补充正文 "}).json["idea"] == edited
     assert client.post(url, json=data).json["idea"] == edited
     assert client.post(url, json={**data, "request_id": "invalid"}).status_code == 400
     with app.runtime.db.connect() as conn:
         assert [row[0] for row in conn.execute("SELECT kind FROM idea_writes")] == ["insert", "update"]
-    renamed = client.patch(path, json={"title": "仅改标题"}).json["idea"]
+    renamed = client.patch(path, json={"edit_base": edited["edit_base"], "title": "仅改标题"}).json["idea"]
     assert renamed["note"] == edited["note"] and renamed["title"] == "仅改标题"
-    cleared = client.patch(path, json={"title": "", "note": ""}).json["idea"]
+    cleared = client.patch(path, json={"title": "", "edit_base": renamed["edit_base"], "note": ""}).json["idea"]
     assert cleared["standalone_id"] == created["standalone_id"] and cleared["note"] == ""
 
 
@@ -156,12 +157,12 @@ def test_tags_round_trip_retries_and_keyword_cursor(fixture):
     assert client.patch(path, json={"tags": ["Réserve", "政策 ", "政策"]}).json == created
     with app.runtime.db.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM writes").fetchone()[0] == 0
-    assert client.patch(path, json={"note":"一条备忘"}).json["idea"]["tags"] == idea["tags"]
+    assert client.patch(path, json={"edit_base": idea["edit_base"], "note":"一条备忘"}).json["idea"]["tags"] == idea["tags"]
     for tags in ("政策", None, [None], [" "], ["z"*31], ["甲,乙"], ["甲，乙"], ["甲\n乙"], ["甲"]*21):
         response = client.patch(path, json={"title":"不应保存", "tags":tags})
         assert response.status_code == 400 and response.json["error"] == "invalid_idea_tags"
         assert client.post(url, json={"title":"无效", "tags":tags}).status_code == 400
-    saved = client.patch(path, json={"tags":["政策", "Réserve"]}).json["idea"]
+    saved = client.patch(path, json={"edit_base": idea["edit_base"], "tags":["政策", "Réserve"]}).json["idea"]
     assert saved["title"] == idea["title"] and saved["tags"] == ["政策", "Réserve"]
     ids = {saved["idea_id"]}
     for i in range(12):
@@ -178,5 +179,76 @@ def test_tags_round_trip_retries_and_keyword_cursor(fixture):
     assert {row["idea_id"] for row in first["items"] + second["items"]} == ids
     assert client.get("/api/ideas", query_string={"q":"ÉSE","type":"standalone"}).json["total"] == 13
     assert client.get("/api/ideas", query_string={"type":"article","tag":"政策"}).json["items"] == []
-    assert client.patch(path, json={"tags":["临时"]}).json["available_tags"][-1] in ("临时", "其他")
-    assert "临时" not in client.delete(path).json["available_tags"]
+    tagged = client.patch(path, json={"edit_base": saved["edit_base"], "tags":["临时"]}).json
+    assert tagged["available_tags"][-1] in ("临时", "其他")
+    assert "临时" not in client.delete(path,json=dict(edit_base=tagged["idea"]["edit_base"])).json["available_tags"]
+
+
+def test_field_conflict_replay_library_and_catalog(fixture, monkeypatch):
+    from nr import ideas
+    _, client, *_ = fixture
+    url = "/api/standalone-ideas"
+    values = dict(note="原文", title="标题", tags=["甲"], request_id=str(uuid.uuid4()))
+    initial = client.post(url, json=values).json
+    row = initial["idea"]
+    base = row["edit_base"]
+    path = f"{url}/{row['standalone_id']}"
+    assert client.post(url, json={**values, "library":"other"}).status_code == 409
+    changed = client.patch(path, json=dict(edit_base=base, tags=["乙"])).json
+    assert changed["tags_revision"] > initial["tags_revision"]
+    with monkeypatch.context() as scoped:
+        scoped.setattr(ideas, "available_tags", lambda c: pytest.fail("catalog read"))
+        assert "available_tags" not in client.get("/api/ideas?catalog_only=1&tags_revision=" + str(changed["tags_revision"])).json
+        latest = client.patch(path, json=dict(edit_base=base, title="改题")).json["idea"]
+        cleared = client.patch(path, json=dict(edit_base=base, note="")).json["idea"]
+        assert client.patch(path, json=dict(edit_base=base, note="")).json["idea"] == cleared
+    assert latest["tags"] == ["乙"] and cleared["title"] == "改题" and not cleared["note"]
+    assert cleared["edit_base"]["revision"] == base["revision"] + 3
+    conflict = client.patch(path, json=dict(edit_base=base, note="冲突"))
+    assert conflict.status_code == 409 and conflict.json["fields"] == ["note"] and conflict.json["idea"] == cleared
+    assert client.patch(path, json=dict(edit_base={**base, "library":"bad"}, title="改题")).status_code == 409
+    for missing in (None, {}, {"edit_base":None}, {"edit_base":dict(cleared["edit_base"],standalone_id=999)}):
+        assert client.delete(path, json=missing).status_code == 409
+    assert client.delete(path, json=dict(edit_base=base)).status_code == 409
+    assert client.delete(path, json=dict(edit_base=cleared["edit_base"])).status_code == 200
+    assert client.patch(path, json=dict(edit_base=base, note="晚到")).status_code == 404
+    assert client.post(url, json=values).status_code == 409
+
+
+@pytest.mark.parametrize("field", ["note", "title"])
+def test_clear_only_content_with_partial_edit_base(fixture, field):
+    _, client, *_ = fixture
+    idea = client.post("/api/standalone-ideas", json={field: "准备重写"}).json["idea"]
+    path = f"/api/standalone-ideas/{idea['standalone_id']}"
+    base = idea["edit_base"]
+    partial = dict(base, fields={field: base["fields"][field]})
+    missing = client.patch(path, json={field: "", "edit_base": dict(base, fields={})})
+    assert missing.status_code == 409 and missing.json["idea"] == idea
+    payload = {field: "", "edit_base": partial}
+    result = client.patch(path, json=payload)
+    assert result.status_code == 200
+    cleared = result.json["idea"]
+    assert cleared["title"] == cleared["note"] == ""
+    assert cleared["edit_base"]["revision"] == base["revision"] + 1
+    assert client.patch(path, json=payload).json["idea"] == cleared
+
+
+@pytest.mark.parametrize("first,other", [("title", "note"), ("note", "title")])
+def test_merging_two_partial_clears_preserves_last_content(fixture, first, other):
+    _, client, *_ = fixture
+    original = client.post("/api/standalone-ideas", json=dict(title="标题", note="正文", tags=["甲"])).json["idea"]
+    path = f"/api/standalone-ideas/{original['standalone_id']}"
+    base = original["edit_base"]
+    updated = client.patch(path, json={first: "", "edit_base": base}).json["idea"]
+    for stale in (base, dict(base, fields={other: base["fields"][other]})):
+        merged = client.patch(path, json={other: "", "edit_base": stale})
+        assert merged.status_code == 409 and merged.json["error"] == "edit_conflict"
+        assert merged.json["idea"] == updated
+    for payload in ({}, {"edit_base": base}):
+        response = client.delete(path, json=payload)
+        assert response.status_code == 409 and response.json["idea"] == updated
+    mismatch = client.delete(path, json={"edit_base": dict(base, library="different")})
+    assert mismatch.status_code == 409 and "idea" not in mismatch.json
+    cleared = client.patch(path, json={other: "", "edit_base": updated["edit_base"]}).json["idea"]
+    assert not cleared["title"] and not cleared["note"]
+    assert client.delete(path, json={"edit_base": cleared["edit_base"]}).status_code == 200

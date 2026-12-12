@@ -191,3 +191,30 @@ def test_temporary_model_is_scoped_to_one_session(fixture, default_runtime, temp
     assert started.status_code == 202
     assert (started.json['job']['provider'], started.json['job']['model']) == (default_runtime, 'latest-default')
     assert settings == saved_settings
+
+
+@pytest.mark.parametrize("level",["report","full_detail"])
+def test_antigravity_prompt_reserves_current_utf8_turn_and_complete_rounds(fixture,level,monkeypatch):
+    import antigravity_models
+    from nr import news_chat
+    app,client,base,settings=fixture
+    settings["agent"].update(runtime="antigravity",antigravity=dict(provider="antigravity",model="original"))
+    quotes = [dict(text=s*4000,source="original") for s in "甲乙丙"]
+    history = [m for i in range(5) for m in (dict(role="user",content=f"问题{i}",quotes=quotes),
+                                               dict(role="assistant",content=f"回答{i}"))]
+    context=dict(content="正文"*4000,context_level=level,title="新闻")
+    prompt,skipped=news_chat.bounded_agent_prompt(context,"当前问题🙂",quotes,history)
+    assert len(prompt.encode())<=185000 and 0<skipped<5
+    assert "当前问题🙂" in prompt and context["content"] in prompt and all(q["text"] in prompt for q in quotes)
+    for i in range(5):
+        assert (f"问题{i}" in prompt)==(f"回答{i}" in prompt)==(i>=skipped)
+    cost=len(news_chat.build_agent_prompt(context,"本轮",quotes).encode())
+    monkeypatch.setattr(antigravity_models,"MAX_PROMPT_BYTES",cost)
+    assert news_chat.bounded_agent_prompt(context,"本轮",quotes,history)[1]==5
+    with pytest.raises(ValueError,match="agent_input_too_large"):
+        news_chat.bounded_agent_prompt(context,"本轮a",quotes,history)
+    monkeypatch.setattr(antigravity_models,"MAX_PROMPT_BYTES",100)
+    result=client.post(base+"/jobs",json=dict(question="限制校验",quotes=quotes))
+    assert result.status_code==400 and result.json["error"]=="agent_input_too_large"
+    with app.runtime.db.agent_connect() as conn:
+        assert not conn.execute("SELECT 1 FROM agent_jobs").fetchone()

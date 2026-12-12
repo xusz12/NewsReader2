@@ -106,6 +106,8 @@ export class AgentPanel {
       else return;
       this.draftChanged();
       this.render();
+      const next = Math.min(Number(remove?.dataset.removeQuote), this.quotes.length-1);
+      ($(`[data-remove-quote="${next}"]`) || input).focus({preventScroll:true});
     };
     $("#agentChatStream").addEventListener("click", (event) => {
       const button = event.target.closest("[data-retry-job]");
@@ -588,6 +590,7 @@ export class AgentPanel {
       if (sequence !== this.sequence) return;
       this.applySnapshot(data.agent || data);
       this.message = "";
+      this.notifyTrimmed(data);
       if (this.active()) this.startStream(this.active().id);
     } catch (error) {
       // Restore an unsent question only if the user has not edited its next draft.
@@ -663,6 +666,9 @@ export class AgentPanel {
       this.render();
     }
   }
+  notifyTrimmed(data) {
+    if (data.trimmed_rounds) toast(`已省略较早的 ${data.trimmed_rounds} 轮历史，本轮问题和引文完整发送`);
+  }
   async retry(jobId) {
     if (this.active() || this.archiving) return;
     const sequence = this.sequence;
@@ -675,6 +681,7 @@ export class AgentPanel {
     this.applySnapshot(data.agent || data);
     this.message = "";
     this.render();
+    this.notifyTrimmed(data);
     if (this.active()) this.startStream(this.active().id);
   }
   async archive() {

@@ -260,6 +260,13 @@ test('时间 Picker 草稿和焦点在刷新中保留，切换分类与撤销沿
   await expect(page.locator('#settingsSaveBtn')).toBeHidden();
 });
 
+test('交易日历缺失时交易日排期等待更新，晚报照常显示',async({page,request})=>{
+  await request.post('/__test/reports',{data:{no_calendar:true}});
+  await page.goto('/');await openSettings(page);await section(page,'schedules');
+  await expect(page.locator('[data-schedule-kind="morning"] [data-schedule-next]')).toContainText('等待交易日历更新');
+  await expect(page.locator('[data-schedule-kind="evening"] [data-schedule-next]')).toContainText('21:30');
+});
+
 test('保存时间后立即更新下次排期，重载保留且非法顺序不能保存',async({page,request})=>{
   const original = await (await request.get('/api/settings')).json();
   try {

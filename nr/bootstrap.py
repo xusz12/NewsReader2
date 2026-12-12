@@ -68,6 +68,7 @@ class Workbench:
             topics=topic_tracking.Service(db.connect, settings),
             report_lock=report_lock,
         )
+        self.jobs.learning.decisions = self.jobs.classification
         self.jobs.classification.configure(**settings()["classification"])
 
     def initialize(self):

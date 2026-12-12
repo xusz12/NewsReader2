@@ -9,12 +9,12 @@ test.beforeEach(async ({request}) => {
   original = await (await request.get('/api/settings')).json();
   await fixture(request,'reset');
   await fixture(request,'seed');
-  const saved = await request.put('/api/settings',{data:{recommendations:{enabled:true,learning_interval_months:2},recommendation_pinned:pinned}});
+  const saved = await request.put('/api/settings',{data:{recommendations:{enabled:true,learning_interval_months:2},recommendation_pinned_base:(await (await request.get('/api/recommendations/pinned')).json()).edit_base, recommendation_pinned:pinned}});
   expect(saved.ok()).toBeTruthy();
 });
 test.afterEach(async ({request}) => {
   await fixture(request,'reset');
-  await request.put('/api/settings',{data:{recommendations:original.recommendations,recommendation_pinned:original.recommendation_pinned}});
+  await request.put('/api/settings',{data:{recommendations:original.recommendations,recommendation_pinned_base:(await (await request.get('/api/recommendations/pinned')).json()).edit_base, recommendation_pinned:original.recommendation_pinned}});
 });
 
 for (const [width,interval] of [[390,3],[1440,1]]) test('自动学习间隔的撤销、保存和排期刷新 '+width,async({page,request})=>{
@@ -74,14 +74,15 @@ test('推荐开关和学习间隔分别保存，保留其他设备的修改',asy
   await expect(toggle).toBeChecked();
 });
 
-test('设置搜索定位新闻推荐并展示定期增量草稿',async({page,request})=>{
+test('设置搜索定位新闻推荐且定期学习不占用手动草稿',async({page,request})=>{
   await fixture(request,'overdue');
   expect(await (await fixture(request,'run')).json()).toEqual({ok:true});
   await page.goto('/');
   await openSettings(page);
   await page.locator('#settingsSearchInput').fill('重新学习 自动学习间隔 每月 双月 每季度');
   await page.locator('#settingsSearchResults [data-result="recommendations"]').click();
-  await expect(page.locator('[data-learning-draft]')).toContainText('定期增量草稿');
+  await expect(page.locator('[data-learning-job]')).toContainText(/定期学习完成|已跳过/);
+  await expect(page.locator('[data-learning-draft]')).toBeHidden();
 });
 
 for (const width of [390,1440]) test('重新学习、草稿确认、纯学习推荐与历史回退 '+width,async({page,request})=>{
@@ -103,6 +104,11 @@ for (const width of [390,1440]) test('重新学习、草稿确认、纯学习推
     await expect(host.locator('[data-learning-draft]')).toContainText('重新学习草稿');
   };
   await learn();
+  const progress=host.locator('[data-learning-job]');
+  await expect(progress).not.toContainText('个事件');
+  const draftBox=host.locator('[data-learning-draft]');
+  await expect(draftBox).toContainText('未标记对照');
+  expect((await draftBox.innerText()).match(/核电技术取得进展/g)).toHaveLength(1);
   for(const [theme,scheme,size] of [['light','light','small'],['dark','dark','standard'],['system','dark','large'],['eink','light','extra-large']]){
     await page.emulateMedia({colorScheme:scheme});
     await chooseTheme(page,theme);
@@ -115,6 +121,7 @@ for (const width of [390,1440]) test('重新学习、草稿确认、纯学习推
   await button('启用草稿').click();
   await answerConfirm(page);
   await expect(host.locator('[data-learning-active]')).toContainText('核电技术取得进展');
+  await expect(progress).not.toContainText('草稿已生成');
   await expect(pending).toHaveText(/^[1-9]\d*$/);
   expect((await observed(request)).active.version).toBe(first);
   await request.post('/__test/recommendation-results',{data:{ids:['ui-001']}});
@@ -127,6 +134,7 @@ for (const width of [390,1440]) test('重新学习、草稿确认、纯学习推
   await button('放弃草稿').click();
   await answerConfirm(page);
   await expect(host.locator('[data-learning-draft]')).toBeHidden();
+  await expect(progress).not.toContainText('草稿已生成');
   await host.getByText('历史版本',{exact:true}).click();
   await button('退回仅用固定喜好').click();
   await answerConfirm(page);
@@ -182,8 +190,71 @@ test('任务进度直接进入推荐学习设置',async({page,request})=>{
   expect((await request.post('/api/recommendations/learn')).status()).toBe(202);
   await page.goto('/');
   const indicator=page.locator('#classificationProgressIndicator');
+  await expect(indicator).toBeVisible();
+  await expect(page.locator('#taskProgressSummary')).toContainText('等待学习');
   await indicator.press('Enter');
+  await expect(indicator).toHaveAttribute('aria-expanded','true');
   await page.locator('#taskProgressLearning [data-task-id]').click();
   await expect(page.locator('#settingsCategory-recommendations')).toHaveAttribute('aria-current','true');
   await expect(page.locator('#recommendationLearning')).toContainText('等待学习');
+});
+
+for (const width of [320,1440]) test('自动调整按需显示依据和撤回的生效版本 '+width,async({page})=>{
+  await page.setViewportSize({width,height:810});
+  let reverted;
+  await page.route('**/api/recommendations/learning',async route=>{
+    const result=await (await route.fetch()).json();
+    result.automatic=reverted ? {status:'withdrawn'} : {status:'important',at:'2026-12-12T08:00:00+08:00',restore:'pinned-only',
+      change:{reason:'查证影响',before:{rule:'入选门槛',weight:0.6},after:{rule:'入选门槛',weight:0.57},
+        evidence:[{title:'沿海发电项目完成首批交付'}]},
+      counts:{events:8,important:3,important_before:1,important_after:3,gained:2,inventory:40,inventory_before:20,inventory_after:21},
+      held:6,validation:0,prepared:0};
+    if (!reverted) result.active={version:'auto1',learned:{interests:[],exclusions:[],policy:{threshold:.57}}};
+    await route.fulfill({json:result});
+  });
+  await page.route('**/api/recommendations/rules/pinned-only/activate',route=>{
+    reverted=route.request().postDataJSON();
+    return route.fulfill({json:{ok:true}});
+  });
+  await page.goto('/');
+  await openSettings(page);
+  await openSettingsItem(page,'recommendations');
+  const block=page.locator('[data-learning-automatic]');
+  await expect(block.locator('summary')).toContainText('找回重要进展');
+  await expect(block.locator('p').first()).toBeHidden();
+  await block.locator('summary').press('Enter');
+  await expect(block).toContainText('沿海发电项目完成首批交付');
+  await expect(block).toContainText('覆盖从 1 个变为 3 个');
+  const undo=block.getByRole('button',{name:'撤回本次调整'});
+  await expect(undo).toBeVisible();
+  expect(await block.evaluate(n=>n.scrollWidth<=n.clientWidth+1)).toBeTruthy();
+  await undo.click();
+  await answerConfirm(page);
+  await expect.poll(()=>reverted).toEqual({expected_active:'auto1'});
+  await expect(block.locator('summary')).toContainText('已撤回');
+});
+
+
+test('区分未读补评超额、服务退避与缺少阅读反馈',async({page})=>{
+  let reason = 'inventory';
+  await page.route('**/api/recommendations/learning',async route=>{
+    const result=await (await route.fetch()).json();
+    result.automatic={status:'waiting',wait_reason:reason,counts:{inventory:400,remaining:320}};
+    await route.fulfill({json:result});
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/');
+  await openSettings(page);
+  await openSettingsItem(page,'recommendations');
+  const block=page.locator('[data-learning-automatic]');
+  await expect(block.locator('summary')).toContainText('等待未读补评量减少');
+  await block.locator('summary').click();
+  await expect(block).toContainText('320 个不同标题');
+  await expect(block).not.toContainText('undefined');
+  reason = 'retry';
+  await page.locator('#recommendationRefreshBtn').click();
+  await expect(block.locator('summary')).toContainText('稍后重试');
+  reason = null;
+  await page.locator('#recommendationRefreshBtn').click();
+  await expect(block.locator('summary')).toContainText('等待新的阅读反馈');
 });

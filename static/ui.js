@@ -100,8 +100,11 @@ export async function api(path, { method = "GET", body, signal, keepalive = fals
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data || data.ok === false) {
-    if (globalThis.NewsErrors)
-      throw NewsErrors.fromResponse(data, response, `http_${response.status}`);
+    if (globalThis.NewsErrors) {
+      const error = NewsErrors.fromResponse(data, response, `http_${response.status}`);
+      if (response.status === 409) error.conflict = data;
+      throw error;
+    }
     throw new Error(data?.error || `请求失败（HTTP ${response.status}）`);
   }
   if (method !== "GET" && /^\/api\/(topics|reports)(\/|$)/.test(path) && !path.endsWith("/seen"))

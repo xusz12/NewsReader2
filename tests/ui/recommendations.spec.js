@@ -6,7 +6,7 @@ const empty = {interests:[], exclusions:[]};
 const chip = '[data-category="recommended"]';
 
 async function configure(request, enabled, rules) {
-  const result = await request.put('/api/settings', {data:{recommendations:{enabled}, recommendation_pinned:rules}});
+  const result = await request.put('/api/settings', {data:{recommendations:{enabled}, recommendation_pinned_base:(await (await request.get('/api/recommendations/pinned')).json()).edit_base, recommendation_pinned:rules}});
   expect(result.ok()).toBe(true);
 }
 
@@ -22,9 +22,9 @@ test.beforeEach(async ({page,request}) => {
 
 test.afterEach(async ({request}) => resetRecommendations(request));
 
-for (const width of [1440, 921, 920, 390]) {
+for (const width of [1440, 921, 920, 390, 320]) {
   test(`recommendation navigation and category styles at ${width}px`, async ({browser,request}) => {
-    const context = await browser.newContext({baseURL:'http://127.0.0.1:8765', viewport:{width,height:880},hasTouch:width<=920});
+    const context = await browser.newContext({baseURL:'http://127.0.0.1:'+(process.env.UI_TEST_PORT || '8765'), viewport:{width,height:880},hasTouch:width<=920});
     try {
       const page = await context.newPage();
       await page.clock.install();
@@ -238,4 +238,54 @@ test('scrolling in an ordinary category updates both counts and restores them on
   release();
   await expect(category).toHaveText(`经济与金融 (${total})`);
   await expect(page.locator(chip)).toHaveClass(/has-news/);
+});
+
+test('跳到页尾只把首尾经过的六条推荐记为滚动，其余二十二条保留补标来源', async ({page,request}) => {
+  await page.setViewportSize({width:390,height:844});
+  await configure(request,true,pinned);
+  await request.post('/__test/recommendation-results',{data:{ids:Array.from({length:28},(_,i)=>'ui-'+String(i).padStart(3,'0'))}});
+  const batches = [];
+  page.on('request', req => { if (req.url().endsWith('/api/news/mark-read-by-ids')) batches.push(req.postDataJSON()); });
+  await page.goto('/');
+  await page.addStyleTag({content:'#feedCardList .news-card {height:26vh!important;min-height:26vh!important;flex-shrink:0}'});
+  await page.locator(chip).click();
+  const list = page.locator('#feedCardList');
+  await expect(list.locator('.news-card')).toHaveCount(28);
+  await page.clock.runFor(100);
+  const visible = () => list.evaluate(el => {
+    const bounds = el.getBoundingClientRect();
+    return Array.from(el.querySelectorAll('.news-card')).filter(card => {
+      const rect = card.getBoundingClientRect();
+      return rect.bottom > bounds.top && rect.top < bounds.bottom;
+    }).map(card=>card.dataset.id);
+  });
+  const seen = await visible();
+  await list.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'));});
+  await page.clock.runFor(100);
+  seen.push(...await visible());
+  expect(seen).toHaveLength(6);
+  await page.clock.runFor(5100);
+  await expect.poll(()=>batches.flatMap(b=>b.item_ids).length).toBe(28);
+  expect(batches.every(b=>b.surface==='recommended')).toBe(true);
+  expect(batches.filter(b=>b.source==='feed_scroll').flatMap(b=>b.item_ids).sort()).toEqual(seen.sort());
+  expect(batches.filter(b=>b.source==='feed_end').flatMap(b=>b.item_ids)).toHaveLength(22);
+});
+
+test('固定喜好同栏冲突保留输入，核对后才允许覆盖', async ({page,request})=>{
+  await configure(request,true,pinned);
+  await page.goto('/');
+  await openSettings(page);
+  await openSettingsItem(page,'recommendations');
+  const field=page.locator('[name="recommendation_pinned.interests"]');
+  await expect(field).toHaveValue('模型发布');
+  await configure(request,true,{...pinned,interests:['对端更新']});
+  await field.fill('本机更新');
+  await page.locator('#settingsSaveBtn').click();
+  await expect(page.getByText('固定喜好已在另一端修改',{exact:true})).toBeVisible();
+  await expect(field).toHaveValue('本机更新');
+  await answerConfirm(page);
+  const get=async ()=>(await (await request.get('/api/recommendations/pinned')).json()).pinned.interests;
+  expect(await get()).toEqual(['对端更新']);
+  await page.locator('#settingsSaveBtn').click();
+  await expect.poll(get).toEqual(['本机更新']);
 });

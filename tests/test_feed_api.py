@@ -1225,7 +1225,7 @@ def test_standalone_idea_crud_and_merge(tmp_path: Path, monkeypatch):
     assert all(item["idea_type"] == "article_note" for item in article_only.get_json()["items"])
 
     # update
-    resp = client.patch(f"/api/standalone-ideas/{idea_id}", json={"note": "  更新后的想法  "})
+    resp = client.patch(f"/api/standalone-ideas/{idea_id}", json={"note": "  更新后的想法  ", "edit_base": idea["edit_base"]})
     assert resp.status_code == 200
     updated = resp.get_json()["idea"]
     assert updated["note"] == "更新后的想法"
@@ -1238,7 +1238,7 @@ def test_standalone_idea_crud_and_merge(tmp_path: Path, monkeypatch):
     assert client.patch("/api/standalone-ideas/99999", json={"note": "test"}).status_code == 404
 
     # delete
-    assert client.delete(f"/api/standalone-ideas/{idea_id}").status_code == 200
+    assert client.delete(f"/api/standalone-ideas/{idea_id}",json={"edit_base":updated["edit_base"]}).status_code == 200
     # delete again → 404
     assert client.delete(f"/api/standalone-ideas/{idea_id}").status_code == 404
 

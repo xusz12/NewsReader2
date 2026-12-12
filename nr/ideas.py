@@ -6,6 +6,7 @@ import uuid
 
 from flask import jsonify, request
 
+import edit_versions
 from feed_sources import visible_news_sql
 from nr import database, reader_items
 
@@ -108,12 +109,13 @@ def load_idea_rows(conn: sqlite3.Connection, idea_type: str, sort_order: str, se
     if idea_type in ("all", "standalone", "unlinked"):
         standalone_rows = conn.execute(
             f"""
-            SELECT id, title, note, created_at, updated_at
+            SELECT id, title, note, created_at, updated_at, revision
             FROM standalone_ideas WHERE 1=1 {restriction("id", "standalone")}
             """, selected("standalone"),
         ).fetchall()
         tags = _idea_tags(conn, [row["id"] for row in standalone_rows])
-        ideas.extend(_serialize_standalone_idea(row, tags.get(row["id"], [])) for row in standalone_rows)
+        token = edit_versions.library(conn)
+        ideas.extend(_serialize_standalone_idea(row, tags.get(row["id"], []), token) for row in standalone_rows)
 
     reverse = sort_order != "reverse"
     ideas.sort(
@@ -166,7 +168,17 @@ def _insert_tags(conn, idea_id, tags):
                      ((idea_id, tag, order) for order, tag in enumerate(tags)))
 
 
-def _serialize_standalone_idea(row, tags) -> dict:
+def tag_catalog(conn, previous=None):
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
+    revision = conn.execute("SELECT tags_revision FROM library_edits WHERE singleton=1").fetchone()[0]
+    result = dict(tags_revision=revision, library=edit_versions.library(conn))
+    if str(revision) != previous:
+        result["available_tags"] = available_tags(conn)
+    return result
+
+
+def _serialize_standalone_idea(row, tags, token) -> dict:
     updated_at = row["updated_at"] or ""
     date_key, date_label = reader_items.derive_ts_date_meta(updated_at)
     return {
@@ -175,6 +187,8 @@ def _serialize_standalone_idea(row, tags) -> dict:
         "idea_type": "standalone_note",
         "idea_context_label": "独立想法",
         "standalone_id": row["id"],
+        "edit_base": dict(edit_versions.snapshot(token, row["revision"], dict(title=row["title"], note=row["note"], tags=tags)),
+                          standalone_id=row["id"]),
         "tags": tags,
         "title": row["title"],
         "summary": "",
@@ -242,7 +256,20 @@ def article_notes_response(conn, item_id, url):
             "note_preview": reader_items.build_note_preview(note["note"] if note else None)}
 
 
+def edit_conflict_response(conn, row, exc, tags=None):
+    if str(exc) == "edit_library_changed":
+        raise exc
+    if tags is None:
+        tags = _idea_tags(conn, [row["id"]]).get(row["id"], [])
+    return jsonify(ok=False, error=str(exc), fields=exc.fields,
+                   idea=_serialize_standalone_idea(row, tags, edit_versions.library(conn))), 409
+
+
 def register(app, db):
+    @app.errorhandler(edit_versions.EditConflict)
+    def edit_conflict(exc):
+        return jsonify(ok=False, error=str(exc), fields=exc.fields), 409
+
     @app.post("/api/standalone-ideas")
     def api_standalone_idea_create():
         body = request.get_json(silent=True) or {}
@@ -272,9 +299,13 @@ def register(app, db):
         conn = db.connect()
         try:
             with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if "library" in body:
+                    edit_versions.check_library(conn, body["library"])
                 row = None
                 if request_id is not None:
-                    conn.execute("BEGIN IMMEDIATE")
+                    if conn.execute("SELECT 1 FROM deleted_idea_requests WHERE request_id=?", (request_id,)).fetchone():
+                        raise edit_versions.EditConflict("idea_deleted")
                     row = conn.execute("SELECT * FROM standalone_ideas WHERE request_id=?", (request_id,)).fetchone()
                 if row is None:
                     ts = database.now_ts()
@@ -286,10 +317,10 @@ def register(app, db):
                     row = conn.execute("SELECT * FROM standalone_ideas WHERE id=?", (cur.lastrowid,)).fetchone()
                 else:
                     tags = _idea_tags(conn, [row["id"]]).get(row["id"], [])
-                catalog = available_tags(conn)
+            catalog = tag_catalog(conn)
         finally:
             conn.close()
-        return jsonify(ok=True, idea=_serialize_standalone_idea(row, tags), available_tags=catalog)
+        return jsonify(ok=True, idea=_serialize_standalone_idea(row, tags, catalog["library"]), **catalog)
 
     @app.patch("/api/standalone-ideas/<int:idea_id>")
     def api_standalone_idea_update(idea_id: int):
@@ -303,7 +334,7 @@ def register(app, db):
         if ("note" in body or (title is None and "tags" not in body)) and not isinstance(raw_note, str):
             return jsonify({"ok": False, "error": "invalid_note"}), 400
         note_text = raw_note.strip() if raw_note is not None else None
-        if note_text == "" and title is None:
+        if note_text == "" and title is None and "edit_base" not in body:
             return jsonify({"ok": False, "error": "empty_note"}), 400
         if note_text and len(note_text) > STANDALONE_IDEA_MAX_LEN:
             return jsonify({"ok": False, "error": "note_too_long"}), 400
@@ -319,21 +350,36 @@ def register(app, db):
                 if row is None:
                     return jsonify(ok=False, error="idea_not_found"), 404
                 old_tags = _idea_tags(conn, [idea_id]).get(idea_id, [])
+                current = dict(title=row["title"], note=row["note"], tags=old_tags)
                 tags = old_tags if tags is None else tags
                 title = row["title"] if title is None else title.strip()
                 note_text = row["note"] if note_text is None else note_text
-                if (title, note_text, tags) != (row["title"], row["note"], old_tags):
+                values = dict(title=title, note=note_text, tags=tags)
+                changes = {key: values[key] for key in values if key in body}
+                try:
+                    base = body.get("edit_base")
+                    if isinstance(base, dict) and base.get("standalone_id") != idea_id:
+                        raise edit_versions.EditConflict("edit_base_required")
+                    write = edit_versions.verify(conn, base, row["revision"], current, changes)
+                    if (write and base["revision"] != row["revision"] and not title and not note_text
+                            and changes.keys() & {"title", "note"}):
+                        omitted = {"title", "note"} - changes.keys()
+                        if any(base["fields"].get(k) != edit_versions.digest(current[k]) for k in omitted):
+                            raise edit_versions.EditConflict("edit_conflict", ["title", "note"])
+                except edit_versions.EditConflict as exc:
+                    return edit_conflict_response(conn, row, exc, old_tags)
+                if write:
                     if tags != old_tags:
                         conn.execute("DELETE FROM standalone_idea_tags WHERE idea_id=?", (idea_id,))
                         _insert_tags(conn, idea_id, tags)
                     ts = database.now_ts()
-                    conn.execute("UPDATE standalone_ideas SET title=?,note=?,updated_at=? WHERE id=?",
+                    conn.execute("UPDATE standalone_ideas SET title=?,note=?,updated_at=?,revision=revision+1 WHERE id=?",
                                  (title, note_text, ts, idea_id))
-                    row = {**dict(row), "title": title, "note": note_text, "updated_at": ts}
-                catalog = available_tags(conn)
+                    row = {**dict(row), "title": title, "note": note_text, "updated_at": ts, "revision": row["revision"]+1}
+            catalog = tag_catalog(conn) if "tags" in body else {"library": edit_versions.library(conn)}
         finally:
             conn.close()
-        return jsonify(ok=True, idea=_serialize_standalone_idea(row, tags), available_tags=catalog)
+        return jsonify(ok=True, idea=_serialize_standalone_idea(row, tags, catalog["library"]), **catalog)
 
     @app.delete("/api/ideas/trend/<int:idea_id>", defaults={"historical": True})
     @app.delete("/api/standalone-ideas/<int:idea_id>")
@@ -342,13 +388,29 @@ def register(app, db):
         try:
             table = "market_trend_notes" if historical else "standalone_ideas"
             with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if not historical:
+                    row = conn.execute("SELECT * FROM standalone_ideas WHERE id=?", (idea_id,)).fetchone()
+                    body = request.get_json(silent=True) or {}
+                    if row:
+                        base = body.get("edit_base") if isinstance(body,dict) else None
+                        try:
+                            if not isinstance(base, dict) or base.get("standalone_id") != idea_id:
+                                raise edit_versions.EditConflict("edit_base_required")
+                            edit_versions.verify(conn, base, row["revision"], {}, {})
+                            if base["revision"] != row["revision"]:
+                                raise edit_versions.EditConflict("edit_conflict")
+                        except edit_versions.EditConflict as exc:
+                            return edit_conflict_response(conn, row, exc)
+                    if row and row["request_id"]:
+                        conn.execute("INSERT OR IGNORE INTO deleted_idea_requests VALUES(?)", (row["request_id"],))
                 deleted = conn.execute(f"DELETE FROM {table} WHERE id=?", (idea_id,))
-                catalog = available_tags(conn) if not historical else None
+            catalog = tag_catalog(conn) if not historical else None
             if not deleted.rowcount:
                 return jsonify({"ok": False, "error": "idea_not_found"}), 404
         finally:
             conn.close()
-        return jsonify(ok=True) if historical else jsonify(ok=True, available_tags=catalog)
+        return jsonify(ok=True) if historical else jsonify(ok=True, **catalog)
 
     @app.post("/api/news/<item_id>/notes")
     @app.delete("/api/news/<item_id>/notes/<note_id>")
@@ -395,6 +457,12 @@ def register(app, db):
                 else:
                     if not any(row["id"] == note_id for row in article_note_entries(conn, url)):
                         return jsonify(ok=False, error="note_not_found"), 404
+                    ts = database.now_ts()
+                    conn.execute("""INSERT INTO item_state(item_id,last_withdrawn_at,updated_at)
+                        SELECT origin_item_id,?,? FROM article_note_metadata
+                        WHERE note_id=? AND author='user' AND origin_item_id IS NOT NULL
+                        ON CONFLICT(item_id) DO UPDATE SET last_withdrawn_at=excluded.last_withdrawn_at,
+                        updated_at=excluded.updated_at""", (ts, ts, note_id))
                     deleted = conn.execute("DELETE FROM article_note_entries WHERE id=? AND url=?", (note_id, url))
                     if not deleted.rowcount:
                         return jsonify(ok=False, error="note_not_found"), 404

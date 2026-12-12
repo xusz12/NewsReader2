@@ -9,6 +9,7 @@ import uuid
 
 from flask import jsonify, request
 
+import antigravity_models
 import codex_client
 from llm_client import _pi_subprocess_env
 from nr import configuration, database, ideas, preferences, reader_items
@@ -258,16 +259,24 @@ def agent_quote_block(quotes):
     return "\n\n".join(blocks)
 
 
-def build_agent_prompt(context: dict, question: str, quote_text: str | list = "", *, history: list[dict] | None = None) -> str:
-    history_lines: list[str] = []
+def history_lines_for_prompt(history):
+    history_lines = []
     for message in history or []:
         role = "用户" if message.get("role") == "user" else "Agent"
         content = str(message.get("content") or "").strip()
         if content:
             quote = agent_quote_block(message.get("quotes") or legacy_quotes(message)) if message.get("role") == "user" else ""
             history_lines.append(f"{role}：{quote}\n{content}")
+    return history_lines
+
+
+HISTORY_HEADER = "\n此前会话记录：\n"
+
+
+def build_agent_prompt(context: dict, question: str, quote_text: str | list = "", *, history: list[dict] | None = None) -> str:
+    history_lines = history_lines_for_prompt(history)
     quote_block = agent_quote_block(quote_text)
-    history_block = f"\n此前会话记录：\n{chr(10).join(history_lines)}\n" if history_lines else ""
+    history_block = f"{HISTORY_HEADER}{chr(10).join(history_lines)}\n" if history_lines else ""
     if context.get("context_level") == "report":
         body_block = f"报告正文与来源（报告中的归纳不等于已独立核实的原始报道）：\n{context.get('content', '')}\n"
     elif context.get("context_level") == "title_only":
@@ -286,6 +295,33 @@ def build_agent_prompt(context: dict, question: str, quote_text: str | list = ""
         f"{quote_block}\n"
         f"本轮用户问题：{question.strip()}"
     )
+
+
+def bounded_agent_prompt(context, question, quotes, history):
+    base = build_agent_prompt(context, question, quotes)
+    remaining = antigravity_models.MAX_PROMPT_BYTES - len(base.encode("utf-8"))
+    if remaining < 0:
+        raise ValueError("agent_input_too_large")
+    rounds = []
+    for message in history:
+        if message.get("role") == "user":
+            rounds.append([message])
+        elif rounds and message.get("role") == "assistant" and str(message.get("content") or "").strip():
+            rounds[-1].append(message)
+    complete = [turns for turns in rounds if len(turns) >= 2]
+    selected = []
+    for turns in reversed(complete):
+        delta = sum(len(line.encode("utf-8")) + 1 for line in history_lines_for_prompt(turns))
+        if not selected:
+            delta += len(HISTORY_HEADER.encode("utf-8"))
+        if delta > remaining:
+            break
+        remaining -= delta
+        selected.insert(0, turns)
+    prompt = build_agent_prompt(context, question, quotes, history=[m for group in selected for m in group])
+    if len(prompt.encode("utf-8")) > antigravity_models.MAX_PROMPT_BYTES:
+        raise ValueError("agent_input_too_large")
+    return prompt, len(complete) - len(selected)
 
 
 def build_agent_resume_prompt(question: str, quote_text: str | list = "") -> str:

@@ -99,7 +99,7 @@ for (const width of [390, 1440]) {
       await expect(page.locator('#ideaNote')).toHaveCSS('font-size', '20.8px');
       await chooseFont(page, 'standard');
       await expect(page.locator('#ideaNote')).toHaveCSS('font-size', '16px');
-    } finally { await request.delete(`/api/standalone-ideas/${idea.standalone_id}`); }
+    } finally { await request.delete(`/api/standalone-ideas/${idea.standalone_id}`, {data:{edit_base:idea.edit_base}}); }
   });
 }
 

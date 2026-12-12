@@ -15,13 +15,15 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
     for table, additions in {
         "recommendation_learning_schedule": (("learning_interval_months", "INTEGER NOT NULL DEFAULT 2 CHECK(learning_interval_months IN (1,2,3))"),),
         "article_note_metadata": (("origin_item_id", "TEXT"),),
-        "item_state": (("read_source", "TEXT"),),
+        "item_state": tuple((field, "TEXT") for field in ("read_source", "read_surface", "first_opened_at",
+                            "read_later_joined_at", "read_later_completion", "last_withdrawn_at")),
         "item_feed_keys": (("source_key", "TEXT"),),
         "detail_jobs": (("next_attempt_at", "TEXT"), ("worker_pid", "INTEGER"), ("worker_start", "TEXT"),
                         ("claim_id", "TEXT"), ("auto_translate", "INTEGER NOT NULL DEFAULT 0")),
         "ai_jobs": (("worker_pid", "INTEGER"), ("worker_start", "TEXT"), ("claim_id", "TEXT")),
         "news_reminders": (("review_chain_id", "INTEGER DEFAULT NULL"),),
-        "standalone_ideas": (("title", "TEXT NOT NULL DEFAULT ''"), ("request_id", "TEXT")),
+        "standalone_ideas": (("title", "TEXT NOT NULL DEFAULT ''"), ("request_id", "TEXT"), ("revision", "INTEGER NOT NULL DEFAULT 1")),
+        "recommendation_pinned": (("pinned_revision", "INTEGER NOT NULL DEFAULT 0"),),
         "standalone_idea_tags": (("sort_order", "INTEGER NOT NULL DEFAULT 0"),),
         "item_classifications": (("provider", "TEXT NOT NULL DEFAULT 'jev'"), ("abandoned", "INTEGER NOT NULL DEFAULT 0")),
         "event_topics": (("horizontal_rule", "TEXT NOT NULL DEFAULT ''"), ("rules_revision", "INTEGER NOT NULL DEFAULT 1")),
@@ -75,7 +77,8 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_state_important ON item_state(item_id) WHERE important_at IS NOT NULL")
     conn.execute("""CREATE INDEX IF NOT EXISTS idx_state_read_later ON item_state(item_id)
                     WHERE read_later_at IS NOT NULL OR read_later_done_at IS NOT NULL""")
-    for field in ("read_at", "important_at", "favorite_at", "read_later_at", "read_later_done_at"):
+    for field in ("read_at", "important_at", "favorite_at", "read_later_at", "read_later_done_at",
+                  "read_later_joined_at", "first_opened_at", "last_withdrawn_at"):
         conn.execute(f"CREATE INDEX IF NOT EXISTS idx_learning_{field} ON item_state({field}) WHERE {field} IS NOT NULL")
     tracked_topic_cols = {
         r[1]
@@ -94,6 +97,15 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
         conn.execute("INSERT OR IGNORE INTO news_version_migrations VALUES ('feed_keys_v1')")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_feed_keys_source_key ON item_feed_keys(source_key)")
     resolve_pending_feed_keys(conn)
+    if conn.execute("SELECT queue_initialized FROM recommendation_calibration WHERE singleton=1").fetchone()[0] < 2:
+        conn.execute("DELETE FROM recommendation_due")
+        conn.execute("""INSERT INTO recommendation_due SELECT r.item_id,r.rule_version,i.published_at,
+            CASE r.status WHEN 'running' THEN r.lease_until ELSE r.next_attempt_at END,r.status='running'
+            FROM item_recommendations r JOIN items i ON i.id=r.item_id AND i.title=r.title
+            WHERE r.status IN ('pending','running') AND TRIM(i.title)<>''
+            AND NOT EXISTS (SELECT 1 FROM item_feed_keys k WHERE k.item_id=i.id AND k.is_video=1)
+            AND NOT EXISTS (SELECT 1 FROM item_state s WHERE s.item_id=i.id AND s.read_at IS NOT NULL)""")
+        conn.execute("UPDATE recommendation_calibration SET queue_initialized=2 WHERE singleton=1")
     # Preserve the queue users saw before cache preparation became independent.
     # Run once, before automatic prefetch can create any new cached articles.
     if not conn.execute("SELECT 1 FROM news_version_migrations WHERE name='explicit_read_later'").fetchone():

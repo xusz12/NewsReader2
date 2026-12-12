@@ -4,33 +4,44 @@ from flask import jsonify, request
 
 import news_recommendations as recommendations
 import recommendation_learning as learning
-from nr import configuration
+import edit_versions
+from nr import configuration, tasks
 
 
 def register(app, db, classification, learner):
     @app.get("/api/recommendations/pinned")
     def api_recommendation_pinned():
         with closing(db.connect()) as conn:
-            return jsonify(ok=True, pinned=recommendations.pinned(conn))
+            conn.execute("BEGIN")
+            pinned, base = recommendations.pinned_snapshot(conn)
+            return jsonify(ok=True, pinned=pinned, edit_base=base)
 
     @app.put("/api/recommendations/pinned")
     def api_save_recommendation_pinned():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(ok=False, error="invalid_recommendation_pinned"), 400
+        base = body.pop("edit_base", None)
         try:
-            pinned = recommendations.normalize_pinned(request.get_json(silent=True))
+            with classification.lock, closing(db.connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                pinned = recommendations.merge_pinned(conn, body, base)
+                enabled = configuration.current_runtime_settings()["recommendations"]["enabled"]
+                recommendations.configure(conn, enabled, pinned)
+                pinned, base = recommendations.pinned_snapshot(conn)
+        except edit_versions.EditConflict:
+            raise
         except ValueError as exc:
             return jsonify(ok=False, error=str(exc)), 400
-        with closing(db.connect()) as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
-            enabled = configuration.current_runtime_settings()["recommendations"]["enabled"]
-            recommendations.configure(conn, enabled, pinned)
-        return jsonify(ok=True, pinned=pinned)
+        return jsonify(ok=True, pinned=pinned, edit_base=base)
 
     @app.get("/api/recommendations/progress")
     def api_recommendation_progress():
         with classification.lock, closing(db.connect()) as conn:
             counts = recommendations.progress(conn)
             blocked_error = classification.error if classification.blocked_config and counts["pending"] else None
-        return jsonify(ok=True, **counts, blocked_error=blocked_error)
+            notice = recommendations.notice(recommendations.state(conn),counts,tasks.decision_service_status(classification))
+        return jsonify(ok=True, **counts, blocked_error=blocked_error, notice=notice)
 
     @app.post("/api/recommendations/retry")
     def api_retry_recommendations():

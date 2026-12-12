@@ -28,7 +28,7 @@
 - 独立想法和历史板块想法共用右栏的 `.detail-toolbar-right`。「递给个人助手」和最右侧的「删除」复用 `.reader-tool-btn.reader-action-btn--meta`，删除沿用危险操作色和共享确认框。独立想法的自动保存进度复用工具栏的 `#ideaToolbarTime` 状态文字。正文下方的 `#ideaSaveError` 承载错误详情，保存成功时就地更新状态与时间。
 - 历史趋势笔记复用想法卡片及详情中的 `.standalone-title`、`.standalone-body` 与日期样式，随全局阅读字号和主题变化。工具栏显示「板块想法」「只读」，正文可引用，确认删除仅移除选中的板块想法。
 - `#ideaTagFilters.news-category-filters` 与 `.filter-chip` 显示标签单选，与新闻分类共用方向键及 Home／End 导航。编辑器用 `.card-tag`、`.note-delete-btn` 和共享候选菜单，标签行位于 `.standalone-fields` 外。候选菜单按标签行左右边界和可见编辑区定位，可用空间不足时向上展开，以 `min(240px, 40dvh)` 为高度上限并在菜单内滚动。卡片底部的 `.card-footer-left` 单行排列前三个标签与剩余数量。
-- 独立想法编辑器在打开时加载，等待及失败重试使用共享状态、按钮样式；切换条目时丢弃过期加载结果，保留各自草稿。不增加页面专属字号、间距或主题规则。
+- 独立想法编辑器在打开时加载，等待及失败重试使用共享状态、按钮样式；切换条目时丢弃过期加载结果，保留各自草稿。`#ideaToolbarTime` 显示自动保存和标签空草稿状态。冲突使用 `#ideaSaveError.inline-error`、`.button-row` 和 `.btn-secondary`，放弃本机输入前复用 `confirmAction`。
 
 ## 个人助手（2026-11-12）
 
@@ -168,8 +168,8 @@
 
 ## 2026-10-29 二级分类数量边框
 
-- 「推荐」复用 `.news-category-filters .filter-chip` 和非空分类的 `.has-news`。隐藏的推荐按钮退出方向键、Home 和 End 的导航序列。无有效规则时，列表使用 `.list-message` 和 `.btn-secondary` 进入「新闻推荐」。设置位于「分类进度」之后，复用 `.settings-section-card`、`.settings-switch`、`.field-input` 和 `.catchup-metrics`。重试与恢复操作复用 `busy()` 的禁用态和 `aria-busy`，错误显示在卡片的 `.inline-error` 中。
-- 「自动规则学习」使用 `.section-stack`、`.nav-title`、`.button-row` 和 `.inline-error`。「自动学习间隔」复用 `selectField` 和 `SelectControls`，随本页保存或撤销。保存后在原有 `.muted[role=status]` 更新下次排期。「重新学习」沿用 `.btn-secondary` 与任务禁用态。待确认草稿在原有元信息行标明「重新学习草稿」或「定期增量草稿」。生效规则就地展示，历史使用 `.settings-disclosure`，各确认动作复用 `confirmAction`。启用或回退版本后，同卡片的推荐评估计数随之刷新。学习模型复用 `modelEditor`，任务浮层复用 `.task-progress-section` 和 `.agent-notice-open`。
+- 「推荐」复用 `.news-category-filters .filter-chip` 和非空分类的 `.has-news`。隐藏的推荐按钮退出方向键、Home 和 End 的导航序列。空态使用 `.list-message[role=status]`，按当前范围显示库存、无匹配、等待、限流或阻塞。可操作时用 `.btn-secondary` 进入对应设置。设置位于「分类进度」之后，复用 `.settings-section-card`、`.settings-switch`、`.field-input` 和 `.catchup-metrics`。重试与恢复操作复用 `busy()` 的禁用态和 `aria-busy`，错误显示在卡片的 `.inline-error` 中。
+- 「自动规则学习」使用 `.section-stack`、`.nav-title`、`.button-row` 和 `.inline-error`。「自动学习间隔」复用 `selectField` 和 `SelectControls`，随本页保存或撤销。保存后在原有 `.muted[role=status]` 更新下次排期。「重新学习」沿用 `.btn-secondary` 与任务禁用态。自动核验记录使用 `.settings-disclosure`、`.section-card-title` 和 `disclosureChevron`，恢复按钮复用历史版本操作。`[data-learning-job]` 在手动草稿处理后隐藏。待确认稿集中显示样本数与变更，保留手动与旧版来源信息，重新比较后用 `.muted` 提示。生效规则就地展示，历史使用 `.settings-disclosure`，各确认动作复用 `confirmAction`。启用或回退版本后，同卡片的推荐评估计数随之刷新。学习模型复用 `modelEditor`，任务浮层复用 `.task-progress-section` 和 `.agent-notice-open`。
 - `.news-category-filters .filter-chip.has-news:not(.active)` 在当前主筛选、来源和搜索范围的完整分类数量大于0且未选中时显示 `1px var(--favorite-border)` 浅黄色边框，数量包含未加载的分页；选中、「全部」、零条和数量尚未取得的分类保持透明边框。浅色／深色／系统主题复用现有收藏边框的40%暖黄色，保持轻量提示，墨水屏使用黑色。
 - 未选中标签悬停时保留上述边框；选中时隐藏边框，保留原有底色、文字色及仅选中显示数量的规则。数量沿用现有统计刷新和写入版本校验，标读／撤销及失败回滚即时更新，保留按钮节点、焦点和横向滚动位置。
 

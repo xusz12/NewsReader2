@@ -1,27 +1,27 @@
 {
-  "checked_at": "2026-12-05T17:08:27.404669+00:00",
+  "checked_at": "2026-12-12T14:15:23.775059+00:00",
   "fingerprint_version": 2,
-  "fingerprint": "37451d7b2270103f0cdb0405c90210b8f2e256941dec1cd2d09622be1456cec2",
-  "newsreader_version": "0.7.3",
+  "fingerprint": "c4cb7fc66db362b49f9cf434e66bfa1e9c1b62827cb31880c7bfaa53dc4977db",
+  "newsreader_version": "0.7.8",
   "sources": [
     {
       "section": "middle-east",
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 5.78,
+      "seconds": 18.55,
       "error": "",
       "samples": [
         {
-          "title": "Pilot rescued by drone boat after US jet downed near Iran",
-          "url": "https://www.reuters.com/world/middle-east/f-16-goes-down-near-iran-pilot-rescued-by-drone-boat-wsj-reports-2026-12-04/",
-          "time": "2026-12-05 07:11:55",
+          "title": "Palestinian basketball player among 10 killed in Israeli strikes in Gaza",
+          "url": "https://www.reuters.com/world/middle-east/palestinian-basketball-player-among-10-killed-israeli-strikes-gaza-2026-12-11/",
+          "time": "2026-12-12 04:03:51",
           "source_name": "Reuters"
         },
         {
-          "title": "Hezbollah chief vows more protests against Lebanese government",
-          "url": "https://www.reuters.com/world/middle-east/hezbollah-chief-vows-more-protests-against-lebanese-government-2026-12-05/",
-          "time": "2026-12-05 22:53:09",
+          "title": "Israel's Eisenkot vows to boost military, meets Netanyahu on first day in power",
+          "url": "https://www.reuters.com/world/israels-eisenkot-vows-boost-military-meets-netanyahu-first-day-power-2026-12-11/",
+          "time": "2026-12-11 23:49:07",
           "source_name": "Reuters"
         }
       ]
@@ -31,19 +31,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 4.42,
+      "seconds": 5.2,
       "error": "",
       "samples": [
         {
-          "title": "China fired satellite weapon at missile in unprecedented space test, sources say",
-          "url": "https://www.reuters.com/world/china/china-fired-satellite-weapon-missile-unprecedented-space-test-sources-say-2026-12-04/",
-          "time": "2026-12-05 00:55:28",
+          "title": "The loneliness of power in Xi's China",
+          "url": "https://www.reuters.com/world/asia-pacific/loneliness-power-xis-china-2026-12-12/",
+          "time": "2026-12-12 09:02:57",
           "source_name": "Reuters"
         },
         {
-          "title": "Mercedes reaches labour deal to secure German sites in cost row",
-          "url": "https://www.reuters.com/business/world-at-work/mercedes-reaches-labour-deal-secure-german-sites-cost-row-2026-12-05/",
-          "time": "2026-12-06 00:45:54",
+          "title": "China summons GM, other US automakers over connected-vehicle security bill",
+          "url": "https://www.reuters.com/business/autos-transportation/china-summons-gm-other-us-automakers-over-connected-vehicle-security-bill-2026-12-12/",
+          "time": "2026-12-12 19:35:12",
           "source_name": "Reuters"
         }
       ]
@@ -53,19 +53,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 4.66,
+      "seconds": 5.65,
       "error": "",
       "samples": [
         {
-          "title": "Pilot rescued by drone boat after US jet downed near Iran",
-          "url": "https://www.reuters.com/world/middle-east/f-16-goes-down-near-iran-pilot-rescued-by-drone-boat-wsj-reports-2026-12-04/",
-          "time": "2026-12-05 07:11:55",
+          "title": "Belgian government collapses, Premier De Wever resigns",
+          "url": "https://www.reuters.com/world/europe/belgian-government-collapses-premier-de-wever-resigns-2026-12-12/",
+          "time": "2026-12-12 22:13:44",
           "source_name": "Reuters"
         },
         {
-          "title": "Militants kill 5 and take hostages in attack on mine in Pakistan",
-          "url": "https://www.reuters.com/world/asia-pacific/militants-attack-barricks-reko-diq-project-pakistan-take-hostages-2026-12-04/",
-          "time": "2026-12-05 05:26:45",
+          "title": "Gazan infant delivered by C-section after Israeli strike kills mother, medics say",
+          "url": "https://www.reuters.com/world/middle-east/gazan-infant-delivered-by-c-section-after-israeli-strike-kills-mother-medics-say-2026-12-12/",
+          "time": "2026-12-12 22:08:35",
           "source_name": "Reuters"
         }
       ]
@@ -75,19 +75,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 4.63,
+      "seconds": 5.52,
       "error": "",
       "samples": [
         {
-          "title": "Nvidia delays quarterly filing as board probes CEO Huang",
-          "url": "https://www.reuters.com/world/china/nvidia-likely-delay-its-quarterly-financial-report-semafor-reports-2026-12-04/",
-          "time": "2026-12-04 22:19:30",
+          "title": "Alice 'Boss Huang' and the job that didn't end well",
+          "url": "https://www.reuters.com/world/china/alice-boss-huang-ran-a-megaspeed-linked-chinese-firm-months-after-her-official-2026-12-12/",
+          "time": "2026-12-12 18:04:37",
           "source_name": "Reuters"
         },
         {
-          "title": "Google and Mozilla move to drop cryptographic standard after NSA warning",
-          "url": "https://www.reuters.com/technology/google-mozilla-move-ditch-widely-used-cryptographic-standard-after-nsa-warning-2026-12-05/",
-          "time": "2026-12-05 08:02:21",
+          "title": "Fed policymakers express concerns about inflation path",
+          "url": "https://www.reuters.com/business/fed-policymakers-express-concerns-about-inflation-path-2026-12-11/",
+          "time": "2026-12-12 01:57:45",
           "source_name": "Reuters"
         }
       ]
@@ -97,19 +97,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 4.31,
+      "seconds": 6.02,
       "error": "",
       "samples": [
         {
-          "title": "Google and Mozilla move to drop cryptographic standard after NSA warning",
-          "url": "https://www.reuters.com/technology/google-mozilla-move-ditch-widely-used-cryptographic-standard-after-nsa-warning-2026-12-05/",
-          "time": "2026-12-05 08:02:21",
+          "title": "LOT Polish Airlines external service provider hit by cyberattack, PGL says",
+          "url": "https://www.reuters.com/legal/litigation/lot-polish-airlines-external-service-provider-hit-by-cyberattack-pgl-says-2026-12-12/",
+          "time": "2026-12-12 21:42:41",
           "source_name": "Reuters"
         },
         {
-          "title": "Binance launches $10 million program to help crypto prepare for AI-driven encryption threats",
-          "url": "https://www.reuters.com/business/finance/binance-launches-10-million-program-help-crypto-prepare-ai-driven-encryption-2026-12-05/",
-          "time": "2026-12-05 17:34:24",
+          "title": "Alice 'Boss Huang' and the job that didn't end well",
+          "url": "https://www.reuters.com/world/china/alice-boss-huang-ran-a-megaspeed-linked-chinese-firm-months-after-her-official-2026-12-12/",
+          "time": "2026-12-12 18:04:37",
           "source_name": "Reuters"
         }
       ]
@@ -119,19 +119,19 @@
       "ok": true,
       "raw_count": 15,
       "valid_count": 15,
-      "seconds": 2.84,
+      "seconds": 3.27,
       "error": "",
       "samples": [
         {
-          "title": "Why Growing AI Adoption Raises Alarms About Privacy",
-          "url": "https://www.bloomberg.com/news/articles/2026-12-05/why-growing-ai-adoption-raises-alarms-about-privacy",
-          "time": "2026-12-06 00:00:00",
+          "title": "Nvidia’s Business Model Faces Major Overhaul",
+          "url": "https://www.bloomberg.com/news/videos/2026-12-12/nvidia-s-business-model-faces-major-overhaul-video",
+          "time": "2026-12-12 20:53:21",
           "source_name": "Bloomberg"
         },
         {
-          "title": "eBay Bets on Gen Z and the Resale Market",
-          "url": "https://www.bloomberg.com/news/videos/2026-12-05/ebay-bets-on-gen-z-and-the-resale-market-video",
-          "time": "2026-12-05 23:50:41",
+          "title": "Jet2 Joins Ryanair Flagging Third-Party Breach of Passenger Data",
+          "url": "https://www.bloomberg.com/news/articles/2026-12-12/jet2-joins-ryanair-flagging-third-party-breach-of-passenger-data",
+          "time": "2026-12-12 18:32:11",
           "source_name": "Bloomberg"
         }
       ]
@@ -141,19 +141,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 1.55,
+      "seconds": 1.12,
       "error": "",
       "samples": [
         {
-          "title": "XGIMI Elfin Flip 4K projector review: Impressive picture quality in a compact package",
-          "url": "https://techcrunch.com/2026/12/05/xgimi-elfin-flip-4k-projector-review-impressive-picture-quality-in-a-compact-package/",
-          "time": "2026-12-06 01:00:00",
+          "title": "Zoox co-founder’s newest project is a shape-shifting delivery robot",
+          "url": "https://techcrunch.com/2026/12/11/zoox-co-founders-newest-project-is-a-shape-shifting-delivery-robot/",
+          "time": "2026-12-12 08:11:21",
           "source_name": "TechCrunch"
         },
         {
-          "title": "Jensen Huang does not recall",
-          "url": "https://techcrunch.com/2026/12/05/jensen-huang-does-not-recall/",
-          "time": "2026-12-06 00:45:11",
+          "title": "SpaceX is building a 64-foot wall around its data center. Will it stop complaints?",
+          "url": "https://techcrunch.com/2026/12/11/spacex-is-building-a-64-foot-wall-around-its-data-centers-will-it-stop-complaints/",
+          "time": "2026-12-12 04:57:05",
           "source_name": "TechCrunch"
         }
       ]
@@ -163,19 +163,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 2.37,
+      "seconds": 1.88,
       "error": "",
       "samples": [
         {
-          "title": "TikTok pushed looksmaxxing, self-harm videos to fake teen accounts",
-          "url": "https://arstechnica.com/tech-policy/2026/12/tiktok-pushed-looksmaxxing-self-harm-videos-to-fake-teen-accounts/",
-          "time": "2026-12-05 20:00:40",
+          "title": "For sale: Custom space program, ready to launch",
+          "url": "https://arstechnica.com/space/2026/12/for-sale-custom-space-program-ready-to-launch/",
+          "time": "2026-12-12 20:11:14",
           "source_name": "Ars Technica"
         },
         {
-          "title": "California to chatbot-weary customers: Starting in 2027, you can demand a human agent",
-          "url": "https://arstechnica.com/tech-policy/2026/12/california-to-chatbot-weary-customers-starting-in-2027-you-can-demand-a-human-agent/",
-          "time": "2026-12-05 06:52:03",
+          "title": "Astronaut, others' letters to Arthur C. Clarke need your help digitizing",
+          "url": "https://arstechnica.com/space/2026/12/astronaut-others-letters-to-arthur-c-clarke-need-your-help-digitizing/",
+          "time": "2026-12-12 19:00:57",
           "source_name": "Ars Technica"
         }
       ]
@@ -185,7 +185,7 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 1.82,
+      "seconds": 2.28,
       "error": "",
       "samples": [
         {
@@ -207,7 +207,7 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 1.58,
+      "seconds": 2.01,
       "error": "",
       "samples": [
         {
@@ -228,20 +228,20 @@
       "section": "外汇交易员",
       "ok": true,
       "raw_count": 10,
-      "valid_count": 7,
-      "seconds": 1.58,
+      "valid_count": 9,
+      "seconds": 1.51,
       "error": "",
       "samples": [
         {
-          "title": "#行情 比特币抛售持续，逼近41000美元。 https://t.co/B3InnDuj08",
-          "url": "https://x.com/fxtrader/status/2129200580002521430?s=20",
-          "time": "2026-12-05 21:05",
+          "title": "#观察 甲亢哥（IShowSpeed）对中国旅游的海外宣传功不可没。👍",
+          "url": "https://x.com/fxtrader/status/2131677152190038158?s=20",
+          "time": "2026-12-12 17:06",
           "source_name": "外汇交易员"
         },
         {
-          "title": "据OpenAI周四发给员工的备忘录，OpenAI正将战略重心从扩大用户规模转向短期营收增长，为预计明年进行的IPO做准备。公司将以“折现营收”（Time-discounted revenue）作为核心指标，要求员工评估各项项目对营收的贡献。不过，OpenAI目前尚未达到今年第四季度的营收目标，正努力在激烈的AI竞争中提振销售势头。",
-          "url": "https://x.com/fxtrader/status/2129040394319261989?s=20",
-          "time": "2026-12-05 10:29",
+          "title": "华为官方“心声社区”发布华为轮值董事长徐直军的致辞，提到今年公司经营稳健，规模有望突破历史最高值，超过万亿人民币，整体好于预期。 徐直军还表示，2026年昇腾发货量突破百万，超出年初预期，未来5年昇腾有望取得10倍增长。昇腾芯片将以几乎一年一代算力翻倍的速度持续演进。",
+          "url": "https://x.com/fxtrader/status/2131631807972208797?s=20",
+          "time": "2026-12-12 14:06",
           "source_name": "外汇交易员"
         }
       ]
@@ -251,19 +251,19 @@
       "ok": true,
       "raw_count": 10,
       "valid_count": 10,
-      "seconds": 1.75,
+      "seconds": 2.62,
       "error": "",
       "samples": [
         {
-          "title": "RT @yuma_1_or: 国産LLMをゼロから開発しました. 10月から約2カ月をかけ, フルスクラッチLLM「PHOTON 35B A3B」を作成. ■ Gemma 4 26B A4Bとの比較 ・26種中21種のベンチマークで上回る ・推論速度は約8倍 さらに, デ…",
-          "url": "https://x.com/WaylandZhang/status/2129097843936051617?s=20",
-          "time": "2026-12-05 14:17",
+          "title": "enumeration is all you need",
+          "url": "https://x.com/WaylandZhang/status/2131730162291245178?s=20",
+          "time": "2026-12-12 20:37",
           "source_name": "WaylandZhang"
         },
         {
-          "title": "😂",
-          "url": "https://x.com/WaylandZhang/status/2128487250598211796?s=20",
-          "time": "2026-12-03 21:51",
+          "title": "We tested Par on 72 memory questions across English, Japanese and Chinese. • 13/13 on policy changes • 48/50 on exact source citations • 237ms median query latency I'm building Par to give AI agents a memory they can reason with.",
+          "url": "https://x.com/WaylandZhang/status/2131635484661346505?s=20",
+          "time": "2026-12-12 14:21",
           "source_name": "WaylandZhang"
         }
       ]
@@ -273,62 +273,62 @@
     {
       "name": "Reuters",
       "kind": "article",
-      "url": "https://www.reuters.com/world/middle-east/f-16-goes-down-near-iran-pilot-rescued-by-drone-boat-wsj-reports-2026-12-04/",
+      "url": "https://www.reuters.com/world/middle-east/palestinian-basketball-player-among-10-killed-israeli-strikes-gaza-2026-12-11/",
       "ok": true,
-      "title": "US F-16 pilot in good condition after fighter downed near Iran, US military says",
-      "length": 2338,
-      "seconds": 3.01,
+      "title": "Palestinian basketball player among 10 killed in Israeli strikes in Gaza",
+      "length": 2840,
+      "seconds": 11.09,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "dbc856a29e1c0b2280ce0e115122219839e162da767b8133fcc5496870ed1c02",
-      "preview": "Dec 5 (Reuters) - An F-16 pilot was rescued and \"in good condition\" after his jet fighter went down near the Strait of Hormuz on Friday, the US military said, a"
+      "content_sha256": "58c772869bde10808fb4a0e205091df7f8bccbe1c50b8b3162207eccc3b08d1a",
+      "preview": "Dec 11 (Reuters) - Israeli airstrikes killed at least 10 people, including a Palestinian national basketball player, in separate incidents across the Gaza Strip"
     },
     {
       "name": "Bloomberg",
       "kind": "article",
-      "url": "https://www.bloomberg.com/news/articles/2026-12-05/why-growing-ai-adoption-raises-alarms-about-privacy",
+      "url": "https://www.bloomberg.com/news/articles/2026-12-12/jet2-joins-ryanair-flagging-third-party-breach-of-passenger-data",
       "ok": true,
-      "title": "Why Growing AI Adoption Raises Alarms About Privacy",
-      "length": 10840,
-      "seconds": 28.54,
+      "title": "Jet2 Joins Ryanair Flagging Third-Party Breach of Passenger Data",
+      "length": 2599,
+      "seconds": 32.0,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "daa4eaa6cc61390e102548b45db5a7f1e50516a804d9081ffb6ecb599fea6f9d",
-      "preview": "After a court battle, Alphabet Inc.’s Google won approval in November to pay $10 million for a trove of internal data from bankrupt Spirit Airlines — including "
+      "content_sha256": "082479a5f4163452f783eeb807b8a16fae477153a0749dc8c4ca84b50379a95f",
+      "preview": "Jet2 Plc said a data breach at a third-party payment service provider affected about 75,000 of its customers, a day after Ryanair Holdings Plc confirmed a simil"
     },
     {
       "name": "TechCrunch",
       "kind": "article",
-      "url": "https://techcrunch.com/2026/12/05/xgimi-elfin-flip-4k-projector-review-impressive-picture-quality-in-a-compact-package/",
+      "url": "https://techcrunch.com/2026/12/11/zoox-co-founders-newest-project-is-a-shape-shifting-delivery-robot/",
       "ok": true,
-      "title": "XGIMI Elfin Flip 4K projector review: Impressive picture quality in a compact package",
-      "length": 3987,
-      "seconds": 2.03,
+      "title": "Zoox co-founder's newest project is a shape-shifting delivery robot",
+      "length": 4231,
+      "seconds": 2.77,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "d0d2ff47d9dde75ab59f65487bb7f3f5ce70fb61712d41e8bd53103407b43eee",
-      "preview": "As someone who hasn’t used a projector in over a decade, I was intrigued when XGIMI reached out to see if I'd be interested in testing their new $999 Elfin Flip"
+      "content_sha256": "6d9e36a8f8f28280d19a40d9720ac4e476529393a98f665c900e913132317cfe",
+      "preview": "At a swanky venue on the top floor of San Francisco's Ferry Building on Thursday, a small crowd of well-dressed onlookers erupted in applause after a robot deli"
     },
     {
       "name": "Ars Technica",
       "kind": "article",
-      "url": "https://arstechnica.com/tech-policy/2026/12/tiktok-pushed-looksmaxxing-self-harm-videos-to-fake-teen-accounts/",
+      "url": "https://arstechnica.com/space/2026/12/for-sale-custom-space-program-ready-to-launch/",
       "ok": true,
-      "title": "TikTok pushed looksmaxxing, self-harm videos to fake teen accounts",
-      "length": 7106,
-      "seconds": 16.36,
+      "title": "For sale: Custom space program, ready to launch",
+      "length": 16735,
+      "seconds": 16.22,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "8f8d3c3f8ee277c63a50672f6c681b12ba4af1d5d909e34d085d1f164d0d5614",
-      "preview": "TikTok’s algorithm is responding to teen boys’ body anxiety by inundating their feeds with looksmaxxing and self-harm content, according to researchers from the"
+      "content_sha256": "5d1efb7154afb5efcad6ac3e2d6a7efba7c41627bf39b343317fe954f635991b",
+      "preview": "During the third year of the war in Ukraine, reports of something stunning emerged: Ukraine had hidden drones within Russian borders, then set them loose to per"
     },
     {
       "name": "Reuters list-style article",
@@ -337,7 +337,7 @@
       "ok": true,
       "title": "OpenAI to limit weapons information for teens on ChatGPT in violence-prevention push",
       "length": 1647,
-      "seconds": 6.02,
+      "seconds": 6.22,
       "error": "",
       "article_length": 0,
       "required_text_checks": 7,
@@ -352,7 +352,7 @@
       "ok": true,
       "title": "Israel's parliament sworn in as Eisenkot tries to forge a government",
       "length": 4206,
-      "seconds": 16.14,
+      "seconds": 15.83,
       "error": "",
       "article_length": 0,
       "required_text_checks": 2,
@@ -366,13 +366,13 @@
       "url": "https://x.com/ilyasut/status/2094881278621253755?s=20",
       "ok": true,
       "title": "ilyasut",
-      "length": 1024,
-      "seconds": 9.0,
+      "length": 948,
+      "seconds": 13.63,
       "error": "",
       "article_length": 0,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "a1452247c2a367a19dcb0bf5bc40972d5db3c398cb6ade2184ba955769be3a8a",
+      "content_sha256": "c60ae445881e8bae9dbe60f2964acbd0f8740a5814b53bfedd3aec4d6bf71ecf",
       "preview": "【主推文】\nNeoclouds have limited cybersecurity.   Next time agents successfully go rouge, they'll try taking over a neocloud to run more copies.  This is bad.\n\nThus"
     },
     {
@@ -381,13 +381,13 @@
       "url": "https://x.com/mingchikuo/status/2078159616832368941",
       "ok": true,
       "title": "mingchikuo",
-      "length": 8641,
-      "seconds": 6.8,
+      "length": 8565,
+      "seconds": 9.77,
       "error": "",
       "article_length": 1906,
       "required_text_checks": 0,
       "forbidden_text_checks": 0,
-      "content_sha256": "b158c1803e45e54eb889295d56e0eb2b2f3103290dd01a3ecdf33394739d8c00",
+      "content_sha256": "4eec88d108f1858c031c44466db512a06d55d567db9601d35c1dd68711e3ef7c",
       "preview": "【主推文】\nA few quick thoughts on what TSMC said about CoPoS during its Q2 2026 earnings call (screenshot from the transcript). The devil is in the details:\n\n1. The"
     },
     {
@@ -397,7 +397,7 @@
       "ok": true,
       "title": "stripe",
       "length": 4755,
-      "seconds": 7.33,
+      "seconds": 9.9,
       "error": "",
       "article_length": 3851,
       "required_text_checks": 1,
@@ -454,7 +454,7 @@
         "message": "OpenCLI 浏览器扩展 1.0.27 已连接。"
       }
     ],
-    "checked_at": "2026-12-05T17:08:29.609051+00:00"
+    "checked_at": "2026-12-12T14:15:26.280102+00:00"
   },
   "x_login": {
     "checks": [
@@ -474,13 +474,13 @@
         "message": "已验证当前浏览器中的 X 登录会话；此检查不代表全部账号的采集测试已通过。"
       }
     ],
-    "checked_at": "2026-12-05T17:08:33.351306+00:00"
+    "checked_at": "2026-12-12T14:15:30.386957+00:00"
   },
   "ok": true,
   "upstream": {
-    "latest": "2.0.3",
-    "checked_at": "2026-12-05T17:11:24.765056+00:00",
-    "retained_reason": ""
+    "latest": "2.1.0",
+    "checked_at": "2026-12-12T14:22:19.252647+00:00",
+    "retained_reason": "v0.7.8 保持采集接口及适配器组合不变。2.0.3 已通过项目内隔离浏览器全量实测，2.1.0 的内部模块入口与现有适配器组合尚未通过独立实站验收，另行升级。"
   },
   "offline_checks_passed": true
 }

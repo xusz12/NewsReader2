@@ -7,7 +7,7 @@ import pytest
 import report_model
 from report_workspace import Workspace, TOOLS
 from test_report_generation import source, Checkpoints
-from test_oar_codex_native import native_runtime
+from test_oar_codex_native import assert_isolated_tool, native_runtime
 from test_oar_pi_news import pi_runtime
 from test_oar_codex import runtime as codex_transport
 from test_oar_assistant import assert_stopped_processes
@@ -84,12 +84,10 @@ def test_installed_codex_reports_keep_model_tools_and_ephemeral_policy(native_ru
         tools = call.get('tools', [])
         assert not any(tool.get('type', '').startswith('web_search') for tool in tools)
         for tool in tools:
-            if tool.get('type') == 'namespace':
-                assert tool['name'] == 'mcp__newsreader_report'
-                assert {item['name'] for item in tool['tools']} == names
+            if tool.get('type') == 'namespace' and tool['name'] == 'mcp__newsreader_report':
+                assert workspace and {item['name'] for item in tool['tools']} == names
             else:
-                assert tool.get('name') in {'tool_search', 'list_mcp_resources', 'list_mcp_resource_templates',
-                                            'read_mcp_resource', 'request_user_input'}
+                assert_isolated_tool(tool)
         if workspace:
             assert any(tool.get('name') == 'mcp__newsreader_report' for tool in tools)
     assert not list((native_home / 'sessions').rglob('*.jsonl'))

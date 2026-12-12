@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { openNavigation } from './helpers.js';
+import { answerConfirm, openNavigation } from './helpers.js';
 
 const sample = '# 观察方向\n\n**需求**与*价格*，关注 `利率`。\n\n- 第一条\n- 第二条\n\n> 尚需核实\n\n```js\nconst risk = 1;\n```\n\n[来源](https://example.com/research)';
 let idea;
@@ -28,7 +28,7 @@ async function readSaved(request) {
 test.beforeEach(async ({ request }) => {
   await request.post('/__test/reset-reading');
   for (const row of (await (await request.get('/api/ideas?type=standalone&per=100')).json()).items)
-    await request.delete(`/api/standalone-ideas/${row.standalone_id}`);
+    await request.delete(`/api/standalone-ideas/${row.standalone_id}`, {data:{edit_base:row.edit_base}});
   idea = (await (await request.post('/api/standalone-ideas', { data: { title: 'Markdown 研究备忘', note: sample } })).json()).idea;
 });
 
@@ -115,7 +115,7 @@ test('reselecting a refreshed idea loads external edits while preserving unsaved
   await open(page);
   const card = page.locator(`[data-idea-id="${idea.idea_id}"]`);
   const refresh = async (title, note) => {
-    await request.patch(`/api/standalone-ideas/${idea.standalone_id}`, { data: { title, note } });
+    await request.patch(`/api/standalone-ideas/${idea.standalone_id}`, { data: { title, note, edit_base:(await readSaved(request)).edit_base } });
     await page.locator('[data-idea-type="standalone"]').click();
     await expect(card.locator('.news-card-title')).toHaveText(title);
     await card.click();
@@ -133,9 +133,14 @@ test('reselecting a refreshed idea loads external edits while preserving unsaved
     await expect(editor(page)).toHaveText('本地尚未保存的补充');
     await expect(page.locator('#ideaToolbarTime')).toHaveText('保存中…');
   } finally { release(); }
+  await expect(page.locator('#ideaToolbarTime')).toHaveText('本机草稿');
+  await expect(editor(page)).toHaveText('本地尚未保存的补充');
+  expect((await readSaved(request)).note).toBe('另一份正文');
+  await page.getByRole('button', {name:'采用最新内容'}).click();
+  await answerConfirm(page);
   await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
   await expect(page.locator('#ideaTitle')).toHaveValue('其他窗口再次更新');
-  await request.patch(`/api/standalone-ideas/${idea.standalone_id}`, {data:{note:'另一窗口刚修改的正文'}});
+  await request.patch(`/api/standalone-ideas/${idea.standalone_id}`, {data:{note:'另一窗口刚修改的正文',edit_base:(await readSaved(request)).edit_base}});
   await page.locator('#ideaTitle').fill('本地只改标题');
   await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
   await expect(editor(page)).toHaveText('另一窗口刚修改的正文');
@@ -213,7 +218,7 @@ test('Markdown paste, code fences and formatting shortcuts remain editable with 
 
 test('unsafe Markdown and pasted HTML stay inert', async ({ page, request }) => {
   await request.patch(`/api/standalone-ideas/${idea.standalone_id}`, { data: {
-    note: '<script>window.badIdea = true</script>\n\n[bad](javascript:alert(1))\n\n![image](data:image/svg+xml,bad)',
+    edit_base:idea.edit_base, note: '<script>window.badIdea = true</script>\n\n[bad](javascript:alert(1))\n\n![image](data:image/svg+xml,bad)',
   } });
   await open(page);
   await expect(editor(page).locator('script, a[href^="javascript:"], img[src^="data:"]')).toHaveCount(0);

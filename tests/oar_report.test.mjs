@@ -19,7 +19,7 @@ test('reports reject live research, history and invalid output budgets before ru
   const options = codexOptions({...request, runtime: 'codex', web_search: 'disabled',
     codex: {sandbox: 'read-only', model: 'chosen', reasoning_effort: 'ultra'},
     nr_tools: {command: '/usr/bin/python3', args: ['private-report-bridge']}});
-  assert.equal(options.nrEphemeral, true);
+  assert.equal(options.ephemeral, true);
   assert.equal(options.effort, 'ultra');
   assert.equal(options.mcpServers[0].name, 'newsreader_report');
   assert.ok(options.launchArgs.includes('project_doc_max_bytes=0'));

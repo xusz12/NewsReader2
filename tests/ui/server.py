@@ -286,14 +286,14 @@ def recommendation_learning_fixture():
             conn.execute("UPDATE recommendation_rule_versions SET stats_json=json_remove(stats_json,'$.rebuilt') WHERE status='draft'")
         elif action == 'seed':
             slot = recommendation_learning.slot_at(datetime.now(recommendation_learning.TZ), 2)
-            stamp = (slot - timedelta(days=1)).isoformat(' ',timespec='seconds')
+            stamp = (slot - timedelta(days=10)).isoformat(' ',timespec='seconds')
             for i in range(68):
                 key = f'learning-fixture-{i}'
                 title = hashlib.sha256(key.encode()).hexdigest()[:20]
                 conn.execute("""INSERT INTO items(id,source_file,item_order,published_at,date,title,url,created_at,updated_at)
                     VALUES (?,'fixture',0,?,?,?,?,?,?)""", (key,stamp,stamp[:10],title,'https://example.com/'+key,stamp,stamp))
-                conn.execute("""INSERT INTO item_state(item_id,read_at,read_source,important_at,updated_at)
-                    VALUES (?,?,?,?,?)""", (key,stamp,'action' if i<16 else 'feed_scroll',stamp if i<16 else None,stamp))
+                conn.execute("""INSERT INTO item_state(item_id,read_at,read_source,important_at,updated_at,read_surface)
+                    VALUES (?,?,?,?,?,'feed')""", (key,stamp,'action' if i<16 else 'feed_scroll',stamp if i<16 else None,stamp))
         else:
             return {'ok':False},400
     return {'ok':True}
@@ -625,7 +625,9 @@ def fixture_run_report():
 @module.app.post('/__test/reports')
 def fixture_reports():
     body = flask.request.get_json(silent=True) or {}
+    periodic_reports.calendar_data = lambda: {} if body.get("no_calendar") else {"2026":{"closed_ranges":[]}}
     with module.runtime.db.connect() as conn:
+        conn.execute("UPDATE periodic_report_meta SET activated_at='2026-10-01T08:00:00+08:00'")
         conn.execute('DELETE FROM periodic_report_schedule_pauses')
         conn.execute('DELETE FROM periodic_report_deletions')
         conn.execute('DELETE FROM periodic_report_steps')

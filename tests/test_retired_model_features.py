@@ -42,8 +42,13 @@ def test_baseline_historical_rows_survive_each_initialization(tmp_path, monkeypa
         runtime.initialize()
         with closing(sqlite3.connect(path)) as conn:
             for name, expected in before.items():
-                if name in {"item_state", "article_note_metadata"}:
-                    expected = [(*row, None) for row in expected]
+                additions = {"item_state": ("read_source", "read_surface", "first_opened_at", "read_later_joined_at",
+                                             "read_later_completion", "last_withdrawn_at"),
+                             "article_note_metadata": ("origin_item_id",)}.get(name)
+                if additions:
+                    columns = tuple(r[1] for r in conn.execute(f"PRAGMA table_info({name})"))
+                    assert columns[len(expected[0]):] == additions
+                    expected = [(*row, *([None] * len(additions))) for row in expected]
                 assert conn.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall() == expected, name
             indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
             assert RETIRED_INDEXES.issubset(indexes)

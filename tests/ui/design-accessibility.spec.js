@@ -66,6 +66,6 @@ for (const width of [1440, 390]) {
     await page.locator('#ideaTitle').focus();
     await expect(editor).toHaveCSS('outline-style', 'none');
     await expect(editor).toHaveCSS('border-width', '0px');
-    await request.delete(`/api/standalone-ideas/${idea.standalone_id}`);
+    await request.delete(`/api/standalone-ideas/${idea.standalone_id}`, {data:{edit_base:idea.edit_base}});
   });
 }

@@ -765,10 +765,17 @@ class AgentSessions:
                         return jsonify(payload), status
                     question = old_job["question"]
                     quotes = news_chat.stored_quotes(old_job)
+                trimmed = 0
+                if _agent_job_model(session,old_job)["provider"] == "antigravity":
+                    previous = [row for row in _agent_session_message_rows(conn, session["id"])
+                                if row["content"] and (not old_job or row["job_id"] != old_job["id"])]
+                    _, trimmed = news_chat.bounded_agent_prompt(json.loads(session["context_json"]),question,quotes,previous)
                 job = self._agent_insert_job(conn, session, question=question, quotes=quotes, previous=old_job)
                 session = conn.execute("SELECT * FROM agent_sessions WHERE id=?", (session["id"],)).fetchone()
                 response_payload = self._agent_session_response(conn, session, context["context_hash"])
                 response_payload["job"] = _serialize_agent_job(job)
+                if trimmed:
+                    response_payload["trimmed_rounds"] = trimmed
             return jsonify({"ok": True, "job_id": job["id"], "context_available": True, **response_payload}), 202
         except ValueError as exc:
             payload, status = _agent_error_response(str(exc))

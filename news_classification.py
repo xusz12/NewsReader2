@@ -648,7 +648,7 @@ class Service:
                     return attempt
         return None
 
-    def _claim(self):
+    def _claim(self, attempt):
         with closing(self.connect()) as conn:
             database = conn.execute("PRAGMA database_list").fetchone()[2]
             topic_work = self.topic_queue.claim(conn) if self.topic_queue else None
@@ -658,12 +658,19 @@ class Service:
                 job = claim(conn, unread_only=self.unread_only, item_id=topic_work["item"]["id"] if topic_work else None,
                             exclude_topic_running=self.topic_queue is not None)
             recommendation = None
+            reused = False
             if self.recommendation_queue and not milestone_work:
                 item_id = job["item_id"] if job else None
                 if topic_work:
                     item_id = topic_work["item"]["id"]
                 recommendation = self.recommendation_queue.claim(conn, item_id)
-        return database, job, topic_work, milestone_work, recommendation
+                if recommendation:
+                    cached = self.recommendation_queue.reusable(conn, recommendation, attempt.provider, attempt.model)
+                    if cached:
+                        self.recommendation_queue.finish(conn, recommendation, cached, None)
+                        recommendation = None
+                        reused = True
+        return database, job, topic_work, milestone_work, recommendation, reused
 
     def _run(self, attempt, job, topic_work, milestone_work, recommendation):
         options = {"provider": attempt.provider} if attempt.provider != "jev" else {}
@@ -709,13 +716,13 @@ class Service:
                 self.lanes[attempt.provider].release_attempt(attempt)
                 return False
             try:
-                database, job, topic_work, milestone_work, recommendation = self._claim()
+                database, job, topic_work, milestone_work, recommendation, reused = self._claim(attempt)
             except BaseException:
                 self.lanes[attempt.provider].release_attempt(attempt)
                 raise
             if not (job or topic_work or milestone_work or recommendation):
                 self.lanes[attempt.provider].release_attempt(attempt)
-                return False
+                return reused
         result, error = self._dispatch(attempt, provider, revision, allow_backup, job, topic_work, milestone_work, recommendation)
         with closing(self.connect()) as conn:
             if conn.execute("PRAGMA database_list").fetchone()[2] != database:
@@ -773,6 +780,36 @@ class Service:
         if allow_backup and error and error.code in {"http_400", "http_422"}:
             error = ClassificationError(error.code)
         return result, error
+
+    def validation_identity(self):
+        key, model, provider = self.config()
+        return [provider, model] if key else None
+
+    def validation_score(self, title, question, expected):
+        key, model, provider = self.config()
+        if not key or [provider, model] != expected:
+            raise ValueError("route_changed")
+        with self.lock:
+            revision = self.config_revision
+            if self.blocked_config or any(lane.active for lane in self.lanes.values()):
+                raise BlockingIOError("decision_busy")
+            lane = self.lanes[provider]
+            lane.bind((provider, fingerprint(key), model))
+            attempt = lane.reserve(key, model, provider)
+            if not attempt:
+                raise BlockingIOError("decision_busy")
+        result, error = self._dispatch(attempt, provider, revision, False, None, None, None,
+                                       dict(title=title, question=question))
+        answer = (result or {}).get("_recommendation_result")
+        if self.config_revision != revision:
+            raise ValueError("route_changed")
+        if error and (error.rate_limited or error.retryable):
+            failure = BlockingIOError(error.code)
+            failure.retry_after = error.retry_after
+            raise failure
+        if error or not answer or [answer["provider"], answer["model"]] != expected:
+            raise ValueError("validation_failed")
+        return answer["noul"]
 
     def process_configured(self):
         with self.lock:

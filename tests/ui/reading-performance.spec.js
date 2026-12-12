@@ -73,7 +73,7 @@ test('idea search reaches beyond the first page and only loads the editor on dem
     await page.locator(`#ideasCardList [data-idea-id="${unseen.idea_id}"]`).click();
     await expect(page.locator('#ideaEditorMount .ProseMirror')).toContainText(unseen.note);
   } finally {
-    for (const idea of created) await request.delete(`/api/standalone-ideas/${idea.standalone_id}`);
+    for (const idea of created) await request.delete(`/api/standalone-ideas/${idea.standalone_id}`, {data:{edit_base:idea.edit_base}});
   }
 });
 

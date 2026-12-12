@@ -335,7 +335,12 @@ for (const width of [320, 335, 336, 390, 1440]) test(`个人助手引文与选�
     await bar.getByRole('button',{name:'递给个人助手'}).click();
     await expect(page.locator('#personalAssistantQuote')).toContainText('精读要点第 2 条');
     await expect(page.locator('#personalAssistantInput')).toHaveValue('还在写的问题');
-    await page.getByRole('button',{name:'移除引文'}).click();
+    const draft = page.locator('#personalAssistantQuote');
+    await expect(draft.locator('blockquote')).toHaveCount(2);
+    await draft.getByRole('button',{name:'移除引文，第 1 段'}).click();
+    await expect(draft.getByRole('button',{name:'移除引文，第 1 段'})).toBeFocused();
+    await expect(draft).toContainText('精读要点第 2 条');
+    await draft.getByRole('button',{name:'移除引文，第 1 段'}).click();
     await expect(page.locator('#personalAssistantQuote')).toBeHidden();
     await expect(page.locator('#personalAssistantInput')).toHaveValue('还在写的问题');
     await page.locator('#personalAssistantBtn').click();
@@ -416,5 +421,35 @@ test('递引文断线重发复用请求号，换引文新建请求，生成中�
   await send.click();await expect(page.locator('#personalAssistantStatus')).toContainText('已停止');
   const main=(await (await request.get('/api/personal-assistant/threads/main')).json());
   expect(main.messages).toHaveLength(4);
-  expect(main.messages.filter(m=>m.role==='user').map(m=>m.quote.quote_source)).toEqual(['conclusion','original']);
+  expect(main.messages.filter(m=>m.role==='user').map(m=>m.quotes.map(q=>q.quote_source))).toEqual([['conclusion'],['conclusion','original']]);
+  await page.locator('#personalAssistantBtn').click();
+  await selection(page,'#articleBodyContent [lang="en"] > p:nth-child(3)');await page.locator('#quotePersonalBtn').click();
+  await page.locator('#personalAssistantQuote [data-clear-quotes]').click();
+  await expect(page.locator('#personalAssistantQuote')).toBeHidden();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('下一轮草稿');
+});
+
+test('问答材料超限时保留原问题和引文，裁短历史后明确提示', async ({page})=>{
+  await ready(page);
+  await selection(page,'.digest-lead');
+  await page.locator('#quoteAgentBtn').click();
+  const prompt=page.locator('#agentPromptInput');
+  const send=page.locator('#agentSendBtn');
+  await expect(send).toBeEnabled();
+  let attempts=0;
+  await page.route('**/agent/jobs',async route=>{
+    if (++attempts===1) return route.fulfill({status:400,json:{ok:false,error:'agent_input_too_large'}});
+    const response=await route.fetch();
+    return route.fulfill({response,json:{...await response.json(),trimmed_rounds:2}});
+  });
+  await prompt.fill('保留我的完整提问和引用🙂');
+  await send.click();
+  await expect(page.locator('#agentStatus')).toContainText('185,000');
+  await expect(prompt).toHaveValue('保留我的完整提问和引用🙂');
+  await expect(page.locator('#agentQuote')).toContainText('核心结论');
+  await prompt.fill('请核对');
+  await send.click();
+  await expect(page.locator('#toast')).toContainText('已省略较早的 2 轮历史');
+  expect(attempts).toBe(2);
 });

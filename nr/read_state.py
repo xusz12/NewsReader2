@@ -8,6 +8,7 @@ from datetime import datetime
 
 from flask import jsonify, request
 
+import edit_versions
 import news_classification
 import news_recommendations
 import news_collection
@@ -16,17 +17,18 @@ from feed_sources import is_bloomberg_video_url, visible_news_sql
 from nr import database, reading
 
 
-def mark_news_read(conn, encoded_ids, source, *, unread_only=False):
+def mark_news_read(conn, encoded_ids, source, *, unread_only=False, surface=None):
     ts = database.now_ts()
     return conn.execute("""
-        INSERT INTO item_state(item_id, read_at, read_source, updated_at)
-        SELECT id, ?, ?, ? FROM items WHERE id IN (SELECT value FROM json_each(?))
+        INSERT INTO item_state(item_id, read_at, read_source, read_surface, updated_at)
+        SELECT id, ?, ?, ?, ? FROM items WHERE id IN (SELECT value FROM json_each(?))
         ON CONFLICT(item_id) DO UPDATE SET
           read_source=CASE WHEN item_state.read_at IS NULL THEN excluded.read_source ELSE item_state.read_source END,
+          read_surface=CASE WHEN item_state.read_at IS NULL THEN excluded.read_surface ELSE item_state.read_surface END,
           read_at=COALESCE(item_state.read_at, excluded.read_at),
           updated_at=excluded.updated_at
         WHERE NOT ? OR item_state.read_at IS NULL
-    """, (ts, source, ts, encoded_ids, unread_only)).rowcount
+    """, (ts, source, surface, ts, encoded_ids, unread_only)).rowcount
 
 
 def bulk_read_scope(body, *, later, collection):
@@ -81,7 +83,8 @@ def finish_read_later(conn, scope, args):
             SELECT 1 FROM news_version_snapshots v WHERE v.item_id=items.id)) {scope}""", args).fetchone()
     if count:
         ts = database.now_ts()
-        conn.execute("""UPDATE item_state SET read_later_at=NULL,read_later_done_at=?,updated_at=?
+        conn.execute("""UPDATE item_state SET read_later_joined_at=COALESCE(read_later_joined_at,read_later_at),
+            read_later_at=NULL,read_later_done_at=?,read_later_completion='bulk',updated_at=?
             WHERE item_id IN (SELECT value FROM json_each(?))""", (ts, ts, ids))
         for table in ("detail_jobs", "ai_jobs"):
             conn.execute(f"""UPDATE {table} SET status='canceled',updated_at=? WHERE status='pending'
@@ -182,6 +185,14 @@ def register(app, db, enqueue_detail_job):
 
         conn = db.connect()
         try:
+            if body.get("opened_by_user") is True:
+                conn.execute("BEGIN IMMEDIATE")
+                edit_versions.check_library(conn, body.get("library"))
+                if not conn.execute("SELECT 1 FROM items WHERE id=? AND url=? AND TRIM(title)=?", (item_id, url, title)).fetchone():
+                    return jsonify(ok=False, error="item_changed"), 409
+                conn.execute("""INSERT INTO item_state(item_id,first_opened_at,updated_at) VALUES(?,?,?)
+                    ON CONFLICT(item_id) DO UPDATE SET first_opened_at=excluded.first_opened_at,updated_at=excluded.updated_at
+                    WHERE item_state.first_opened_at IS NULL""", (item_id, ts, ts))
             conn.execute(
                 """
             INSERT INTO reading_checkpoints(scope, item_id, url, title, updated_at)
@@ -225,7 +236,7 @@ def register(app, db, enqueue_detail_job):
             if not item_row:
                 return jsonify({"ok": False, "error": "item_not_found"}), 404
             old_state = conn.execute(
-                "SELECT read_at, important_at, read_later_at, read_later_done_at, favorite_at FROM item_state WHERE item_id=?",
+                "SELECT * FROM item_state WHERE item_id=?",
                 (item_id,),
             ).fetchone()
             if (body.get("read_later") is True and news_versions.archived(conn, item_id)
@@ -242,22 +253,37 @@ def register(app, db, enqueue_detail_job):
             if any(body.get(flag) is True for flag in ("important", "read_later", "favorite")):
                 read_at = read_at or ts
             if "important" in body:
-                important_at = ts if body["important"] else None
+                important_at = (important_at or ts) if body["important"] else None
             if "read_later" in body:
-                read_later_at = ts if body["read_later"] else None
-                read_later_done_at = ts if not body["read_later"] and body.get("read_later_done") else None
+                read_later_at = (read_later_at or ts) if body["read_later"] else None
+                read_later_done_at = (read_later_done_at or ts) if not body["read_later"] and body.get("read_later_done") else None
                 job = conn.execute("SELECT status FROM news_item_detail_jobs WHERE item_id=?", (item_id,)).fetchone()
                 # A cancel racing with the worker's claim cannot remove running work.
                 if not body["read_later"] and not body.get("read_later_done") and old_state and old_state["read_later_at"] and job and job["status"] == "running":
                     read_later_at = (old_state["read_later_at"] if old_state else None) or ts
                 job_states["detail_ready"] = conn.execute("SELECT 1 FROM news_item_details WHERE item_id=?", (item_id,)).fetchone() is not None
             if "favorite" in body:
-                favorite_at = ts if body["favorite"] else None
+                favorite_at = (favorite_at or ts) if body["favorite"] else None
+            joined = (old_state["read_later_joined_at"] or old_state["read_later_at"]) if old_state else None
+            completion = old_state["read_later_completion"] if old_state else None
+            withdrawn = old_state["last_withdrawn_at"] if old_state else None
+            if old_state and ((old_state["important_at"] and not important_at) or
+                              (old_state["favorite_at"] and not favorite_at) or
+                              ((old_state["read_later_at"] or old_state["read_later_done_at"]) and
+                               not (read_later_at or read_later_done_at))):
+                withdrawn = ts
+            if "read_later" in body:
+                if read_later_at and not (old_state and old_state["read_later_at"]):
+                    joined = ts
+                if not (read_later_at or read_later_done_at):
+                    joined = None
+                completion = (completion or "single") if read_later_done_at else None
             with conn:
                 conn.execute(
                     """
-                INSERT INTO item_state(item_id, read_at, read_source, important_at, read_later_at, read_later_done_at, favorite_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO item_state(item_id, read_at, read_source, important_at, read_later_at, read_later_done_at,
+                    favorite_at, updated_at, read_later_joined_at, read_later_completion, last_withdrawn_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(item_id) DO UPDATE SET
                   read_source=CASE WHEN item_state.read_at IS NULL THEN excluded.read_source ELSE item_state.read_source END,
                   read_at=COALESCE(item_state.read_at,excluded.read_at),
@@ -265,9 +291,12 @@ def register(app, db, enqueue_detail_job):
                   read_later_at=excluded.read_later_at,
                   read_later_done_at=excluded.read_later_done_at,
                   favorite_at=excluded.favorite_at,
+                  read_later_joined_at=excluded.read_later_joined_at,
+                  read_later_completion=excluded.read_later_completion,
+                  last_withdrawn_at=excluded.last_withdrawn_at,
                   updated_at=excluded.updated_at
                 """,
-                    (item_id, read_at, 'action' if read_at else None, important_at, read_later_at, read_later_done_at, favorite_at, ts),
+                    (item_id, read_at, 'action' if read_at else None, important_at, read_later_at, read_later_done_at, favorite_at, ts, joined, completion, withdrawn),
                 )
                 if "read_later" in body:
                     if item_row["url"]:
@@ -322,7 +351,7 @@ def register(app, db, enqueue_detail_job):
         try:
             with conn:
                 result = conn.execute(
-                    "UPDATE item_state SET favorite_at=NULL, updated_at=? WHERE favorite_at IS NOT NULL",
+                    "UPDATE item_state SET favorite_at=NULL, last_withdrawn_at=?1, updated_at=?1 WHERE favorite_at IS NOT NULL",
                     (database.now_ts(),),
                 )
             return jsonify({"ok": True, "updated": result.rowcount})
@@ -332,7 +361,10 @@ def register(app, db, enqueue_detail_job):
     @app.post("/api/news/mark-read-by-ids")
     def api_mark_read_by_ids():
         body = request.get_json(silent=True) or {}
-        if not isinstance(body, dict) or body.get("source", "unknown") not in ("feed_scroll", "topic_view", "report_read", "unknown"):
+        if not isinstance(body, dict) or body.get("source", "unknown") not in ("feed_scroll", "feed_end", "topic_view", "report_read", "unknown"):
+            return jsonify(ok=False, error="invalid_read_source"), 400
+        surface = body.get("surface")
+        if surface is not None and (surface not in ("feed", "recommended", "search") or body.get("source") not in ("feed_scroll", "feed_end")):
             return jsonify(ok=False, error="invalid_read_source"), 400
         raw_item_ids = body.get("item_ids")
         if not isinstance(raw_item_ids, list):
@@ -345,7 +377,9 @@ def register(app, db, enqueue_detail_job):
         conn = db.connect()
         try:
             with conn:
-                marked = mark_news_read(conn, json.dumps(item_ids), body.get("source", "unknown"))
+                if "library" in body:
+                    edit_versions.check_library(conn, body["library"])
+                marked = mark_news_read(conn, json.dumps(item_ids), body.get("source", "unknown"), surface=surface)
         finally:
             conn.close()
         return jsonify({"ok": True, "marked": marked})
