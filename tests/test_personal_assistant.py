@@ -665,7 +665,7 @@ def test_rebuild_history_budget_includes_quotes_and_search_can_page_long_origina
         assert len(data) <= 24000
         return json.loads(data)
     history = history_json(prompts[2])
-    assert any(m.get("quote", {}).get("quote_text", "").startswith("新引文") for m in history)
+    assert any(q["quote_text"].startswith("新引文") for m in history for q in m.get("quotes", []))
     assert all("最早问题" != m["content"] for m in history)
     last, = history_json(prompts[3])
     assert last["truncated"] and len(last["content"]) > 23000
@@ -719,3 +719,52 @@ def test_upgrade_selects_latest_user_statement_and_paginates_old_notifications(s
             send(service, "不能发往旧讨论", thread="old")
         with service.connect() as conn:
             assert before == [tuple(row) for row in conn.execute("SELECT * FROM messages ORDER BY id")]
+
+
+def test_ordered_quotes_migration_rollback_search_and_retry(service, monkeypatch):
+    from personal_assistant_tools import history
+    first = {"item_id":"n1","title":"共同材料","url":"","quote_source":"original","quote_text":"第一段原话","quote_paragraph":1}
+    second = first | {"title":"共同材料乙","quote_text":"只有第二段出现的词","quote_paragraph":2}
+    service.runner = lambda **kwargs: "已完成"
+    thread = send(service, quote=first)
+    old = wait_done(service, thread)["messages"][0]
+    with service.connect() as conn:
+        conn.execute("DROP TABLE message_quote_items")
+    service = Service(service.root, service.db_path, service.settings)
+    assert service.snapshot(thread)["messages"][0]["quotes"] == [first]
+    service = Service(service.root, service.db_path, service.settings)
+    prompts = []
+    service.runner = lambda **kwargs: prompts.append(kwargs["build_prompt"](False)) or ""
+    key = str(uuid.uuid4())
+    service.send(thread, "对照两段", key, quotes=[first, second])
+    records = wait_done(service, thread)["messages"]
+    source = records[-2]
+    assert source["quote"] == first and source["quotes"] == [first,second] and records[-1]["quotes"] == []
+    assert service.send(thread, "对照两段", key, quotes=[first,second])["messages"] == records
+    with pytest.raises(ValueError):
+        service.send(thread, "对照两段", key, quotes=[first, second | {"title":"更改"}])
+    assert first["quote_text"] in prompts[-1] and second["quote_text"] in prompts[-1]
+    unfinished = first | {"item_id":"message:" + str(records[-1]["id"]), "quote_paragraph":None, "quote_source":"assistant_message"}
+    with pytest.raises(ValueError, match="原对话消息不可引用"):
+        service.send(thread,"引用失败气泡",str(uuid.uuid4()),quotes=[first,unfinished])
+    service.runner = lambda **kwargs: prompts.append(kwargs["build_prompt"](True)) or "核对完毕"
+    service.send(thread,None,str(uuid.uuid4()),retry_job=key)
+    retried = wait_done(service, thread)
+    assert retried["messages"][-2] == source | {"job_id":retried["job"]["id"]}
+    assert second["quote_text"] in prompts[-1]
+    with service.connect() as conn:
+        assert [row[0] for row in conn.execute("""SELECT m.id FROM messages m LEFT JOIN message_quotes q
+            ON q.message_id=m.id ORDER BY m.id""")] == [m["id"] for m in records]
+        assert conn.execute("SELECT count(*) FROM message_quote_items WHERE message_id=?", (old["id"],)).fetchone()[0] == 1
+    for term, expected in (("共同材料",{old["id"],source["id"]}), ("只有第二段",{source["id"]})):
+        result = history(service.state_db, term)
+        rows = [dict(zip(result["columns"], row)) for row in result["rows"]]
+        assert {r["id"] for r in rows} == expected and len(rows) == len(expected)
+        assert next(r for r in rows if r["id"] == source["id"])["quotes"][1]["quote_text"] == second["quote_text"]
+    invalid_source = first | {"item_id":"message:" + str(old["id"]), "url":"","quote_paragraph":None,"quote_source":"assistant_message"}
+    for invalid in (None, [first,None], [first]*11, [first,invalid_source]):
+        with pytest.raises(ValueError):
+            service.send(thread,"无效",str(uuid.uuid4()),quotes=invalid)
+    monkeypatch.setattr(runtime, "MAX_BYTES", len(json.dumps(first, ensure_ascii=False).encode()) + 20)
+    with pytest.raises(ValueError):
+        service.send(thread,"超过合计字节数",str(uuid.uuid4()),quotes=[first,second])

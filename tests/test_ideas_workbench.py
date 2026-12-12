@@ -136,3 +136,47 @@ def test_linked_preview_uses_last_entry_without_splitting_legacy_text(fixture):
     idea = client.get("/api/ideas?type=article").json["items"][0]
     assert idea["note_count"] == 1
     assert idea["latest_note_preview"].startswith("历史笔记")
+
+
+def test_tags_round_trip_retries_and_keyword_cursor(fixture):
+    app, client, article, *_ = fixture
+    url = "/api/standalone-ideas"
+    assert client.post(url, json={"tags": ["政策"]}).status_code == 400
+    request = {"title": "存量", "tags": ["  Réserve ", "政策", "réserve"], "request_id": str(uuid.uuid4())}
+    created = client.post(url, json=request).json
+    idea = created["idea"]
+    assert idea["tags"] == ["Réserve", "政策"] and set(created["available_tags"]) == set(idea["tags"])
+    path = f"{url}/{idea['standalone_id']}"
+    with app.runtime.db.connect() as conn:
+        assert tuple(conn.execute("SELECT nr_lower(NULL), nr_lower('RÉSERVE'), nr_lower(42)").fetchone()) == (None, "réserve", "42")
+        conn.executescript("""CREATE TABLE writes(kind);
+            CREATE TRIGGER track_idea AFTER UPDATE ON standalone_ideas BEGIN INSERT INTO writes VALUES('update'); END;
+            CREATE TRIGGER track_tag AFTER INSERT ON standalone_idea_tags BEGIN INSERT INTO writes VALUES('insert'); END;""")
+    assert client.post(url, json=request).json == created
+    assert client.patch(path, json={"tags": ["Réserve", "政策 ", "政策"]}).json == created
+    with app.runtime.db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM writes").fetchone()[0] == 0
+    assert client.patch(path, json={"note":"一条备忘"}).json["idea"]["tags"] == idea["tags"]
+    for tags in ("政策", None, [None], [" "], ["z"*31], ["甲,乙"], ["甲，乙"], ["甲\n乙"], ["甲"]*21):
+        response = client.patch(path, json={"title":"不应保存", "tags":tags})
+        assert response.status_code == 400 and response.json["error"] == "invalid_idea_tags"
+        assert client.post(url, json={"title":"无效", "tags":tags}).status_code == 400
+    saved = client.patch(path, json={"tags":["政策", "Réserve"]}).json["idea"]
+    assert saved["title"] == idea["title"] and saved["tags"] == ["政策", "Réserve"]
+    ids = {saved["idea_id"]}
+    for i in range(12):
+        other = client.post(url, json={"note":str(i), "tags":["政策","réserve"]}).json["idea"]
+        ids.add(other["idea_id"])
+    client.post(url, json={"note":"没有关联", "tags":["其他"]})
+    client.post(f"/api/news/{article['id']}/notes", json={"note":"政策 Réserve"})
+    query = {"tag":"RÉSERVE","q":"政策","per":10,"cursor_mode":1}
+    first = client.get("/api/ideas", query_string=query).json
+    assert first["total"] == 13 and len(first["items"]) == 10
+    boundary = first["next_cursor"]
+    second = client.get("/api/ideas", query_string=query | {"cursor_updated_at":boundary["updated_at"], "cursor_id":boundary["idea_id"]}).json
+    assert not second["has_more"] and len(second["items"]) == 3
+    assert {row["idea_id"] for row in first["items"] + second["items"]} == ids
+    assert client.get("/api/ideas", query_string={"q":"ÉSE","type":"standalone"}).json["total"] == 13
+    assert client.get("/api/ideas", query_string={"type":"article","tag":"政策"}).json["items"] == []
+    assert client.patch(path, json={"tags":["临时"]}).json["available_tags"][-1] in ("临时", "其他")
+    assert "临时" not in client.delete(path).json["available_tags"]

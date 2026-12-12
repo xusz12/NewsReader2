@@ -29,17 +29,19 @@ def classification_config(provider=None) -> tuple[str, str, str]:
 def decision_service_status(service):
     with service.lock:
         primary = service.provider
-        backup = decision_protocol.alternate(primary)
         fallback_enabled, error = service.fallback_enabled, service.error
         unavailable = {p: bool(lane.last_error) or lane.cooling() for p, lane in service.lanes.items()}
         throttles = {p: lane.snapshot() for p, lane in service.lanes.items()}
     primary_key = preferences.provider_has_configured_key(primary)
     route, waiting, backup_key = primary, False, False
     if fallback_enabled and (not primary_key or unavailable[primary]):
-        backup_key = preferences.provider_has_configured_key(backup)
-        waiting = not backup_key or unavailable[backup]
-        if not waiting:
-            route = backup
+        waiting = True
+        for backup in decision_protocol.alternates(primary):
+            if preferences.provider_has_configured_key(backup):
+                backup_key = True
+                if not unavailable[backup]:
+                    route, waiting = backup, False
+                    break
     return {"provider": primary, "preferred_label": model_apis.API_PROVIDERS[primary]["label"],
             "provider_label": model_apis.API_PROVIDERS[route]["label"], "active_provider": None if waiting else route,
             "fallback_enabled": fallback_enabled, "using_backup": route != primary,

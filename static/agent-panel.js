@@ -1,3 +1,4 @@
+import { articleQuotes, articleQuoteCard, messageSelection, quoteToolbar } from "./chat-quotes.js";
 import { AgentModelPicker } from "./agent-model-picker.js?v=0.6.6";
 import { confirmAction } from "./confirm-dialog.js";
 import { dismissOnOutsidePress } from "./outside-dismiss.js?v=report-layout-1";
@@ -14,6 +15,8 @@ import {
   icon,
   bindAgentWindowSize,
   resizeAgentInput,
+  mobileViewport,
+  updateMarkup,
 } from "./ui.js";
 const activeStatuses = ["queued", "pending", "running", "streaming", "stopping"];
 const unfinishedStatuses = ["failed", "stopped", "interrupted"];
@@ -33,6 +36,7 @@ export class AgentPanel {
     this.onArchive = onArchive;
     this.open = storage("newsreader_workbench_agent_collapsed", "true") === "false";
     this.payload = {};
+    this.quotes = [];
     this.drafts = new Map();
     this.draftVersions = new Map();
     this.pendingSends = new Set();
@@ -84,6 +88,25 @@ export class AgentPanel {
       if (document.hidden) this.clearStream();
       else if (this.open && this.active()) this.startStream(this.active().id);
     });
+    this.quoteSelectionButton = $("#agentQuoteSelection");
+    this.quoteSelectionButton.onmousedown = event => event.preventDefault();
+    this.quoteSelectionButton.onblur = () => this.updateQuoteSelection();
+    this.quoteSelectionButton.onclick = () => {
+      if (!this.selectedQuote || !this.quote(this.selectedQuote)) return;
+      getSelection()?.removeAllRanges();
+      this.selectedQuote = null;
+      this.quoteSelectionButton.disabled = true;
+      if (!mobileViewport.matches) input.focus({preventScroll:true});
+    };
+    document.addEventListener("selectionchange", () => this.updateQuoteSelection());
+    $("#agentQuote").onclick = event => {
+      const remove = event.target.closest("[data-remove-quote]");
+      if (remove) this.quotes = this.quotes.filter((_, i) => i !== Number(remove.dataset.removeQuote));
+      else if (event.target.closest("[data-clear-quotes]")) this.quotes = [];
+      else return;
+      this.draftChanged();
+      this.render();
+    };
     $("#agentChatStream").addEventListener("click", (event) => {
       const button = event.target.closest("[data-retry-job]");
       if (button) busy(button, () => this.retry(button.dataset.retryJob));
@@ -167,9 +190,13 @@ export class AgentPanel {
           .reduce((sum, property) => sum + (parseFloat(css[property]) || 0), 0);
       };
       const reserved = Array.from(body.children).reduce((sum, node) => {
+        if (!node.getClientRects().length) return sum;
         const css = getComputedStyle(node);
+        const height = node.classList.contains("chat-draft-quotes")
+          ? Math.min(node.scrollHeight, parseFloat(css.maxHeight) - (parseFloat(css.borderBottomWidth) || 0))
+          : node.clientHeight;
         const content = node.matches(".agent-chat-stream,.agent-input-row") ? 0
-          : Math.max(0, node.clientHeight - (parseFloat(css.paddingTop) || 0) - (parseFloat(css.paddingBottom) || 0));
+          : Math.max(0, height - (parseFloat(css.paddingTop) || 0) - (parseFloat(css.paddingBottom) || 0));
         return sum + spacing(node) + content;
       }, spacing(body));
       // Short landscape/keyboard viewports must also leave room for the
@@ -234,7 +261,7 @@ export class AgentPanel {
       if (this.item)
         this.drafts.set(this.item.id, {
           prompt: $("#agentPromptInput").value,
-          quote: this.quoteText || "",
+          quotes: this.quotes,
         });
       this.clearStream();
       this.sequence++;
@@ -244,7 +271,7 @@ export class AgentPanel {
       this.preparing = null;
       const draft = this.drafts.get(item?.id) || {};
       $("#agentPromptInput").value = draft.prompt || "";
-      this.quoteText = draft.quote || "";
+      this.quotes = draft.quotes || [];
     }
     if (payload && (!this.pinnedSessionId || payload.session?.id === this.pinnedSessionId)) this.applySnapshot(payload);
     this.render();
@@ -380,11 +407,11 @@ export class AgentPanel {
             ? ({ succeeded: "本轮已完成", failed: "本轮未完成 · 可重试", stopped: "已停止", interrupted: "任务已中断 · 可重试" })[latest?.status] || (titleOnly ? "就绪 · 仅引用新闻标题" : "就绪 · 围绕本文研究")
             : "新闻资料尚不可用"));
     $("#agentRuntimeBadge").title = $("#agentRuntimeBadge").textContent;
-    $("#agentQuote").hidden = !this.quoteText;
-    $("#agentQuote").textContent = this.quoteText
-      ? `引用：${this.quoteText}`
-      : "";
+    const quoteHost = $("#agentQuote");
+    quoteHost.hidden = !this.quotes.length;
+    updateMarkup(quoteHost, quoteToolbar(this.quotes.length) + this.quotes.map((quote, i) => articleQuoteCard(quote, i)).join(""));
     this.renderMessages(active, available, titleOnly);
+    this.updateQuoteSelection();
     document.dispatchEvent(new Event("agent:rendered"));
   }
   displayStatus(text) {
@@ -428,11 +455,15 @@ export class AgentPanel {
       nodes.delete(id);
       if (node !== next) stream.insertBefore(node, next);
       next = node.nextElementSibling;
-      const fields = [text, message.quote_text, error, failed && !!active, job?.id];
+      const quotes = articleQuotes(message);
+      const selectable = Number.isInteger(message.id) && ["user","assistant"].includes(message.role) && !!message.content && ["complete", "succeeded"].includes(message.status)
+        && !failed && !activeStatuses.includes(state);
+      const fields = [text, JSON.stringify(quotes), selectable, error, failed && !!active, job?.id];
       if (node.renderedFields?.every((value, index) => value === fields[index])) continue;
-      const quote = message.quote_text ? `<blockquote class="agent-message-quote"><span class="agent-quote-label">引用文本</span>${e(message.quote_text)}</blockquote>` : "";
+      const quote = quotes.map(q => articleQuoteCard(q)).join("");
+      const source = selectable ? ` data-agent-quote-source="${message.role}_message"` : "";
       const retry = failed && job ? `<button class="btn-secondary" type="button" data-retry-job="${e(job.id)}" ${active ? "disabled" : ""}>重试</button>` : "";
-      node.innerHTML = `<div class="agent-bubble">${quote}${markdown(text)}</div>${error ? `<div class="agent-error">${e(error)}${retry}</div>` : ""}`;
+      node.innerHTML = `<div class="agent-bubble"${source}>${quote}${markdown(text)}</div>${error ? `<div class="agent-error">${e(error)}${retry}</div>` : ""}`;
       node.renderedFields = fields;
     }
     for (const node of nodes.values()) node.remove();
@@ -527,12 +558,12 @@ export class AgentPanel {
     if (!question) return;
     const id = this.item.id,
       sequence = this.sequence,
-      quote = this.quoteText || "",
+      quotes = this.quotes,
       draftVersion = this.draftVersions.get(id) || 0;
     this.pendingSends.add(id);
     this.archives.delete(id);
     $("#agentPromptInput").value = "";
-    this.quoteText = "";
+    this.quotes = [];
     this.drafts.delete(id);
     this.message = "正在创建研究任务…";
     this.render();
@@ -551,8 +582,7 @@ export class AgentPanel {
         body: {
           session_id: session.id,
           question,
-          quote_text: quote,
-          quote_source: quote ? "selection" : "",
+          quotes,
         },
       });
       if (sequence !== this.sequence) return;
@@ -562,10 +592,10 @@ export class AgentPanel {
     } catch (error) {
       // Restore an unsent question only if the user has not edited its next draft.
       if ((this.draftVersions.get(id) || 0) === draftVersion) {
-        this.drafts.set(id, { prompt, quote });
+        this.drafts.set(id, { prompt, quotes });
         if (this.item?.id === id) {
           $("#agentPromptInput").value = prompt;
-          this.quoteText = quote;
+          this.quotes = quotes;
         }
       }
       if (sequence === this.sequence) this.message = errorText(error);
@@ -578,10 +608,23 @@ export class AgentPanel {
       }
     }
   }
-  quote(text) {
+  updateQuoteSelection() {
+    if (this.conversationVisible && document.activeElement === this.quoteSelectionButton && this.selectedQuote && getSelection()?.isCollapsed) return;
+    const selection = this.conversationVisible && messageSelection($("#agentChatStream"), "data-agent-quote-source", ".agent-message-quote");
+    this.selectedQuote = selection || null;
+    this.quoteSelectionButton.disabled = !this.selectedQuote;
+  }
+  quote({text, source, paragraph, message_id}) {
+    if (this.quotes.some(q => q.text === text && q.source === source && (q.paragraph ?? null) === (paragraph ?? null) && q.message_id === message_id))
+      return toast("已引用此段");
+    if (this.quotes.length >= 10) return toast("每轮最多可附 10 条引文");
+    if ([...text].length > 4000 || this.quotes.reduce((size, q) => size + [...q.text].length, [...text].length) > 12000)
+      return toast("每段引用最多 4000 字符，每轮合计最多 12000 字符");
     this.draftChanged();
-    this.quoteText = text;
-    return this.expand();
+    this.quotes = [...this.quotes, {text, source, paragraph, message_id}];
+    if (this.conversationVisible) this.render();
+    else void this.expand();
+    return true;
   }
   async newSession() {
     if (!this.item || this.active() || this.archiving) return;
@@ -598,7 +641,7 @@ export class AgentPanel {
     this.pinnedSessionId = "";
     this.archives.delete(id);
     this.applySnapshot(data.agent || data);
-    this.quoteText = "";
+    this.quotes = [];
     this.message = "新会话已准备好，使用设置中的默认模型";
     this.render();
   }
@@ -645,8 +688,8 @@ export class AgentPanel {
       .map((x) => ({
         role: x.role,
         content: x.content,
-        ...(x.role === "user" && x.quote_text?.trim()
-          ? { quote_text: x.quote_text }
+        ...(x.role === "user" && articleQuotes(x).length
+          ? { quotes: articleQuotes(x) }
           : {}),
       }));
     const state = { sessionId: this.payload.session?.id || "", pending: true,

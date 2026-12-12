@@ -5,10 +5,12 @@ import json
 from copy import deepcopy
 from pathlib import Path
 from model_apis import normalize_api_models, normalize_translation
+import decision_protocol
 import report_schedule
 import collection_schedule
 import pi_models
 import dsh_models
+import antigravity_models
 
 
 PROJECT_DB_PATH = Path(__file__).resolve().parent / "news_index.sqlite3"
@@ -47,9 +49,12 @@ def feature_model_config(settings: dict, feature: str = "chat") -> dict:
     agent = settings.get("agent", {})
     legacy = {"runtime": agent.get("runtime", "pi"), "codex": agent.get("codex", {}),
               "dsh": agent.get("dsh", {}), "pi": settings.get("llm", {}).get("pi_chat", {})}
+    legacy["antigravity"] = antigravity_models.normalize_config(agent.get("antigravity", {}))
+    if feature in REPORT_MODEL_FEATURES.values() and legacy["runtime"] == "antigravity":
+        legacy["runtime"] = "pi"
     features = settings.get("feature_models", {})
     fallback = features.get("reports", legacy) if feature in REPORT_MODEL_FEATURES.values() else legacy
-    return deepcopy(features.get(feature, fallback) if feature != "chat" else legacy)
+    return deepcopy(legacy if feature == "chat" else features.get(feature, fallback))
 
 
 def normalize_feature_models(value: object, settings: dict) -> dict:
@@ -72,7 +77,10 @@ def normalize_feature_models(value: object, settings: dict) -> dict:
         if feature == "reports_periodic" and feature not in settings.get("feature_models", {}):
             previous = deepcopy(result["reports"])
         selected = value.get(feature, previous)
-        if not isinstance(selected, dict) or selected.get("runtime", previous["runtime"]) not in ("pi", "codex", "dsh"):
+        if not isinstance(selected, dict):
+            raise ValueError("invalid_feature_models")
+        runtime = selected.get("runtime", previous["runtime"])
+        if runtime not in ("pi", "codex", "dsh", "antigravity"):
             raise ValueError("invalid_feature_models")
         pi = selected.get("pi", previous["pi"])
         if not isinstance(pi, dict):
@@ -87,8 +95,9 @@ def normalize_feature_models(value: object, settings: dict) -> dict:
         except ValueError as exc:
             raise ValueError("invalid_feature_models") from exc
         dsh = dsh_models.normalize_config(selected.get("dsh", previous.get("dsh", {})))
-        result[feature] = {"runtime": selected.get("runtime", previous["runtime"]),
+        result[feature] = {"runtime": runtime,
                            "codex": normalize_config(selected.get("codex", previous["codex"])), "pi": normalized_pi, "dsh": dsh}
+        result[feature]["antigravity"] = antigravity_models.normalize_config(selected.get("antigravity", previous.get("antigravity", {})))
     return result
 
 
@@ -109,7 +118,7 @@ def normalize_classification(value: object, *, defaults: dict | None = None, leg
         result.update({key: legacy[key] for key in ("concurrency", "unread_only") if key in legacy})
     result.update({key: value[key] for key in result if key in value})
     result["concurrency"] = classification_concurrency(result["concurrency"])
-    if result["provider"] not in ("jev", "openai-decisions"):
+    if result["provider"] not in decision_protocol.PROVIDERS:
         raise ValueError("invalid_classification_provider")
     for key in ("enabled", "unread_only", "fallback_enabled"):
         if type(result[key]) is not bool:
@@ -151,6 +160,7 @@ DEFAULT_APP_SETTINGS = {
     "agent": {
         "session_ttl_hours": 72,
         "dsh": {"provider": "", "model": ""},
+        "antigravity": {"provider": "antigravity", "model": ""},
         "runtime": "pi",
         "codex": {"model": "", "sandbox": "read-only"},
     },
@@ -259,10 +269,14 @@ def load_app_settings() -> dict:
     agent = payload.get("agent") if isinstance(payload, dict) else None
     if isinstance(agent, dict):
         from codex_client import saved_preferences
-        if agent.get("runtime") in ("pi", "codex", "dsh"):
+        if agent.get("runtime") in ("pi", "codex", "dsh", "antigravity"):
             base["agent"]["runtime"] = agent["runtime"]
         try:
             base["agent"]["dsh"] = dsh_models.normalize_config(agent.get("dsh", {}))
+        except ValueError:
+            pass
+        try:
+            base["agent"]["antigravity"] = antigravity_models.normalize_config(agent.get("antigravity", {}))
         except ValueError:
             pass
         if isinstance(agent.get("codex"), dict):

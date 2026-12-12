@@ -30,7 +30,7 @@ def create_app(db=None):
     def index():
         return send_from_directory(db.static_dir, "index.html")
 
-    runtime.assistant = personal_assistant.register(app, lambda: db.path, load_app_settings)
+    runtime.assistant = personal_assistant.register(app, lambda: db.path, load_app_settings, idea_loader=ideas.load_idea_rows)
     runtime.push.assistant_path = runtime.assistant.state_db
     browser_push.register(app, runtime.push)
     reading.register(app, db)

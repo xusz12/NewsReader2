@@ -32,7 +32,7 @@ class Scenario:
         self.at = rules.local_input("2026-11-27 08:00")
         service.scheduler.clock = lambda: self.at
 
-    def book(self, *items):
+    def book(self, *items, quotes=None):
         keys = []
         def runner(**args):
             server = self.tools(args["job_id"])
@@ -41,7 +41,7 @@ class Scenario:
             assert len(server.call("reminder_list", {})["reminders"]) >= len(items)
             return "已按约定建立提醒。"
         self.service.runner = runner
-        thread = send(self.service, "请跟进会议并提醒我准备。", quote=QUOTE)
+        thread = self.service.send("main", "请跟进会议并提醒我准备。", str(uuid.uuid4()), quotes=quotes or [QUOTE])["thread"]["id"]
         assert wait_done(self.service, thread)["job"]["status"] == "done"
         return keys
 
@@ -157,6 +157,7 @@ def test_reminder_detail_pages_actual_deliveries_and_resolves_original_quote(sce
         scenario.tick(f"2026-12-{day:02} 09:02")
     with s.connect() as conn:
         source_id = scenario.reminder(key)["source_message_id"]
+        conn.execute("UPDATE message_quote_items SET item_id='old-id',url='https://example.com/news' WHERE message_id=? AND seq=0", (source_id,))
         conn.execute("UPDATE message_quotes SET item_id='old-id',url='https://example.com/news' WHERE message_id=?", (source_id,))
         conn.execute("UPDATE reminders SET state_note='今天的核查进展' WHERE id=?", (key,))
     with sqlite3.connect(s.db_path()) as conn:
@@ -469,7 +470,8 @@ def test_pause_resume_and_one_time_override(scenario):
     assert not row["snooze_until"] and rules.display(row["next_run_at"]) == "2026-12-02 09:00"
 
 
-def test_power_loss_recovers_queued_quote_and_only_one_retry(scenario, tmp_path):
+@pytest.mark.parametrize("layout", ["current", "rollback", "stored_column"])
+def test_power_loss_recovers_queued_quote_and_only_one_retry(scenario, tmp_path, layout):
     s = scenario.service
     key, = scenario.book(once(mode="agent"))
     scenario.at = rules.local_input("2026-11-27 09:00")
@@ -481,11 +483,30 @@ def test_power_loss_recovers_queued_quote_and_only_one_retry(scenario, tmp_path)
         conn.execute("""INSERT INTO reminder_staged_ops(job_id,op,reminder_id,base_revision,payload_json)
             VALUES(?,'update',?,?,?)""", (first["job_id"],key,first["captured_revision"],json.dumps(legacy_snooze)))
     request = str(uuid.uuid4())
-    s.send("main","断电时已发送的问题",request,quote=QUOTE)
+    quotes = [QUOTE, QUOTE | {"quote_text":"第二段会议原话"}]
+    queued = s.send("main","断电时已发送的问题",request,quotes=quotes)["queued_chat"]
+    assert queued["quotes"] == quotes and queued["quote"] == QUOTE
+    with pytest.raises(ValueError):
+        s.send("main","断电时已发送的问题",request,quotes=[QUOTE])
     backup = tmp_path/"restored"
     backup.mkdir()
     with s.connect() as conn, sqlite3.connect(backup/"assistant.sqlite3") as copy:
         conn.backup(copy)
+        stored = copy.execute("SELECT quote_json,quotes_json FROM queued_chat").fetchone()
+        assert json.loads(stored[0]) == QUOTE and json.loads(stored[1]) == quotes
+        if layout == "rollback":
+            request_id, thread_id, text, quote_json, selection_json, epoch, created_at = copy.execute(
+                "SELECT request_id,thread_id,text,quote_json,selection_json,epoch,created_at FROM queued_chat").fetchone()
+            selection = json.loads(selection_json)
+            selection.pop("quotes")
+            copy.execute("DELETE FROM queued_chat")
+            copy.execute("INSERT INTO queued_chat VALUES(1,?,?,?,?,?,?,?)",
+                         (request_id,thread_id,text,quote_json,json.dumps(selection),epoch,created_at))
+            assert copy.execute("SELECT quotes_json FROM queued_chat").fetchone() == (None,)
+        elif layout == "stored_column":
+            copy.execute("ALTER TABLE queued_chat DROP COLUMN quotes_json")
+            copy.execute("ALTER TABLE queued_chat ADD COLUMN quotes_json TEXT")
+            copy.execute("UPDATE queued_chat SET selection_json=json_remove(selection_json,'$.quotes'),quotes_json=?", (stored[1],))
         index, = conn.execute("SELECT sql FROM sqlite_master WHERE name='one_active_turn'").fetchone()
         assert "UNIQUE INDEX one_active_turn ON jobs((1)) WHERE status IN ('queued','running')" in index
         assert conn.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running')").fetchone()[0] == 1
@@ -494,7 +515,8 @@ def test_power_loss_recovers_queued_quote_and_only_one_retry(scenario, tmp_path)
     snap = restarted.snapshot("main")
     assert snap["queued_chat"] is None and snap["job"]["error"] == "assistant_restarted"
     assert [(m["role"],m["status"]) for m in snap["messages"][-2:]] == [("user","done"),("assistant","failed")]
-    assert snap["messages"][-2]["quote"] == QUOTE and snap["messages"][-2]["content"] == "断电时已发送的问题"
+    assert snap["messages"][-2]["quote"] == QUOTE and snap["messages"][-2]["quotes"] == ([QUOTE] if layout == "rollback" else quotes)
+    assert snap["messages"][-2]["content"] == "断电时已发送的问题"
     assert not any(m.get("reminder") for m in snap["messages"])
     scenario.at += timedelta(minutes=1)
     with restarted.connect() as conn:
@@ -758,3 +780,29 @@ def test_clearing_a_postponed_once_restores_its_original_due_slot(scenario):
     assert scenario.reminder(key)["status"] == "completed"
     run, = scenario.rows("SELECT scheduled_for FROM reminder_runs WHERE reminder_id=?", key)
     assert rules.display(run["scheduled_for"]) == "2026-11-27 09:00"
+
+
+def test_reminder_multiple_sources_and_execution_prompt(scenario, monkeypatch):
+    from nr.ideas import load_idea_rows
+    s = scenario.service
+    s.runner = lambda **kwargs: "可继续查询的回复"
+    history = wait_done(s, send(s))["messages"][-1]
+    quotes = [QUOTE | {"item_id":"missing","url":"https://missing.example/article"},
+              QUOTE | {"url":"https://example.com/news"},
+              QUOTE | {"item_id":"message:" + str(history["id"]),"quote_source":"assistant_message",
+                       "quote_paragraph":None,"quote_text":"原始讨论","url":""},
+              QUOTE | {"item_id":"standalone:1","quote_source":"idea","quote_paragraph":None,"quote_text":"旧想法","url":""}]
+    key, = scenario.book(once(mode="agent"), quotes=quotes)
+    prompts = []
+    s.runner = lambda **kwargs: prompts.append(kwargs["build_prompt"](False)) or "已核查"
+    scenario.tick("2026-11-27 09:01")
+    assert all(q["quote_text"] in prompts[0] for q in quotes)
+    with sqlite3.connect(s.db_path()) as conn:
+        news_versions.install_schema(conn)
+    monkeypatch.setenv("NEWS_READER_PERSONAL_ASSISTANT_DIR", str(s.root))
+    app = Flask(__name__)
+    register(app, s.db_path, s.settings, idea_loader=load_idea_rows)
+    data = app.test_client().get("/api/personal-assistant/reminders/" + key).json
+    assert data["source"]["quotes"] == quotes
+    assert [target and target["kind"] for target in data["targets"]] == [None, "news", "message", "idea"]
+    assert data["target"] == data["targets"][1]

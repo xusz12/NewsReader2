@@ -178,7 +178,7 @@ def service_unavailable(error):
         return False
     return error.code in {
         "network_error", "http_408", "http_429", "http_529", "http_401", "http_402",
-        "http_403", "http_404", "insufficient_quota", "unsupported_decision_model",
+        "http_403", "http_404", "authentication_failed", "insufficient_quota", "unsupported_decision_model",
     } or error.code.startswith("http_5")
 
 
@@ -338,11 +338,11 @@ def classify(title: str, key: str, model: str, *, summary="", tracked_topics=Non
                     for topic in tracked_topics}
             return result
     except HTTPError as exc:
-        if provider == "openai-decisions":
+        if provider in decision_protocol.SUPPORTED_MODELS:
             details = model_apis.http_error_details(exc)
             retry_after = details.get("retry_after_seconds", 0)
-            if details["reason"] == "insufficient_quota":
-                raise ClassificationError("insufficient_quota", block_config=True, retry_after=retry_after) from None
+            if details["reason"] == "insufficient_quota" or (exc.code == 400 and details["reason"] == "authentication_failed"):
+                raise ClassificationError(details["reason"], block_config=True, retry_after=retry_after) from None
             raise ClassificationError(f"http_{exc.code}", retryable=exc.code in (408, 429, 500, 502, 503, 504, 529),
                                       block_config=exc.code in (400, 401, 402, 403, 404, 422),
                                       retry_after=retry_after) from None
@@ -631,17 +631,22 @@ class Service:
     def gate(self):
         return self.lanes[self.provider]
 
-    def _reserve_backup(self, preferred, revision):
-        provider = decision_protocol.alternate(preferred)
-        key, model, actual = self.backup_config(provider)
-        if actual != provider:
-            raise ValueError("invalid_classification_provider")
-        with self.lock:
-            if self.config_revision != revision or sum(lane.active for lane in self.lanes.values()) >= self.gate.limit:
-                return None
-            lane = self.lanes[provider]
-            lane.bind((provider, fingerprint(key) if key else None, model))
-            return lane.reserve(key, model, provider)
+    def _reserve_backup(self, preferred, revision, attempted=()):
+        for provider in decision_protocol.alternates(preferred):
+            if provider in attempted:
+                continue
+            key, model, actual = self.backup_config(provider)
+            if actual != provider:
+                raise ValueError("invalid_classification_provider")
+            with self.lock:
+                if self.config_revision != revision or sum(lane.active for lane in self.lanes.values()) >= self.gate.limit:
+                    return None
+                lane = self.lanes[provider]
+                lane.bind((provider, fingerprint(key) if key else None, model))
+                attempt = lane.reserve(key, model, provider)
+                if attempt:
+                    return attempt
+        return None
 
     def _claim(self):
         with closing(self.connect()) as conn:
@@ -728,7 +733,9 @@ class Service:
         return True
 
     def _dispatch(self, attempt, provider, revision, allow_backup, job, topic_work, milestone_work, recommendation):
+        attempted = set()
         while attempt:
+            attempted.add(attempt.provider)
             try:
                 result = self._run(attempt, job, topic_work, milestone_work, recommendation)
                 error = None
@@ -748,11 +755,11 @@ class Service:
                     elif not self.blocked_config:
                         self.error = ""
                 lane.release_attempt(attempt)
-                try_backup = current and allow_backup and attempt.provider == provider and service_unavailable(error)
+                try_backup = current and allow_backup and service_unavailable(error)
             attempt = None
             if try_backup:
                 try:
-                    attempt = self._reserve_backup(provider, revision)
+                    attempt = self._reserve_backup(provider, revision, attempted)
                 except Exception:
                     with self.lock:
                         self.error = "worker_unavailable"

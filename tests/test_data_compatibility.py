@@ -218,3 +218,29 @@ def test_existing_database_and_daily_input_keep_history(tmp_path: Path, monkeypa
     assert client.patch(f"/api/news/{ITEM_ID}/state", json={"favorite": False}).status_code == 200
     app.ensure_db()
     assert client.get(f"/api/news/{ITEM_ID}/detail").get_json()["favorite_at"] is None
+
+
+def test_standalone_tag_upgrade_and_raw_delete_without_foreign_keys(tmp_path):
+    schema = ROOT / "schema.sql"
+    with sqlite3.connect(tmp_path / "old-library.sqlite3") as conn:
+        conn.executescript("""CREATE TABLE standalone_ideas(id INTEGER PRIMARY KEY,note TEXT,created_at TEXT,updated_at TEXT);
+            INSERT INTO standalone_ideas VALUES(42,'旧正文','old','old');
+            CREATE TABLE standalone_idea_tags(idea_id INTEGER NOT NULL,tag TEXT NOT NULL,PRIMARY KEY(idea_id,tag));
+            INSERT INTO standalone_idea_tags VALUES(42,'相同名称');""")
+        apply_schema(conn, schema)
+        conn.execute("INSERT INTO market_tag_definitions VALUES('old','原分类',0,1,'old','old')")
+        legacy = ("https://example.test/old","old","bullish","old","old")
+        conn.execute("INSERT INTO article_market_tags VALUES(?,?,?,?,?)", legacy)
+        assert conn.execute("SELECT sort_order FROM standalone_idea_tags WHERE idea_id=42").fetchone() == (0,)
+        conn.execute("INSERT INTO standalone_ideas(id,note,created_at,updated_at) VALUES(43,'保留','old','old')")
+        conn.execute("INSERT INTO standalone_idea_tags VALUES(43,'相同名称',0)")
+        apply_schema(conn, schema)
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys=OFF")
+        assert conn.execute("PRAGMA foreign_keys").fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM standalone_idea_tags").fetchone() == (2,)
+        assert [r[2] for r in conn.execute("PRAGMA index_info(idx_standalone_idea_tags_tag)")] == ["tag","idea_id"]
+        conn.execute("DELETE FROM standalone_ideas WHERE id=42")
+        assert conn.execute("SELECT * FROM standalone_idea_tags").fetchall() == [(43,"相同名称",0)]
+        assert conn.execute("SELECT display_name FROM market_tag_definitions WHERE key='old'").fetchone() == ("原分类",)
+        assert conn.execute("SELECT * FROM article_market_tags").fetchall() == [legacy]

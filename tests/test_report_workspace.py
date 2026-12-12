@@ -243,7 +243,7 @@ def test_short_ultra_report_keeps_native_workspace_capability(monkeypatch):
     assert len(seen) == 1
 
 
-@pytest.mark.parametrize("runtime", ["pi", "codex"])
+@pytest.mark.parametrize("runtime", ["pi", "codex", "antigravity"])
 def test_native_editor_continues_partial_turn_without_losing_valid_work(workspace, runtime):
     calls = []
     def call(config, prompt):
@@ -251,6 +251,8 @@ def test_native_editor_continues_partial_turn_without_losing_valid_work(workspac
         calls.append(1)
         if len(calls) == 1:
             review_all(w)
+            if runtime == "antigravity":
+                raise RuntimeError("report_output_truncated")
             return "已整理全部新闻，下一步将编写"
         assert "完整报告尚未保存" in prompt and w.status()["reviewed_count"] == 5
         plan = plan_all(w)

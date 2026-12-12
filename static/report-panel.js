@@ -626,7 +626,12 @@ export class ReportPanel {
   }
   invalidModelChoice() {
     const d = this.creation, c = d.modelChoices;
-    return d.modelOverride && (d.catalogs[this.creationCatalogKey()]?.loading || c.runtime !== "codex" && (!c[c.runtime].provider || !c[c.runtime].model));
+    if (!d.modelOverride) return false;
+    const catalog = d.catalogs[this.creationCatalogKey()], selected = c[c.runtime];
+    if (catalog?.loading) return true;
+    if (c.runtime === "antigravity") return !catalog?.options?.some(model => model.value === selected.model &&
+      (!selected.reasoning_effort || model.reasoning_efforts?.includes(selected.reasoning_effort)));
+    return c.runtime !== "codex" && (!selected.provider || !selected.model);
   }
   renderModelChoices() {
     const d = this.creation, host = $("#reportModelChoices");
@@ -634,13 +639,14 @@ export class ReportPanel {
     const focused = host.contains(document.activeElement) ? document.activeElement.id : "";
     const c = d.modelChoices, selected = c[c.runtime], codex = c.runtime === "codex";
     const catalog = d.catalogs[this.creationCatalogKey()] || {}, models = catalog.options || [];
+    const refreshable = c.runtime === "antigravity";
     const modelValue = codex ? selected.model : selected.model ? JSON.stringify([selected.provider,selected.model]) : "";
     const options = models.map(m=>codex ? m : {...m,value:JSON.stringify([m.provider,m.value]),label:`${m.label || m.value} · ${m.provider}`});
-    if (modelValue && !options.some(m=>m.value === modelValue)) options.push({value:modelValue,label:selected.model});
+    if (modelValue && !refreshable && !options.some(m=>m.value === modelValue)) options.push({value:modelValue,label:selected.model});
     const model = models.find(m=>m.value === selected.model && (codex || m.provider === selected.provider));
     const next = document.createElement("div");
-    next.innerHTML = `<div class="form-group-grid">${selectField("Runtime","reportRuntime",c.runtime,runtimeOptions,null)}${selectField("模型","reportModel",modelValue,options,codex?"沿用本机默认":"请选择模型")}${selectField("推理程度","reportEffort",selected.reasoning_effort || "",model?.reasoning_efforts || [],"沿用默认")}</div><p class="muted" role="status" ${catalog.loading || catalog.error?'':'hidden'}>${e(catalog.loading?"正在读取模型目录…":catalog.notice || catalog.error || "")}</p><div class="button-row" ${d.modelOverride || catalog.error?'':'hidden'}><button class="reader-tool-btn" type="button" data-report-catalog-reload ${catalog.error?'':'hidden'}>重试</button><button class="reader-tool-btn" type="button" data-report-model-reset ${d.modelOverride?'':'hidden'}>恢复默认模型</button></div>`;
-    next.querySelector('[name="reportModel"]').disabled = !catalog.options || !!catalog.loading || d.submitting;
+    next.innerHTML = `<div class="form-group-grid">${selectField("Runtime","reportRuntime",c.runtime,runtimeOptions,null)}${selectField("模型","reportModel",modelValue,options,codex?"沿用本机默认":"请选择模型",{preserveUnknown:!refreshable})}${selectField("推理程度","reportEffort",selected.reasoning_effort || "",model?.reasoning_efforts || [],"沿用默认")}</div><p class="muted" role="status" ${catalog.loading || catalog.notice || catalog.error?'':'hidden'}>${e(catalog.loading?"正在读取模型目录…":catalog.notice || catalog.error || "")}</p><div class="button-row" ${d.modelOverride || catalog.error || refreshable?'':'hidden'}><button class="reader-tool-btn" type="button" data-report-catalog-reload ${catalog.error || refreshable?'':'hidden'} ${catalog.loading?'disabled':''}>${refreshable ? '刷新模型目录' : '重试'}</button><button class="reader-tool-btn" type="button" data-report-model-reset ${d.modelOverride?'':'hidden'}>恢复默认模型</button></div>`;
+    next.querySelector('[name="reportModel"]').disabled = !catalog.options || (refreshable && !models.length) || !!catalog.loading || d.submitting;
     next.querySelector('[name="reportEffort"]').disabled = !!catalog.loading || d.submitting || !model?.reasoning_efforts?.length;
     next.querySelector('[name="reportRuntime"]').disabled = d.submitting;
     // Keep Picker triggers stable while directory requests finish. A late
@@ -667,7 +673,7 @@ export class ReportPanel {
     const state = d.catalogs[key] = {loading:true,options:d.catalogs[key]?.options || []};
     this.renderModelChoices(); this.renderCreationModel();
     try {
-      const data = await api("/api/reports/model-options",{method:"POST",body:{runtime:d.modelChoices.runtime,kind:d.kind,...(reload && d.modelChoices.runtime === "dsh" ? {refresh:true} : {})}});
+      const data = await api("/api/reports/model-options",{method:"POST",body:{runtime:d.modelChoices.runtime,kind:d.kind,...(reload && ["dsh","antigravity"].includes(d.modelChoices.runtime) ? {refresh:true} : {})}});
       Object.assign(state,data.catalog);
     } catch(error) {state.error = reportError(error);}
     finally {

@@ -1,26 +1,35 @@
+import json
 import math
 
 
-PROVIDERS = ("jev", "openai-decisions")
-OPENAI_MODELS = ("gpt-6-luna",)
+PROVIDERS = ("jev", "openai-decisions", "gemini-decisions")
+GEMINI_MODEL = "gemini-decision-1"
+SUPPORTED_MODELS = {"openai-decisions": ("gpt-6-luna",), "gemini-decisions": (GEMINI_MODEL,)}
 
 
-def alternate(provider):
-    first, second = PROVIDERS
-    if provider == first:
-        return second
-    if provider == second:
-        return first
-    raise ValueError("unsupported_decision_provider")
+def alternates(provider):
+    if provider not in PROVIDERS:
+        raise ValueError("unsupported_decision_provider")
+    return tuple(candidate for candidate in PROVIDERS if candidate != provider)
 
 
 def request_payload(provider, model, state, questions):
     if provider == "jev":
         return {"model": model, "state": state, "questions": questions}
-    if provider != "openai-decisions":
+    if provider not in SUPPORTED_MODELS:
         raise ValueError("unsupported_decision_provider")
-    if model not in OPENAI_MODELS:
+    if model not in SUPPORTED_MODELS[provider]:
         raise ValueError("unsupported_decision_model")
+    if provider == "gemini-decisions":
+        converted = {}
+        for name, question in questions.items():
+            if question["type"] == "noul" and "criteria" in question:
+                criteria = {f"{key}_description": value for key, value in question["criteria"].items()}
+                converted[name] = {**question, "criteria": criteria}
+            else:
+                converted[name] = question
+        evidence = state if isinstance(state, str) else json.dumps({"state": state}, ensure_ascii=False)
+        return {"model": model, "input": evidence, "questions": converted}
     converted = []
     for name, question in questions.items():
         instructions = question["instructions"]
@@ -47,7 +56,9 @@ def normalize_response(provider, payload, questions):
     try:
         if not isinstance(payload, dict) or payload.get("error"):
             raise ValueError("invalid_response")
-        model = payload["model"]
+        if provider == "gemini-decisions" and payload.get("prompt_feedback", {}).get("block_reason"):
+            raise ValueError("decision_refused")
+        model = GEMINI_MODEL if provider == "gemini-decisions" else payload["model"]
         if not isinstance(model, str) or not model.strip():
             raise ValueError("invalid_response")
         answers = payload["answers"]
@@ -78,7 +89,7 @@ def normalize_response(provider, payload, questions):
                 else:
                     raise ValueError("invalid_response")
             answers = converted
-        elif provider != "jev":
+        elif provider not in ("jev", "gemini-decisions"):
             raise ValueError("invalid_response")
         if not isinstance(answers, dict) or set(answers) != set(questions):
             raise ValueError("invalid_response")

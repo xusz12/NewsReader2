@@ -15,6 +15,8 @@ export function updateMarkup(element, html) {
   return true;
 }
 export const quoteSourceLabel = (source, paragraph) =>
+  source === "selection" ? "引用选文" :
+  ["中文阅读引用","中文正文引用","中文要点引用","中文结论引用","英文原文引用"].includes(source) ? source :
   source === "idea" ? "引用想法" :
   source === "user_message" ? "引用你的消息" : source === "assistant_message" ? "引用助手回复" :
   source === "conclusion" ? "引用精读结论" : source === "points" ? `引用精读要点${paragraph ? `第 ${paragraph} 条` : ""}` :
@@ -178,6 +180,9 @@ export function persist(key, value) {
   }
 }
 const paths = {
+  copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
+  select: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/>',
+  share: '<path d="M12 15V3m-4 4 4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>',
   spark: '<path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7Z" fill="currentColor" stroke="none"/>',
   lightbulb: '<path d="M9 18h6m-6 3h6M8 15c0-2-3-3-3-7a7 7 0 0 1 14 0c0 4-3 5-3 7v1H8z"/>',
   comment: '<path d="M21 15a2 2 0 0 1-2 2H7l-5 4V5a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2z"/>',

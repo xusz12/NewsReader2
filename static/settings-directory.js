@@ -18,22 +18,22 @@ const entries = [
   ["cleanup", "application", "数据清理", "dataCleanup", "删除信源 来源数据 清空临时会话 Agent 报告材料快照 清除快照 缓存"],
   ["pipeline", "collection", "采集排期", "collectionSchedule", "自动 定时 北京时间 每天 交易日 A股 立即采集 小时 分钟"],
   ["x", "collection", "X 账号订阅", "xAccountSettings", "来源 信源 抓取 twitter 推特 添加账号 移除账号 帖子 评论 总结 翻译"],
-  ["translation", "collection", "正文翻译", "translationRouting", "翻译并发 上限 首选 DeepSeek OpenCode Go 切换 API Pi DSH 后备 重试"],
-  ["classification", "collection", "自动分类与判断", "classificationSettings", "新闻分类 判断服务 仅未读 并发 备用 Jev OpenAI Decisions 主题归属"],
+  ["translation", "collection", "正文翻译", "translationRouting", "翻译并发 上限 首选 DeepSeek OpenCode Go 切换 API Pi DSH Antigravity AGY Gemini 后备 重试"],
+  ["classification", "collection", "自动分类与判断", "classificationSettings", "新闻分类 判断服务 仅未读 并发 备用 Jev OpenAI Decisions Gemini Decision 1 主题归属"],
   ["progress", "collection", "分类进度", "classificationSettingsProgress", "队列 覆盖率 失败 重试 处理中"],
   ["recommendations", "collection", "新闻推荐", "recommendationSettings", "固定喜好 固定关注 固定排除 推荐评估 队列 重试 自动规则学习 自动学习间隔 每月 双月 每季度 重新学习 定期增量 暂停 草稿 回退 历史版本"],
-  ["catchup", "research", "新闻总结", "summaryPreferences", "总结范围 最多自然日 未读条数 限制 总结模型 Pi DSH Codex 推理强度"],
+  ["catchup", "research", "新闻总结", "summaryPreferences", "总结范围 最多自然日 未读条数 限制 总结模型 Pi DSH Antigravity AGY Gemini Codex 推理强度"],
   ["schedules", "research", "日报与周月报", "scheduleSettings", "报告排期 报告生成 早报 午报 晚报 开始生成 新闻窗口 周报 月报 暂停定时"],
-  ["report-models", "research", "报告模型", "reportModelSettings", "日报模型 早报模型 午报模型 晚报模型 周报模型 月报模型 推理强度 Pi DSH Codex"],
+  ["report-models", "research", "报告模型", "reportModelSettings", "日报模型 早报模型 午报模型 晚报模型 周报模型 月报模型 推理强度 Pi DSH Codex Antigravity AGY Gemini"],
   ["report-status", "research", "报告运行状态", "reportTaskStatus", "报告任务 调度 队列 失败 交易日历"],
-  ["recommendation-model", "research", "推荐规则学习模型", "recommendationModelSettings", "新闻推荐 双月 学习模型 Pi DSH Codex 推理强度 目录"],
-  ["topics", "research", "主题追踪", "topicModelSettings", "主题模型 主题归属 重要进展 推理强度 Pi DSH Codex"],
-  ["models", "research", "文章问答", "modelSettings", "Chat Agent 文章助手 对话模型 临时会话保留时间 TTL Pi DSH 后备模型 Codex 推理强度"],
+  ["recommendation-model", "research", "推荐规则学习模型", "recommendationModelSettings", "新闻推荐 双月 学习模型 Pi DSH Antigravity AGY Gemini Codex 推理强度 目录"],
+  ["topics", "research", "主题追踪", "topicModelSettings", "主题模型 主题归属 重要进展 推理强度 Pi DSH Antigravity AGY Gemini Codex"],
+  ["models", "research", "文章问答", "modelSettings", "Chat Agent 文章助手 对话模型 临时会话保留时间 TTL Pi DSH 后备模型 Codex Antigravity AGY Gemini 推理强度"],
   ["deepseek", "services", "API 密钥与连接", "translationSettings", "API key 钥匙串 密钥 服务商 连接测试 获取模型 搜索 抓取 DeepSeek"],
   ["environment", "services", "采集环境检查", "collectionEnvironment", "opencli Chrome Chromium Browser Bridge 扩展 检查 X 登录 twitter 安装 诊断"],
 ];
 const assistantTargets = [
-  ["personal-assistant", "个人助手 · 通用", "general", "助手的名字 身份 助手职责 个人助手模型 运行时 服务商 推理强度"],
+  ["personal-assistant", "个人助手 · 通用", "general", "助手的名字 身份 助手职责 个人助手模型 运行时 服务商 推理强度 Antigravity AGY Gemini"],
   ["memory", "本地工作区与长期记忆", "workspace", "助手长期记忆 编辑记忆 删除记忆 记忆文件 MEMORY.md"],
   ["assistant-reminders", "助手定时提醒", "reminders", "主动跟进 查进展 会前准备 暂停 恢复 删除 历史"],
 ];
@@ -41,16 +41,16 @@ const searchGroup = id => settingsItems[id] ? settingsPages[settingsItems[id].pa
 const targets = [
   ["system", "检查更新", "checkUpdateBtn", "检查新版本 升级"],
   ["deepseek", "测试全部 API 服务", "testAllApisBtn", "测试全部服务 测试所有服务 测试所有API服务 API测试 API连接测试 批量测试 检查所有连接"],
-  ["catchup", "新闻总结模型", "summaryModelSettings", "新闻总结模型 摘要 Pi DSH Codex 推理强度"],
+  ["catchup", "新闻总结模型", "summaryModelSettings", "新闻总结模型 摘要 Pi DSH Antigravity AGY Gemini Codex 推理强度"],
   ["report-models", "日报模型（早／午／晚）", "reportDailyModel", "日报模型 早报模型 午报模型 晚报模型"],
   ["report-models", "周报与月报模型", "reportPeriodicModel", "周报模型 月报模型 定期报告"],
   ["models", "临时会话保留时间", "chatRetention", "保留多久 24小时 72小时 TTL"],
-  ["classification", "首选与备用判断服务", "decisionPreferences", "首选判断 备用判断 Jev OpenAI Decisions"],
+  ["classification", "首选与备用判断服务", "decisionPreferences", "首选判断 备用判断 Jev OpenAI Decisions Gemini Decision 1"],
   ["environment", "检查 X 登录", "checkCollectionXBtn", "推特 twitter x登录 账号登录"],
   ["cleanup", "清理来源数据", "sourceCleanup", "删除新闻 信源 删除来源"],
   ["cleanup", "清除报告材料快照", "reportSnapshotSettings", "清理快照 报告快照 材料快照"],
   ["cleanup", "清空临时会话", "sessionCleanup", "清理会话 清除对话 删除聊天 Agent 临时会话"],
-  ...[["deepseek","DeepSeek"], ["opencode-go","OpenCode Go"], ["jev","Jev"], ["openai-decisions","OpenAI Decisions"]].map(([id,name]) =>
+  ...[["deepseek","DeepSeek"], ["opencode-go","OpenCode Go"], ["jev","Jev"], ["openai-decisions","OpenAI Decisions"], ["gemini-decisions","Gemini Decision 1"]].map(([id,name]) =>
     ["deepseek", name + " 密钥与连接", "apiTitle-" + id, name + " API Key 密钥 模型 目录 获取 测试 " + (["deepseek","opencode-go"].includes(id) ? "翻译密钥 正文翻译密钥 翻译模型" : "分类密钥 判断密钥 判断模型")]),
 ];
 

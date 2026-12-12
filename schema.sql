@@ -309,6 +309,20 @@ CREATE TABLE IF NOT EXISTS standalone_ideas (
   request_id TEXT
 );
 
+CREATE TABLE IF NOT EXISTS standalone_idea_tags (
+  idea_id INTEGER NOT NULL,
+  tag TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (idea_id, tag)
+);
+
+CREATE INDEX IF NOT EXISTS idx_standalone_idea_tags_tag ON standalone_idea_tags(tag, idea_id);
+
+CREATE TRIGGER IF NOT EXISTS standalone_ideas_delete_tags AFTER DELETE ON standalone_ideas
+BEGIN
+  DELETE FROM standalone_idea_tags WHERE idea_id = OLD.id;
+END;
+
 -- ── 复盘功能 (v2.1.0) ──
 
 CREATE TABLE IF NOT EXISTS review_chains (

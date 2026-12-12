@@ -21,10 +21,12 @@ function card(item, time, status, at = "") {
 const historyCard = item => card(item, lastTime(item), item.status);
 
 export class ReminderCalendar {
-  constructor({enterReader, exitReader, onViewChange, openArticle, closeArticle, openReport, openMessage}) {
+  constructor({enterReader, exitReader, onViewChange, openArticle, closeArticle, openReport, openMessage, openIdea}) {
     Object.assign(this, {enterReader, exitReader, onViewChange, openArticle, closeArticle});
     this.olderItems = new Map();
     this.detail = new ReminderDetail({openMessage, openQuote:target => {
+      if (target.kind === "idea") return openIdea(target.item);
+      if (target.kind === "message") return openMessage(target.item.thread_id, target.item.id, target.item.role);
       if (target.kind === "report") return openReport(target.item);
       this.sourceScroll = this.detail.scroll.scrollTop;
       this.reading = true;
@@ -180,7 +182,7 @@ export class ReminderCalendar {
     this.onViewChange();
     this.enterReader();
     this.detail.scroll.scrollTop = this.sourceScroll;
-    this.detail.paper.querySelector("[data-quote-open]")?.focus({preventScroll:true});
+    this.detail.focusQuote();
     return true;
   }
 

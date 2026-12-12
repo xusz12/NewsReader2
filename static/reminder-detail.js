@@ -15,14 +15,15 @@ const prose = html => `<div class="article-body article-body--compact">${html}</
 const disclosure = (key, label, body, open = false, classes = "") =>
   `<details class="reader-sources ${classes}" data-fold="${e(key)}" ${open ? "open" : ""}>${sourceDetailsSummary(label)}<div class="section-stack">${body}</div></details>`;
 
-function sourceMarkup(source, target, open) {
+function sourceMarkup(source, targets, open) {
   if (!source) return "";
-  const quote = source.quote;
+  const quotes = source.quotes || (source.quote ? [source.quote] : []);
   let content = prose(`<blockquote>${plain(source.content)}</blockquote>`);
-  if (quote) {
+  for (const [index, quote] of quotes.entries()) {
+    const target = targets[index];
     const url = sourceURL(quote.url);
     const title = quote.title || target?.item.title || "所引内容";
-    const link = target ? `<button type="button" class="news-card-open reader-source-open" data-quote-open>${e(title)}</button>` : e(title);
+    const link = target ? `<button type="button" class="news-card-open reader-source-open" data-quote-open="${index}">${e(title)}</button>` : e(title);
     content += `<div class="section-stack section-stack--compact"><div class="article-meta-top">${e(quoteSourceLabel(quote.quote_source, quote.quote_paragraph))}</div>
       ${prose(`<blockquote>${plain(quote.quote_text)}</blockquote>`)}<div>${link}</div>
       ${url ? `<a class="reader-tool-btn reader-action-btn--meta" href="${e(url)}" target="_blank" rel="noopener noreferrer">查看来源网站原文</a>` : ""}</div>`;
@@ -39,9 +40,19 @@ export class ReminderDetail {
     this.scroll = $("#reminderDetailScroll");
     this.panel.addEventListener("click", event => {
       const button = event.target.closest("button");
-      if (button?.hasAttribute("data-quote-open") && this.data?.target) this.openQuote(this.data.target);
+      if (button?.hasAttribute("data-quote-open")) {
+        const target = (this.data?.targets || [this.data?.target])[Number(button.dataset.quoteOpen)];
+        if (target) {
+          this.quoteIndex = Number(button.dataset.quoteOpen);
+          this.openQuote(target);
+        }
+      }
       if (button?.dataset.reminderAction) void this.act(button);
     });
+  }
+
+  focusQuote() {
+    this.paper.querySelector(`[data-quote-open="${this.quoteIndex ?? 0}"]`)?.focus({preventScroll:true});
   }
 
   suspend() {
@@ -159,7 +170,7 @@ export class ReminderDetail {
     const fold = focused?.closest("[data-fold]")?.dataset.fold;
     let restoreFocus;
     if (this.paper.contains(focused)) {
-      if (focused.matches("[data-quote-open]")) restoreFocus = "[data-quote-open]";
+      if (focused.matches("[data-quote-open]")) restoreFocus = `[data-quote-open="${CSS.escape(focused.dataset.quoteOpen)}"]`;
       else if (focused.dataset.reminderAction) restoreFocus = `[data-reminder-action="${CSS.escape(focused.dataset.reminderAction)}"]`;
       else if (focused.matches("a[href]") && fold) restoreFocus = `[data-fold="${CSS.escape(fold)}"] a[href="${CSS.escape(focused.getAttribute("href"))}"]`;
       else if (fold) restoreFocus = `[data-fold="${CSS.escape(fold)}"] > summary`;
@@ -193,7 +204,7 @@ export class ReminderDetail {
     const html = `<header class="article-header"><div class="article-meta-top">${e(mode(item))} · ${e(item.schedule_text)}</div>
       <h1 class="article-title">${e(item.title)}</h1><dl class="reminder-facts">${timing}</dl>
       ${item.last_error ? `<p class="muted">${e(item.last_error)}</p>` : ""}</header><div class="section-stack">${content}
-      ${sourceMarkup(this.data.source,this.data.target,folds.get("source"))}</div>`;
+      ${sourceMarkup(this.data.source,this.data.targets || [this.data.target],folds.get("source"))}</div>`;
     if (updateMarkup(this.paper, html)) {
       this.scroll.scrollTop = savedScroll;
       if (restoreFocus) this.paper.querySelector(restoreFocus)?.focus({preventScroll:true});

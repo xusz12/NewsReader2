@@ -1,4 +1,6 @@
-import { $, api, escapeHTML as e, errorText, icon, markdown, quoteSourceLabel, mobileViewport, requestId, resizeAgentInput } from "./ui.js";
+import { messageSelection, personalQuotes, quoteToolbar } from "./chat-quotes.js";
+import { messageActions, PersonalMessageActions, selectableMessage } from "./personal-message-actions.js";
+import { $, api, toast, updateMarkup, escapeHTML as e, errorText, icon, markdown, quoteSourceLabel, mobileViewport, requestId, resizeAgentInput } from "./ui.js";
 import { keyboard, displayKey } from "./keyboard-shortcuts.js";
 import { replyIsVisible } from "./agent-notifications.js?v=browser-push-1";
 import { PersonalAssistantSettings } from "./personal-assistant-settings.js";
@@ -18,18 +20,26 @@ export class PersonalAssistant {
     this.followLatest = true;
     let draft;
     try { draft = JSON.parse(sessionStorage.getItem(draftKey)); } catch {}
-    this.quote = draft?.quote || null;
+    this.quotes = personalQuotes(draft);
     this.pendingRequest = draft?.pendingRequest || null;
+    if (this.pendingRequest) {
+      try {
+        const previous = JSON.parse(this.pendingRequest.key);
+        if ("quote" in previous) this.pendingRequest.key = JSON.stringify({text:previous.text, quotes:personalQuotes(previous)});
+      } catch { this.pendingRequest = null; }
+    }
     this.root = $(".app-root");
     this.panel = $("#personalAssistantPanel"); this.trigger = $("#personalAssistantBtn");
-    this.panel.innerHTML = `<div class="personal-assistant-view" id="personalAssistantChat"><div class="agent-header"><div class="agent-title-info"><div class="agent-title-line"><strong id="personalAssistantName">个人助手</strong><span class="agent-runtime-badge" id="personalAssistantRuntime"></span></div><span class="agent-caption" id="personalAssistantCaption">独立讨论 · 长期记忆 · NR 全库</span></div><button type="button" class="agent-btn" id="personalAssistantSettingsBtn" aria-label="个人助手设置" title="个人助手设置" aria-controls="personalAssistantPreferences">${icon("settings")}</button></div>
+    this.panel.innerHTML = `<div class="personal-assistant-view" id="personalAssistantChat"><div class="agent-header"><div class="agent-title-info"><div class="agent-title-line"><strong id="personalAssistantName">个人助手</strong><span class="agent-runtime-badge" id="personalAssistantRuntime"></span></div><span class="agent-caption" id="personalAssistantCaption">独立讨论 · 长期记忆 · NR 全库</span></div><button type="button" class="agent-btn" id="personalSelectMessages" aria-label="多选消息" title="多选消息" aria-pressed="false" disabled>${icon("select")}</button><button type="button" class="agent-btn" id="personalAssistantSettingsBtn" aria-label="个人助手设置" title="个人助手设置" aria-controls="personalAssistantPreferences">${icon("settings")}</button></div>
       <div class="agent-context" id="personalAssistantHistory" hidden><button type="button" class="reader-tool-btn" data-personal-main>返回主对话</button></div>
       <div class="agent-body agent-message-area"><div class="agent-chat-stream" id="personalAssistantMessages" role="log" aria-label="个人助手讨论" aria-live="off" tabindex="0"></div>
         <button type="button" class="agent-btn agent-jump-latest" id="personalAssistantJump" aria-controls="personalAssistantMessages" aria-label="回到底部" title="回到底部" hidden>${icon("arrowDown")}</button></div>
       <div class="agent-context"><div class="button-row"><p id="personalAssistantStatus" role="status" aria-live="polite"></p>
         <button type="button" class="reader-tool-btn reader-action-btn--meta" id="personalAssistantQuoteSelection" disabled>引用并追问</button></div>
         <button type="button" class="reader-tool-btn" id="personalAssistantReload" hidden>重新读取</button><button type="button" class="reader-tool-btn" id="personalAssistantRetry" hidden>重试本轮</button></div>
-      <div class="agent-context" id="personalAssistantQuote" hidden></div>
+      <div class="agent-context chat-draft-quotes" id="personalAssistantQuote" hidden></div>
+      <div class="agent-input-row button-row" id="personalMessageBar" hidden><span id="personalSelectedCount" role="status">已选 0 条</span><button class="reader-tool-btn" type="button" data-copy-selected>${icon("copy")}复制</button><button class="reader-tool-btn" type="button" data-share-selected>${icon("share")}分享</button><button type="button" class="reader-tool-btn" data-cancel-selected>取消</button></div>
+      <div class="anchored-popover anchored-popover--actions" id="personalMessageShare" role="dialog" aria-label="分享选中消息" hidden><button type="button" class="btn-secondary" data-system-share>系统分享</button><button type="button" class="btn-secondary" data-download-selected>下载 Markdown</button></div>
       <div class="agent-input-row"><textarea class="agent-input agent-input--auto" rows="1" enterkeyhint="enter" id="personalAssistantInput" aria-label="与个人助手对话" aria-describedby="personalAssistantInputHint" placeholder="聊聊新闻，或继续之前的想法…" maxlength="20000"></textarea><span class="sr-only" id="personalAssistantInputHint">电脑按 Enter 发送，Shift Enter 换行；手机按发送按钮或 Ctrl / Command Enter 发送。</span><button type="button" class="agent-send-btn" id="personalAssistantSend" aria-label="发送消息">${icon("send")}</button></div></div>
       <div class="personal-assistant-view settings-detail" id="personalAssistantPreferences" hidden></div>`;
     this.chat = $("#personalAssistantChat");
@@ -40,16 +50,14 @@ export class PersonalAssistant {
     this.stream = $("#personalAssistantMessages");
     this.quoteSelectionButton = $("#personalAssistantQuoteSelection");
     document.addEventListener("selectionchange", () => this.updateQuoteSelection());
+    this.actions = new PersonalMessageActions(this);
     this.quoteSelectionButton.onmousedown = event => event.preventDefault();
     this.quoteSelectionButton.onblur = () => this.updateQuoteSelection();
     this.quoteSelectionButton.onclick = () => {
-      if (!this.selectedQuote) return;
-      const quote = this.selectedQuote;
+      if (!this.selectedQuote || !this.attachQuote(this.selectedQuote)) return;
       getSelection()?.removeAllRanges();
       this.selectedQuote = null;
       this.quoteSelectionButton.disabled = true;
-      void this.attachQuote(quote);
-      this.input.focus({preventScroll:true});
     };
     this.jump = $("#personalAssistantJump");
     this.input.value = draft?.text || "";
@@ -82,8 +90,9 @@ export class PersonalAssistant {
       if (retry) void this.send(retry.dataset.retryChat);
       if (event.target.closest("[data-personal-older]")) void this.loadOlder();
       if (event.target.closest("[data-personal-main]")) void this.show();
-      if (event.target.closest("[data-personal-remove-quote]")) {
-        this.quote = null;
+      const remove = event.target.closest("[data-personal-remove-quote]");
+      if (remove || event.target.closest("#personalAssistantQuote [data-clear-quotes]")) {
+        this.quotes = remove ? this.quotes.filter((_, i) => i !== Number(remove.dataset.personalRemoveQuote)) : [];
         this.saveDraft(); this.renderQuote(); this.resize();
         if (!mobileViewport.matches) this.input.focus({preventScroll:true});
       }
@@ -113,6 +122,7 @@ export class PersonalAssistant {
   get open() { return this.trigger.getAttribute("aria-expanded") === "true"; }
   get chatVisible() { return this.open && this.preferences.hidden; }
   openSettings(tab = "general") {
+    this.actions.setActive(false);
     this.openDrawer();
     if (this.preferences.hidden) {
       this.chatScroll = this.stream.scrollTop;
@@ -173,6 +183,7 @@ export class PersonalAssistant {
   }
   close(focus = false) {
     if (!this.open) return;
+    this.actions.setActive(false);
     this.trigger.setAttribute("aria-expanded", "false");
     if (focus || this.panel.contains(document.activeElement)) this.trigger.focus({preventScroll:true});
     this.panel.inert = true;
@@ -203,43 +214,42 @@ export class PersonalAssistant {
   }
   saveDraft() {
     try {
-      if (!this.input.value && !this.quote && !this.pendingRequest) sessionStorage.removeItem(draftKey);
-      else sessionStorage.setItem(draftKey, JSON.stringify({text:this.input.value, quote:this.quote, pendingRequest:this.pendingRequest}));
+      if (!this.input.value && !this.quotes.length && !this.pendingRequest) sessionStorage.removeItem(draftKey);
+      else sessionStorage.setItem(draftKey, JSON.stringify({text:this.input.value, quotes:this.quotes, pendingRequest:this.pendingRequest}));
     } catch {}
   }
-  quoteCard(quote, removable = false) {
+  quoteCard(quote, index) {
     const title = /^https?:\/\//i.test(quote.url)
       ? `<a href="${e(quote.url)}" target="_blank" rel="noopener noreferrer">${e(quote.title || quote.item_id)}</a>`
       : e(quote.title || quote.item_id);
     const label = quoteSourceLabel(quote.quote_source, quote.quote_paragraph);
-    return `<blockquote class="thought-quote${removable ? " draft-quote" : ""}"><div><strong>${title} · ${e(label)}</strong><p>${e(quote.quote_text)}</p></div>${removable ? '<button class="note-delete-btn" type="button" data-personal-remove-quote aria-label="移除引文" title="移除引文">×</button>' : ""}</blockquote>`;
+    return `<blockquote class="thought-quote${index !== undefined ? " draft-quote" : ""}"><div><strong>${title} · ${e(label)}</strong><p>${e(quote.quote_text)}</p></div>${index !== undefined ? `<button class="note-delete-btn" type="button" data-personal-remove-quote="${index}" aria-label="移除引文" title="移除引文">×</button>` : ""}</blockquote>`;
   }
   updateQuoteSelection() {
-    const selection = getSelection();
-    const range = this.chatVisible && selection?.rangeCount === 1 && !selection.isCollapsed && selection.getRangeAt(0);
-    const ancestor = range && range.commonAncestorContainer;
-    const bubble = ancestor && this.stream.contains(ancestor) &&
-      (ancestor.nodeType === Node.ELEMENT_NODE ? ancestor : ancestor.parentElement).closest("[data-personal-quote-source]");
-    const previousQuote = bubble && bubble.querySelector(".thought-quote");
-    const text = bubble && !(previousQuote && range.intersectsNode(previousQuote)) && selection.toString().trim();
-    if (this.chatVisible && selection?.isCollapsed && document.activeElement === this.quoteSelectionButton && this.selectedQuote) return;
-    this.selectedQuote = text ? {item_id:"message:" + bubble.closest("[data-message-id]").dataset.messageId,
-      title:"个人助手对话", url:"", quote_text:text, quote_source:bubble.dataset.personalQuoteSource, quote_paragraph:null} : null;
+    if (this.chatVisible && !this.actions.active && document.activeElement === this.quoteSelectionButton && this.selectedQuote && getSelection()?.isCollapsed) return;
+    const selection = this.chatVisible && !this.actions.active && messageSelection(this.stream,
+      "data-personal-quote-source", ".thought-quote, .agent-msg-actions");
+    this.selectedQuote = selection ? {item_id:"message:" + selection.message_id, title:"个人助手对话", url:"",
+      quote_text:selection.text, quote_source:selection.source, quote_paragraph:null} : null;
     this.quoteSelectionButton.disabled = !this.selectedQuote;
   }
   renderQuote() {
     const host = $("#personalAssistantQuote");
-    host.hidden = !this.quote || !!this.replyTarget;
-    host.innerHTML = this.quote ? this.quoteCard(this.quote, true) : "";
+    host.hidden = !this.quotes.length || !!this.replyTarget || this.actions.active;
+    updateMarkup(host, quoteToolbar(this.quotes.length) + this.quotes.map((quote, i) => this.quoteCard(quote, i)).join(""));
   }
   attachQuote(quote) {
-    this.quote = quote;
+    if (this.quotes.some(q => q.item_id === quote.item_id && q.quote_source === quote.quote_source &&
+        (q.quote_paragraph ?? null) === (quote.quote_paragraph ?? null) && q.quote_text === quote.quote_text)) return toast("已引用此段");
+    if (this.quotes.length >= 10) return toast("每轮最多可附 10 条引文");
+    this.actions.setActive(false);
+    this.quotes = [...this.quotes, quote];
     this.saveDraft();
     return this.show();
   }
   async show() {
     const fromHistory = !!this.replyTarget;
-    if (fromHistory) this.snapshot = null;
+    if (fromHistory) { this.actions.setActive(false); this.snapshot = null; }
     this.replyTarget = null;
     this.openDrawer(); this.displayChat();
     this.renderQuote(); this.renderStatus(); this.resize();
@@ -269,7 +279,7 @@ export class PersonalAssistant {
     if (!this.replyTarget && active(job) && job.kind === "reminder") runtime = job.runtime;
     else if (this.replyTarget || active(job)) runtime = this.snapshot?.thread?.runtime;
     const badge = $("#personalAssistantRuntime");
-    badge.textContent = {codex:"Codex",dsh:"DSH",pi:"Pi"}[runtime] || "";
+    badge.textContent = {codex:"Codex",dsh:"DSH",pi:"Pi",antigravity:"Antigravity"}[runtime] || "";
     badge.hidden = !badge.textContent;
     const label = this.profile?.name ? `与${this.profile.name}对话` : "个人助手";
     const bindings = keyboard.value.bindings.personalAssistant.filter(Boolean);
@@ -330,6 +340,7 @@ export class PersonalAssistant {
   }
   openReply(threadId, messageId) { return this.openMessage(threadId, messageId, "assistant"); }
   async openMessage(threadId, messageId, role) {
+    this.actions.setActive(false);
     const target = {threadId, messageId};
     this.replyTarget = target; this.snapshot = null;
     this.openDrawer(); this.displayChat(); this.renderQuote();
@@ -393,11 +404,12 @@ export class PersonalAssistant {
     const host=this.stream, nearBottom=this.chatVisible ? this.atBottom() : this.followLatest;
     const messages=[...(this.snapshot?.messages || [])], queued=this.snapshot?.queued_chat;
     if (queued) {
-      messages.push({id:"pending-user-"+queued.request_id,role:"user",content:queued.text,quote:queued.quote,status:"done"},
+      messages.push({id:"pending-user-"+queued.request_id,role:"user",content:queued.text,quotes:personalQuotes(queued),status:"done"},
         {id:"pending-assistant-"+queued.request_id,role:"assistant",status:"queued",pending:true});
     }
     if (!messages.length) {
       host.innerHTML=`<p class="agent-empty-caption">我是${e(this.profile?.name || "个人助手")}。可以直接提问，也可以从新闻、报告或想法递入引文。</p>`;
+      this.actions.sync();
       this.lastMessageObserver.disconnect();
       this.scheduleMessageView();
       return;
@@ -430,11 +442,14 @@ export class PersonalAssistant {
       if (message.reminder?.outcome === "failed" || ["failed","stopped"].includes(message.status)) caption += " · 未完成";
       if (message.reminder?.outcome === "missed") caption += " · 已错过";
       const retry = canRetryHere && message === latestChat && ["failed","stopped"].includes(message.status);
-      const signature=JSON.stringify([text,caption,message.status,message.quote,retry]);
+      const quotes = personalQuotes(message);
+      const selectable = selectableMessage(message);
+      const signature=JSON.stringify([text,caption,message.status,quotes,retry,selectable]);
       if(node.signature !== signature) {
-        const source = message.status === "done" && Number.isInteger(message.id) && message.content
+        const source = selectable
           ? ` data-personal-quote-source="${message.role === "user" ? "user_message" : "assistant_message"}"` : "";
-        node.innerHTML=`<span class="agent-caption">${e(caption)}</span><div class="agent-bubble"${source}>${message.quote ? this.quoteCard(message.quote) : ""}${markdown(text)}</div>`;
+        const checkbox = selectable ? `<input type="checkbox" data-select-checkbox aria-label="选择消息 ${message.id}">` : "";
+        node.innerHTML=`<span class="agent-caption">${checkbox}${e(caption)}</span><div class="agent-bubble"${source}>${quotes.map(q => this.quoteCard(q)).join("")}${markdown(text)}</div>${selectable ? messageActions() : ""}`;
         if (retry) {
           const button = document.createElement("button");
           button.type = "button"; button.className = "reader-tool-btn reader-action-btn--meta";
@@ -447,6 +462,7 @@ export class PersonalAssistant {
     }
     this.lastMessageObserver.disconnect();
     this.lastMessageObserver.observe(host.lastElementChild);
+    this.actions.sync();
     if (this.chatVisible) {
       this.followLatest = scroll || nearBottom;
       if (this.followLatest) host.scrollTop = host.scrollHeight;
@@ -471,7 +487,7 @@ export class PersonalAssistant {
     const job=this.snapshot?.job, history=!!this.replyTarget;
     this.renderProgress();
     $("#personalAssistantHistory").hidden=!history;
-    this.input.parentElement.hidden=history;
+    this.input.parentElement.hidden=history || this.actions.active;
     $("#personalAssistantStatus").classList.toggle("error-state", !!this.loadFailed || job?.status === "failed");
     $("#personalAssistantRetry").hidden = history || this.sending || job?.kind === "reminder" || !["failed","stopped"].includes(job?.status);
     for (const retry of this.stream.querySelectorAll("[data-retry-chat]")) retry.disabled = !!this.sending;
@@ -484,19 +500,20 @@ export class PersonalAssistant {
     button.disabled=history || this.sending || this.stopping || this.loading || (this.stopAction ? !!job?.stop_requested : !this.input.value.trim());
   }
   async send(retryJob = null) {
-    const text=this.input.value.trim(), quote=this.quote;
-    if(this.replyTarget || (!text && !retryJob) || this.sending || this.loading || this.stopAction || (retryJob && active(this.snapshot?.job))) return;
+    const text=this.input.value.trim(), quotes=this.quotes;
+    if(this.actions.active || this.replyTarget || (!text && !retryJob) || this.sending || this.loading || this.stopAction || (retryJob && active(this.snapshot?.job))) return;
     ++this.sequence;
     this.sending=true;this.notice="正在保存消息…";this.renderStatus();clearTimeout(this.timer);
-    const body=retryJob ? {retry_job:retryJob} : {text,quote};
+    const body=retryJob ? {retry_job:retryJob} : {text,quotes};
     const key=JSON.stringify(body);
     if(this.pendingRequest?.key !== key) this.pendingRequest={id:requestId(),key};
     this.saveDraft();
     try {
       const data=await api(base+"/threads/main/messages",{method:"POST",body:{...body,request_id:this.pendingRequest.id}});
       this.pendingRequest=null;
-      if (!retryJob && this.input.value.trim() === text && this.quote === quote) {
-        this.input.value="";this.quote=null;
+      if (!retryJob) {
+        if (this.input.value.trim() === text) this.input.value = "";
+        this.quotes = this.quotes.filter(quote => !quotes.includes(quote));
       }
       this.saveDraft();this.renderQuote();
       if (!this.replyTarget) {
@@ -514,9 +531,9 @@ export class PersonalAssistant {
     try {
       const queued=this.snapshot?.queued_chat;
       const data=await api(base+"/threads/"+id+"/stop",{method:"POST",body:queued ? {request_id:queued.request_id} : {}});
-      if (queued && data.cancelled_request_id === queued.request_id && !this.input.value && !this.quote) {
+      if (queued && data.cancelled_request_id === queued.request_id && !this.input.value && !this.quotes.length) {
         this.input.value = queued.text;
-        this.quote = queued.quote;
+        this.quotes = personalQuotes(queued);
         this.saveDraft(); this.renderQuote(); this.resize();
       }
       if (seq !== this.sequence) return;

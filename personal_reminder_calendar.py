@@ -130,20 +130,55 @@ def execution_page(conn, row, before=None, selected=None):
     return result
 
 
-def quote_target(db, quote, source_library=None):
-    if not quote or quote["quote_source"] in ("idea", "user_message", "assistant_message") or not db.is_file():
-        return None
-    key, url = quote["item_id"], quote["url"]
-    if not url and source_library != str(db.resolve()):
-        return None
+def quote_targets(db, quotes, source_library=None, assistant=None, *, idea_loader=None):
+    targets = [None] * len(quotes)
+    news = {True: [], False: []}
+    reports, messages, ideas = {}, {}, {}
+    same_library = source_library == str(db.resolve())
+    for i, quote in enumerate(quotes):
+        key, url, source = quote["item_id"], quote["url"], quote["quote_source"]
+        if source in ("user_message", "assistant_message"):
+            messages[i] = key.removeprefix("message:")
+        elif source == "idea":
+            if idea_loader and same_library and key != "standalone:draft":
+                ideas[i] = key
+        elif url or same_library:
+            if key.startswith(report_reader.ID_PREFIX):
+                report = key[len(report_reader.ID_PREFIX):]
+                if not url or url == report_reader.URL_PREFIX + report:
+                    reports[i] = report
+            else:
+                news[not url].append({"ref": i, "id": key, "url": url})
+    if assistant is not None and messages:
+        rows = assistant.execute(f"""SELECT id,thread_id,role FROM messages WHERE status='done'
+            AND id IN ({','.join('?' for _ in messages)})""", list(messages.values()))
+        by_id = {str(row["id"]): dict(row) for row in rows}
+        for i, key in messages.items():
+            if key in by_id and quotes[i]["quote_source"] == by_id[key]["role"] + "_message":
+                targets[i] = {"kind": "message", "item": by_id[key]}
+    if not (reports or ideas or any(news.values())) or not db.is_file():
+        return targets
     with closing(read_connection(db)) as library:
-        if key.startswith(report_reader.ID_PREFIX):
-            report_id = key[len(report_reader.ID_PREFIX):]
-            if url and url != report_reader.URL_PREFIX + report_id:
-                return None
-            row = library.execute("SELECT id,kind,title FROM periodic_reports WHERE id=? AND status='done'", (report_id,)).fetchone()
-            return {"kind": "report", "item": dict(row)} if row else None
         register_feed_functions(library)
-        source = {"ref": "quote", "id": key, "url": url}
-        item = reader_sources.source_items(library, [source], visible_news_sql(by_id=True), match_by_id=not url).get("quote")
-        return {"kind": "news", "item": item} if item else None
+        for match_id, sources in news.items():
+            if sources:
+                items = reader_sources.source_items(library, sources, visible_news_sql(by_id=True), match_by_id=match_id)
+                for i, item in items.items():
+                    targets[i] = {"kind": "news", "item": item}
+        if reports:
+            rows = library.execute(f"""SELECT id,kind,title FROM periodic_reports WHERE status='done'
+                AND id IN ({','.join('?' for _ in reports)})""", list(reports.values()))
+            records = {row["id"]: dict(row) for row in rows}
+            for i, key in reports.items():
+                if key in records:
+                    targets[i] = {"kind": "report", "item": records[key]}
+        if ideas:
+            records = {row["idea_id"]: row for row in idea_loader(library, "unlinked", "default", list(ideas.values()))}
+            for i, key in ideas.items():
+                if key in records:
+                    targets[i] = {"kind": "idea", "item": records[key]}
+    return targets
+
+
+def quote_target(db, quote, source_library=None):
+    return quote_targets(db, [quote], source_library)[0] if quote else None

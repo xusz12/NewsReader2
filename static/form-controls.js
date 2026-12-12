@@ -1,6 +1,6 @@
 import { $$, escapeHTML as e } from "./ui.js";
 
-export const runtimeOptions = [{value:"codex",label:"Codex"}, {value:"pi",label:"Pi"}, {value:"dsh",label:"DSH"}];
+export const runtimeOptions = [{value:"codex",label:"Codex"}, {value:"pi",label:"Pi"}, {value:"dsh",label:"DSH"}, {value:"antigravity",label:"Antigravity (AGY)"}];
 
 export function selectSegment(selected) {
   const group = selected.parentElement;

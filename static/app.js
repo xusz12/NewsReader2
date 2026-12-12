@@ -7,6 +7,7 @@ import {
   $$,
   api,
   escapeHTML as e,
+  updateMarkup,
   safeURL,
   errorText,
   toast,
@@ -68,7 +69,7 @@ const state = {
   detailRequestSequence: 0,
   favoritesTotal: null,
   removingFavorites: false,
-  ideaType: "all",
+  ideaType: "all", ideaTag: "", availableIdeaTags: [],
   ideaSequence: 0,
   ideas: [],
   ideasPage: 0,
@@ -184,6 +185,7 @@ const personalAssistant = new PersonalAssistant({
 const reminderCalendar = new ReminderCalendar({
   enterReader, exitReader, onViewChange:syncDetailPanels, closeArticle:closeSourceArticle,
   openArticle:item => selectNews(item, true, true, {bodyMode:"bilingual"}),
+  openIdea:idea => { switchCollection("notes", {restoreReader:false}); selectIdea(idea); },
   openMessage:(threadId, messageId, role) => personalAssistant.openMessage(threadId, messageId, role),
   openReport:item => {
     switchCollection("reports", {restoreReader:false});
@@ -256,15 +258,19 @@ const settings = new SettingsPanel({
   },
 });
 const researchNotes = new ResearchNotes({ onUpdate: updateResearchNotes });
+let ideaCatalogRevision = 0;
 const standaloneIdeas = new StandaloneIdeas({
+  catalog: () => state.availableIdeaTags,
   onQuote: quote => personalAssistant.attachQuote(quote),
   onDraftChange: id => updateStandaloneCard(standaloneIdeas.newDrafts.find(idea => idea.idea_id === id), id),
-  onSaved: (idea, oldId) => {
+  onSaved: (idea, oldId, catalog) => {
+    updateIdeaCatalog(catalog, true);
     recordIdeaChange(idea.idea_id, idea);
     if (state.idea?.idea_id === oldId || state.idea?.idea_id === idea.idea_id) state.idea = idea;
     updateStandaloneCard(idea, oldId);
   },
-  onDeleted: idea => {
+  onDeleted: (idea, catalog) => {
+    updateIdeaCatalog(catalog, true);
     recordIdeaChange(idea.idea_id, null);
     if (state.idea?.idea_id === idea.idea_id) {
       state.idea = null;
@@ -391,8 +397,8 @@ const readerHighlights = new ReaderHighlights({
       item_id:item.id, title:item.title || "", url:item.url || "", quote_text:quote.text,
       quote_source:quote.source, quote_paragraph:quote.paragraph,
     });
-    if (target === "note") researchNotes.open(quote);
-    else agent.quote(quote.text);
+    if (target === "note") return researchNotes.open(quote);
+    return agent.quote(quote);
   },
   onUpdate: (id, result) => {
     if (reports.details?.reader?.item.id === id) Object.assign(reports.details.reader,result);
@@ -460,7 +466,7 @@ $("#topicReaderBackBtn").onclick = () => state.collection === "reminders" ? remi
 function returnToReminder() {
   switchCollection("reminders", {restoreReminders:true});
   if (reminderCalendar.detail.item) enterReader();
-  reminderCalendar.detail.paper.querySelector("[data-quote-open]")?.focus({preventScroll:true});
+  reminderCalendar.detail.focusQuote();
 }
 $("#reportReminderBackBtn").onclick = returnToReminder;
 function mountReportReader(report, rendered = false) {
@@ -552,15 +558,18 @@ function renderCategories() {
 
 function refreshClassification() { return Promise.all([classification.refresh(),tasks.refresh()]); }
 
-$("#newsCategoryFilters").addEventListener("keydown", event => {
+function navigateFilterChips(event) {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const buttons = [...event.currentTarget.children].filter(button => !button.hidden && !button.disabled);
+  const index = buttons.indexOf(event.target);
+  if (index < 0) return;
   event.preventDefault();
   event.stopPropagation();
-  const buttons = [...event.currentTarget.children].filter(button => !button.hidden), index = buttons.indexOf(event.target);
   const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
     : (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
   buttons[next].focus();
-});
+}
+for (const row of [$("#newsCategoryFilters"), $("#ideaTagFilters")]) row.addEventListener("keydown", navigateFilterChips);
 
 function feedParams() {
   return {
@@ -627,6 +636,7 @@ function renderFilters() {
       )
       .join("") +
     '<button class="filter-chip" id="newIdeaBtn" type="button">＋ 新想法</button>';
+  renderIdeaTagFilters();
 }
 function newsDate(item) {
   return item.date_key || item.date || item.published_at?.slice(0, 10) || "unknown";
@@ -1743,15 +1753,38 @@ function recordIdeaChange(id, idea) {
   else if (index >= 0) state.ideas[index] = idea;
   else state.ideas.unshift(idea);
 }
+function renderIdeaTagFilters() {
+  const row = $("#ideaTagFilters");
+  row.hidden = state.ideaType === "article" || !state.availableIdeaTags.length;
+  const focusedTag = row.contains(document.activeElement) ? document.activeElement.dataset.ideaTag : undefined;
+  const changed = updateMarkup(row, row.hidden ? "" : ["", ...state.availableIdeaTags].map(tag =>
+    `<button type="button" data-idea-tag="${e(tag)}" class="filter-chip">${e(tag || "全部")}</button>`).join(""));
+  for (const button of row.children) {
+    const tag = button.dataset.ideaTag, selected = tag.toLowerCase() === state.ideaTag.toLowerCase();
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+    if (changed && tag === focusedTag) button.focus({preventScroll:true});
+  }
+}
+function updateIdeaCatalog(tags, mutation = false) {
+  if (!Array.isArray(tags)) return;
+  if (mutation) ideaCatalogRevision++;
+  state.availableIdeaTags = tags;
+  if (state.ideaTag && !tags.some(tag => tag.toLowerCase() === state.ideaTag.toLowerCase())) {
+    state.ideaTag = "";
+    if (state.collection === "notes") queueMicrotask(() => loadIdeas());
+  }
+  renderIdeaTagFilters();
+}
 function ideaScope() {
-  return JSON.stringify([state.ideaType, $("#ideasSearchInput").value.trim()]);
+  return JSON.stringify([state.ideaType, state.ideaTag, $("#ideasSearchInput").value.trim()]);
 }
 async function loadIdeas({ append = false } = {}) {
   if (state.collection !== "notes" || append &&
       (state.ideasLoading || !state.ideasMore || state.ideasScope !== ideaScope())) return;
   ideasController?.abort();
   ideasController = new AbortController();
-  const sequence = ++state.ideaSequence;
+  const sequence = ++state.ideaSequence, catalogRevision = ideaCatalogRevision;
   if (!append) {
     ideaChanges.clear();
     articleIdeaChanges.clear();
@@ -1772,12 +1805,14 @@ async function loadIdeas({ append = false } = {}) {
   try {
     const type = state.ideaType === "standalone" ? "unlinked" : state.ideaType;
     const params = new URLSearchParams({type, cursor_mode: "1", page: String(page), per: "30", q: $("#ideasSearchInput").value.trim()});
+    if (state.ideaTag) params.set("tag", state.ideaTag);
     if (append && state.ideasCursor) {
       params.set("cursor_id", state.ideasCursor.idea_id);
       params.set("cursor_updated_at", state.ideasCursor.updated_at);
     }
     const data = await api(`/api/ideas?${params}`, { signal: ideasController.signal });
     if (sequence !== state.ideaSequence || state.collection !== "notes") return;
+    if (catalogRevision === ideaCatalogRevision) updateIdeaCatalog(data.available_tags);
     const known = new Set(state.ideas.map(idea => idea.idea_id));
     for (const row of data.items) {
       let idea = ideaChanges.has(row.idea_id) ? ideaChanges.get(row.idea_id) : row;
@@ -1816,13 +1851,21 @@ async function loadIdeas({ append = false } = {}) {
 function matchesIdea(idea, query) {
   return (state.ideaType === "all" || idea.idea_type === `${state.ideaType}_note` ||
      (state.ideaType === "standalone" && idea.idea_type === "trend_note")) &&
-    (!query || `${idea.title} ${idea.note}`.toLowerCase().includes(query));
+    (!state.ideaTag || (idea.tags || []).some(tag => tag.toLowerCase() === state.ideaTag.toLowerCase())) &&
+    (!query || `${idea.title} ${idea.note}`.toLowerCase().includes(query) || (idea.tags || []).some(tag => tag.toLowerCase().includes(query)));
+}
+function ideaCardTags(idea) {
+  const tags = idea.tags || [];
+  const labels = [idea.source || "独立", ...tags.slice(0, 3)];
+  if (tags.length > 3) labels.push(`+${tags.length - 3}`);
+  return labels.map(tag => `<span class="card-tag">${e(tag)}</span>`).join("");
 }
 function updateStandaloneCard(idea, previousId) {
   if (state.collection !== "notes") return;
   const card = $(`#ideasCardList [data-idea-id="${CSS.escape(previousId)}"]`);
   const visible = idea && matchesIdea(idea, $("#ideasSearchInput").value.trim().toLowerCase());
   if (card && visible && previousId === idea.idea_id) {
+    $(".card-footer-left", card).innerHTML = ideaCardTags(idea);
     $(".news-card-title", card).textContent = standaloneTitle(idea);
     $(".news-card-snippet", card).textContent = idea.note;
     $(".news-card-meta > span", card).textContent = idea.updated_at?.slice(0, 16) || "";
@@ -1857,7 +1900,7 @@ function renderIdeas() {
   list.innerHTML = ideas.map(idea => {
     const article = idea.idea_type === "article_note";
     const latest = article ? idea.latest_note_preview || idea.note_preview : idea.note;
-    return `<li class="news-card ${state.idea?.idea_id === idea.idea_id ? "active is-active" : ""}" data-idea-id="${e(idea.idea_id)}" tabindex="0"><div class="news-card-meta"><div class="meta-source-box"><span class="source-icon-badge idea">想</span>${e(idea.idea_context_label)}</div><span>${e(idea.updated_at?.slice(0, 16) || "")}</span></div><h3 class="news-card-title">${e(article ? idea.title : standaloneTitle(idea))}</h3><p class="news-card-snippet">${e(latest)}</p><div class="news-card-footer"><span class="card-tag">${e(idea.source || "独立想法")}</span>${article ? `<span class="note-badge" aria-label="${idea.note_count || 1} 条想法">${icon("note")} ${idea.note_count || 1}</span>` : ""}</div></li>`;
+    return `<li class="news-card ${state.idea?.idea_id === idea.idea_id ? "active is-active" : ""}" data-idea-id="${e(idea.idea_id)}" tabindex="0"><div class="news-card-meta"><div class="meta-source-box"><span class="source-icon-badge idea">想</span>${e(idea.idea_context_label)}</div><span>${e(idea.updated_at?.slice(0, 16) || "")}</span></div><h3 class="news-card-title">${e(article ? idea.title : standaloneTitle(idea))}</h3><p class="news-card-snippet">${e(latest)}</p><div class="news-card-footer"><div class="card-footer-left">${ideaCardTags(idea)}</div>${article ? `<span class="note-badge" aria-label="${idea.note_count || 1} 条想法">${icon("note")} ${idea.note_count || 1}</span>` : ""}</div></li>`;
   }).join("") || `<li class="list-message">${$("#ideasSearchInput").value.trim() ? "没有匹配的想法，试试其他关键词。" : "暂无想法。点击“新想法”开始记录。"}</li>`;
   renderIdeasFooter();
   list.scrollTop = scroll;
@@ -2070,8 +2113,14 @@ document.addEventListener("click", (event) => {
     state.category = button.dataset.category;
     loadFeed();
   }
+  if (button?.hasAttribute("data-idea-tag")) {
+    state.ideaTag = button.dataset.ideaTag;
+    renderIdeaTagFilters();
+    loadIdeas();
+  }
   if (button?.dataset.ideaType) {
     state.ideaType = button.dataset.ideaType;
+    if (state.ideaType === "article") state.ideaTag = "";
     renderFilters();
     loadIdeas();
   }
@@ -2191,7 +2240,7 @@ $("#shortcutsModal").onclick = (event) => {
 
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-  if (reports.popover.open || reports.share.open || document.querySelector("#appConfirmDialog[open]") || summaries.modal.open || upstreamErrors.open || !notifications.panel.hidden || !tasks.panel.hidden) return;
+  if (reports.popover.open || reports.share.open || personalAssistant.actions.share.open || document.querySelector("#appConfirmDialog[open]") || summaries.modal.open || upstreamErrors.open || !notifications.panel.hidden || !tasks.panel.hidden) return;
   if ($("#shortcutsModal").classList.contains("show")) {
     if (event.key === "Escape") shortcutsDialog(false);
     else focusTrap(event, $("#shortcutsModal"));
@@ -2211,13 +2260,19 @@ document.addEventListener("keydown", (event) => {
     closeNav();
     return;
   }
+  const inAssistant = mobileViewport.matches || personalAssistant.panel.contains(event.target);
+  if (event.key === "Escape" && inAssistant && personalAssistant.chatVisible && personalAssistant.actions.active) {
+    event.preventDefault();
+    personalAssistant.actions.setActive(false, null, true);
+    return;
+  }
   const action = keyboard.action(event, personalAssistant.panel.contains(event.target));
   if (action === "personalAssistant") {
     event.preventDefault();
     if (!event.repeat) personalAssistant.toggle();
     return;
   }
-  if (personalAssistant.open && (mobileViewport.matches || personalAssistant.panel.contains(event.target))) {
+  if (personalAssistant.open && inAssistant) {
     if (event.key === "Escape" && !personalAssistant.preferences.hidden) {
       event.preventDefault();
       personalAssistant.backToChat();

@@ -20,7 +20,13 @@ export class AgentModelPicker {
     this.fields = this.panel.querySelector(".popover-form");
     this.popover = new AnchoredPopover({panel:this.panel, trigger:this.trigger,
       owns:target => this.panel.contains(selects.button) && selects.menu.contains(target),
-      onClose:() => {if (this.panel.contains(selects.button)) selects.close(false);},
+      onClose:() => {
+        if (this.panel.contains(selects.button)) selects.close(false);
+        if (this.blocked && !this.saving) {
+          this.revision++; this.choices = null; this.error = ""; this.blocked = false;
+          this.onBusy();
+        }
+      },
     });
     this.trigger.addEventListener("click", () => {
       if (this.popover.open) this.popover.close(true);
@@ -31,7 +37,7 @@ export class AgentModelPicker {
     });
     this.panel.addEventListener("change", event => void this.change(event.target));
     this.panel.addEventListener("click", event => {
-      if (event.target.closest("[data-agent-model-retry]")) void this.load(true);
+      if (event.target.closest("[data-agent-model-retry]")) void this.refresh();
       if (event.target.closest("[data-agent-model-close]")) this.popover.close(true);
     });
   }
@@ -55,10 +61,10 @@ export class AgentModelPicker {
     const c = this.context();
     if (!c.item || this.loading) return;
     const revision = this.revision, runtime = this.choices?.runtime;
-    if (!retry && runtime && this.catalogs[runtime]) return;
+    if (!retry && runtime && this.catalogs[runtime] && !this.catalogs[runtime].error) return;
     const params = new URLSearchParams();
     if (runtime) params.set("runtime", runtime);
-    if (retry && runtime === "dsh") params.set("refresh", "1");
+    if (retry && ["dsh", "antigravity"].includes(runtime)) params.set("refresh", "1");
     if (c.session) params.set("session_id", c.session.id);
     this.loading = true; this.error = ""; this.render();
     try {
@@ -74,6 +80,15 @@ export class AgentModelPicker {
       else this.sync();
     }
   }
+  async refresh() {
+    const revision = this.revision;
+    await this.load(true);
+    if (revision !== this.revision || !this.blocked || this.error) return;
+    const choices = this.choices, selected = choices[choices.runtime];
+    const available = this.catalogs[choices.runtime]?.options || [];
+    if (available.some(option => option.value === selected.model && option.provider === selected.provider))
+      await this.saveSelection();
+  }
   render() {
     const c = this.context(), choices = this.choices, focused = this.fields.contains(document.activeElement) ? document.activeElement.id : "";
     const config = choices?.[choices.runtime] || c.session || {};
@@ -83,17 +98,18 @@ export class AgentModelPicker {
     this.trigger.setAttribute("aria-busy", String(!!(this.loading || this.saving)));
     this.trigger.disabled = !c.item || !!(c.busy || this.saving);
     const next = document.createElement("div");
+    const agy = choices?.runtime === "antigravity";
     if (choices) {
       const runtime = choices.runtime, config = choices[runtime], codex = runtime === "codex";
       const catalog = this.catalogs[runtime], models = catalog?.options || [];
-      const options = models.map(m=>codex ? m : {...m,value:JSON.stringify([m.provider,m.value]),label:`${m.label || m.value} · ${m.provider}`});
+      const options = models.map(m=>codex ? m : {...m,value:JSON.stringify([m.provider,m.value]),label:agy ? m.label || m.value : `${m.label || m.value} · ${m.provider}`});
       const value = codex ? config.model : config.model ? JSON.stringify([config.provider,config.model]) : "";
       if (value && !options.some(m=>m.value===value)) options.push({value,label:config.model});
       const model = models.find(m=>m.value === config.model && (codex || m.provider === config.provider));
       const label = text => `<span class="sr-only">Agent </span>${text}`;
       next.innerHTML = `<div class="form-group-grid">${selectField(label("Runtime"),"agentRuntime",runtime,runtimeOptions,null)}${selectField(label("模型"),"agentModel",value,options,codex?"默认模型":"选择模型")}${selectField(label("推理程度"),"agentEffort",config.reasoning_effort || "",model?.reasoning_efforts || [],"默认")}</div>`;
       for (const select of next.querySelectorAll("select")) {
-        select.disabled = !!(c.busy || this.saving || this.loading || !catalog ||
+        select.disabled = !!(c.busy || this.saving || this.loading || (!catalog && select.name !== "agentRuntime") ||
           select.name === "agentEffort" && !model?.reasoning_efforts?.length);
         const previous = this.fields.querySelector(`select[name="${select.name}"]`);
         if (!previous) continue;
@@ -105,19 +121,20 @@ export class AgentModelPicker {
         select.closest(".field-item").replaceWith(previous.closest(".field-item"));
       }
     }
-    next.insertAdjacentHTML("beforeend", `<div class="agent-model-status muted" role="status" ${this.loading || this.error || this.saving ? "" : "hidden"}>${e(this.loading ? "正在读取模型…" : this.saving ? "正在切换…" : this.error)}${this.error ? '<button class="reader-action-btn reader-action-btn--meta" type="button" data-agent-model-retry>重试</button>' : ""}</div>`);
+    const notice = this.error || (agy && !this.catalogs.antigravity?.options?.length ? this.catalogs.antigravity?.notice : "");
+    next.insertAdjacentHTML("beforeend", `<div class="agent-model-status muted" role="status" ${this.loading || notice || this.saving || agy ? "" : "hidden"}>${e(this.loading ? "正在读取模型…" : this.saving ? "正在切换…" : notice || "")}${(agy || this.error) && !this.loading && !this.saving ? `<button class="reader-action-btn reader-action-btn--meta" type="button" data-agent-model-retry>${agy ? "刷新模型目录" : "重试"}</button>` : ""}</div>`);
     this.fields.replaceChildren(...next.childNodes); this.selects.refresh(this.fields);
     if (focused && this.popover.open) document.getElementById(focused)?.focus({preventScroll:true});
   }
   async change(input) {
     if (!this.choices || this.context().busy || this.saving || this.loading) return;
-    const revision = this.revision, c = this.context();
+    const revision = this.revision;
     const choices = this.choices;
     if (input.name === "agentRuntime") {
       // Do not send through the old executor while the new runtime is still being selected.
-      this.blocked = true; choices.runtime = input.value; this.onBusy(); this.render(); await this.load();
+      this.blocked = true; this.error = ""; choices.runtime = input.value; this.onBusy(); this.render(); await this.load();
       if (revision !== this.revision) return;
-      if (this.error) {this.blocked = false; this.onBusy(); this.render(); return;}
+      if (this.error) return;
     } else if (input.name === "agentModel") {
       const config = choices[choices.runtime];
       const [provider,model] = choices.runtime !== "codex" && input.value ? JSON.parse(input.value) : ["",input.value];
@@ -125,6 +142,10 @@ export class AgentModelPicker {
       if (choices.runtime !== "codex") config.provider = provider;
     } else if (input.name === "agentEffort") choices[choices.runtime].reasoning_effort = input.value;
     else return;
+    await this.saveSelection();
+  }
+  async saveSelection() {
+    const revision = this.revision, c = this.context(), choices = this.choices;
     const selected = choices[choices.runtime];
     if (choices.runtime !== "codex" && (!selected.model || !selected.provider)) {this.render(); return;}
     this.saving = true; this.error = ""; this.onBusy(); this.render();

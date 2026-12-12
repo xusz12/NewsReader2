@@ -471,14 +471,21 @@ export class SettingsPanel {
     this.status("已撤销本页更改");
   }
   modelPaths(feature = "chat") {
-    return feature === "chat" ? {runtime:"agent.runtime",codex:"agent.codex",pi:"llm.pi_chat",dsh:"agent.dsh"}
-      : {runtime:`feature_models.${feature}.runtime`,codex:`feature_models.${feature}.codex`,pi:`feature_models.${feature}.pi`,dsh:`feature_models.${feature}.dsh`};
+    return feature === "chat" ? {runtime:"agent.runtime",codex:"agent.codex",pi:"llm.pi_chat",dsh:"agent.dsh",antigravity:"agent.antigravity"}
+      : {runtime:`feature_models.${feature}.runtime`,codex:`feature_models.${feature}.codex`,pi:`feature_models.${feature}.pi`,dsh:`feature_models.${feature}.dsh`,antigravity:`feature_models.${feature}.antigravity`};
   }
   modelConfig(feature = "chat") {
-    if (feature === "chat") return {runtime:this.draft.agent.runtime,codex:this.draft.agent.codex,pi:this.draft.llm.pi_chat,dsh:this.draft.agent.dsh || {provider:"",model:""}};
+    if (feature === "chat") {
+      const {runtime, codex, dsh = {provider:"",model:""}, antigravity = {provider:"antigravity",model:""}} = this.draft.agent;
+      return {runtime, codex, dsh, antigravity, pi:this.draft.llm.pi_chat};
+    }
     this.draft.feature_models ||= {};
-    return this.draft.feature_models[feature] ||= clone(feature.startsWith("reports_") ? this.modelConfig("reports")
-      : {runtime:this.draft.agent.runtime,codex:this.draft.agent.codex,pi:this.draft.llm.pi_chat,dsh:this.draft.agent.dsh || {provider:"",model:""}});
+    if (!this.draft.feature_models[feature]) {
+      const fallback = clone(this.modelConfig(feature.startsWith("reports_") ? "reports" : "chat"));
+      if (feature === "reports" && fallback.runtime === "antigravity") fallback.runtime = "pi";
+      this.draft.feature_models[feature] = fallback;
+    }
+    return this.draft.feature_models[feature];
   }
   modelState(feature) {
     if (!this.modelStates.has(feature)) this.modelStates.set(feature, {connectionSequence:0, catalogSequence:0, connectionResult:"", catalogNotice:"", testing:false});
@@ -601,6 +608,7 @@ export class SettingsPanel {
   codexOptions(feature) { return this.modelCatalog(feature, "codex").options?.filter(option => option.source !== "saved") || []; }
   providerOptions(feature) {
     const config = this.modelConfig(feature), catalog = this.modelCatalog(feature);
+    if (config.runtime === "antigravity") return catalog.options || [];
     if (config.runtime === "dsh") return (catalog.options || []).filter(m => m.provider === config.dsh?.provider);
     return catalog.model_options_by_provider?.[config.pi.provider] || [];
   }
@@ -613,7 +621,8 @@ export class SettingsPanel {
     const config = this.modelConfig(feature), catalog = this.modelCatalog(feature);
     const selected = config[config.runtime];
     const model = (config.runtime !== "codex" ? this.providerOptions(feature) : this.codexOptions(feature)).find(option => option.value === selected.model);
-    const missing = config.runtime !== "codex" && selected.provider && !model;
+    const missing = config.runtime !== "codex" && selected.provider && !model &&
+      (config.runtime !== "antigravity" || (catalog.options?.length && selected.model));
     const unsupported = model && selected.reasoning_effort && !model.reasoning_efforts?.includes(selected.reasoning_effort);
     return [this.modelState(feature).catalogNotice || catalog.notice || catalog.error,
       config.runtime === "codex" && config.codex.model && !this.codexOptions(feature).some(option => option.value === config.codex.model)
@@ -718,7 +727,7 @@ export class SettingsPanel {
       <label class="settings-toggle settings-switch"><span>仅对未读新闻分类</span><input type="checkbox" role="switch" name="classification.unread_only" ${d.classification?.unread_only ? "checked" : ""}></label>
       ${field("分类并发上限", "classification.concurrency", d.classification?.concurrency ?? 8, 'type="number" min="1" max="32" step="1" required')}
       </fieldset>
-      <fieldset class="field-options" id="decisionPreferences" aria-label="首选判断服务"><legend class="field-label">首选判断服务</legend>${d.api_providers.filter(p => ["jev", "openai-decisions"].includes(p.id)).map(p => `<label class="settings-toggle"><input type="radio" name="classification.provider" value="${p.id}" ${(d.classification?.provider || "jev") === p.id ? "checked" : ""}><span>${e(p.label)}</span></label>`).join("")}</fieldset>
+      <fieldset class="field-options" id="decisionPreferences" aria-label="首选判断服务"><legend class="field-label">首选判断服务</legend>${d.api_providers.filter(p => !p.translation_base_url).map(p => `<label class="settings-toggle"><input type="radio" name="classification.provider" value="${p.id}" ${(d.classification?.provider || "jev") === p.id ? "checked" : ""}><span>${e(p.label)}</span></label>`).join("")}</fieldset>
       <label class="settings-toggle settings-switch"><span>自动使用备用判断服务</span><input type="checkbox" role="switch" name="classification.fallback_enabled" ${d.classification?.fallback_enabled ? "checked" : ""}></label>
       <p class="muted" id="decisionKeyStatus" role="status" hidden></p>
       <p class="muted" id="decisionRouteStatus" role="status" hidden></p>
@@ -899,8 +908,8 @@ export class SettingsPanel {
     const description = $("#translationRouteDescription");
     if (!description) return;
     $("#apiFeatureSettingsBtn").hidden = this.draft.llm.translation.pi_fallback_enabled === false;
-    const order = this.translationOrder(), labels = {pi:"Pi", dsh:"DSH", ...Object.fromEntries(this.draft.api_providers.map(p => [p.id, p.label]))};
-    const missing = order.filter(p => !["pi", "dsh"].includes(p) && (!this.draft.api_status?.[p]?.configured || (p !== "deepseek" && !get(this.draft, this.apiConfig(p).model_path)?.trim())));
+    const order = this.translationOrder(), labels = Object.fromEntries([...runtimeOptions.map(p => [p.value, p.label]), ...this.draft.api_providers.map(p => [p.id, p.label])]);
+    const missing = order.filter(p => this.apiConfig(p) && (!this.draft.api_status?.[p]?.configured || (p !== "deepseek" && !get(this.draft, this.apiConfig(p).model_path)?.trim())));
     description.textContent = `调用顺序：${order.map(p => labels[p]).join(" → ")}。${missing.length ? `${missing.map(p => labels[p]).join("、")} 尚未配置密钥或模型，无法调用。` : ""}`;
   }
   updateDecisionKeys() {
@@ -962,7 +971,7 @@ export class SettingsPanel {
     const custom = options.some(option => option.value === model) ? "" : model;
     const id = control => this.apiId(provider, control);
     const action = control => `id="${id(control)}" data-api-action="${control}"`;
-    return `${provider === "deepseek" ? '<p class="muted">Pi 和 DSH 使用此密钥搜索和抓取网页，按成功请求单独计费。</p>' : ""}<div class="field-item"><label class="field-label" ${editing ? `for="${provider}Secret"` : ""}>API 密钥</label>
+    return `${provider === "deepseek" ? '<p class="muted">Pi、DSH 和 Antigravity 使用此密钥搜索和抓取网页，按成功请求单独计费。</p>' : ""}<div class="field-item"><label class="field-label" ${editing ? `for="${provider}Secret"` : ""}>API 密钥</label>
       ${configured ? `<code class="masked-secret">${e(service.masked_key || "••••••••")}</code>` : ''}
       ${service.environment_override ? `<p class="muted">当前由 ${e(config.secret_name)} 环境变量提供；保存和删除仅影响本地钥匙串，环境变量仍优先生效。</p>` : ""}
       ${editing ? `<input class="field-input" id="${provider}Secret" data-api-secret="${provider}" type="password" autocomplete="new-password" value="${e(state.secretDraft)}" placeholder="输入新的 API 密钥" ${state.savingSecret ? "disabled" : ""}><div class="button-row"><button class="btn-secondary" ${action("saveSecretBtn")} type="button" ${state.savingSecret ? "disabled" : ""}>保存密钥</button>${configured ? `<button class="btn-secondary" ${action("cancelSecretBtn")} type="button">取消</button>` : ""}</div>` : `<div class="button-row"><button class="btn-secondary" ${action("editSecretBtn")} type="button">更新密钥</button><button class="reader-action-btn danger" ${action("deleteSecretBtn")} type="button" ${state.savingSecret ? "disabled" : ""}>删除密钥</button></div>`}</div>
@@ -1094,21 +1103,23 @@ export class SettingsPanel {
     const panel = $(`[data-model-feature="${feature}"]`, $("#settingsContent"));
     if (!panel) return;
     const d = this.modelConfig(feature), paths = this.modelPaths(feature), codex = d.runtime === "codex", state = this.modelState(feature);
-    const catalog = this.modelCatalog(feature), options = this.codexOptions(feature);
-    const model = options.find(x=>x.value === d.codex.model);
+    const catalog = this.modelCatalog(feature), agy = d.runtime === "antigravity";
     const selected = d[d.runtime] || {}, selectedPath = paths[d.runtime];
+    const options = codex ? this.codexOptions(feature) : this.providerOptions(feature);
+    const model = options.find(option => option.value === selected.model);
     const providers = d.runtime === "dsh" ? [...new Set((catalog.options || []).map(m => m.provider))] : catalog.provider_options || [];
-    const notice = this.modelNotice(feature), piModel = this.providerOptions(feature).find(option => option.value === selected.model);
+    const notice = this.modelNotice(feature);
     const id = control => this.modelId(feature, control);
     const action = control => `id="${id(control)}" data-model-action="${control}"`;
     panel.innerHTML = `<div class="section-card-title"><span>${modelFeatures[feature]}</span></div><div class="form-group-grid">
       ${select("Runtime", paths.runtime, d.runtime, runtimeOptions, null)}
-      ${codex ? `${select("模型",paths.codex+".model",d.codex.model,options,"沿用本机默认",{preserveUnknown:false})}${select("推理强度",paths.codex+".reasoning_effort",d.codex.reasoning_effort,model?.reasoning_efforts || [],"沿用默认",{preserveUnknown:false})}`
-      : `${select("服务商",selectedPath+".provider",selected.provider,providers,"请选择服务商",{preserveUnknown:false})}${select("模型",selectedPath+".model",selected.model,this.providerOptions(feature),"请选择模型",{preserveUnknown:false})}${select("推理强度",selectedPath+".reasoning_effort",selected.reasoning_effort || "",piModel?.reasoning_efforts || [],"沿用默认",{preserveUnknown:false})}`}</div>
+      ${codex || agy ? "" : select("服务商", selectedPath+".provider", selected.provider, providers, "请选择服务商", {preserveUnknown:false})}
+      ${select("模型", selectedPath+".model", selected.model, options, codex ? "沿用本机默认" : "请选择模型", {preserveUnknown:agy && !Object.hasOwn(reportModelFeatures, feature)})}
+      ${select("推理强度", selectedPath+".reasoning_effort", selected.reasoning_effort || "", model?.reasoning_efforts || [], "沿用默认", {preserveUnknown:false})}</div>
       <div class="button-row"><button class="btn-secondary" ${action("refreshModelsBtn")} type="button" ${state.pendingCatalog?'disabled':''}>刷新模型目录</button><button class="btn-secondary" ${action("testConnectionBtn")} type="button" ${this.canTestModel(feature)?'':'disabled'}>${state.testing?'测试中…':'运行连接测试'}</button></div>
       <p class="muted" id="${id("modelsNotice")}" role="status" ${notice?'':'hidden'}>${e(notice)}</p><div class="terminal-box" id="${id("connTestTerminal")}" data-status="${testResultStatus(state.connectionResult)}" role="status" ${state.connectionResult?'':'hidden'}>${e(state.connectionResult || "")}</div>
       ${feature === "chat" ? `<div class="form-group-grid" id="chatRetention">${select("临时会话保留时间","agent.session_ttl_hours",String(this.draft.agent.session_ttl_hours),[{value:"24",label:"24 小时"},{value:"72",label:"72 小时"}],null)}</div>` : ""}`;
-    $(`select[name="${selectedPath}.reasoning_effort"]`, panel).disabled = !(codex ? model : piModel)?.reasoning_efforts?.length;
+    $(`select[name="${selectedPath}.reasoning_effort"]`, panel).disabled = !model?.reasoning_efforts?.length;
     this.selects.refresh(panel);
   }
   updateCollectionStatus(data) {
@@ -1224,7 +1235,7 @@ export class SettingsPanel {
     const route = $("#decisionRouteStatus");
     route.hidden = !p?.fallback_enabled;
     if (!route.hidden) {
-      if (p.waiting_for_service) route.textContent = "两家判断服务暂不可用，等待恢复或配置密钥。";
+      if (p.waiting_for_service) route.textContent = "判断服务暂不可用，等待恢复或配置密钥。";
       else if (p.using_backup) route.textContent = `当前使用备用服务 ${p.provider_label}，等待首选 ${p.preferred_label} 恢复。`;
       else route.textContent = `当前使用首选服务 ${p.preferred_label}。`;
     }
@@ -1508,7 +1519,10 @@ export class SettingsPanel {
     const button = this.modelElement(feature, "refreshModelsBtn");
     if (button) button.disabled = true;
     try {
-      const data = await api("/api/settings/models", {method:"POST", body:{...draft, refresh:!automatic}});
+      const report = draft.runtime === "antigravity" && Object.hasOwn(reportModelFeatures, feature);
+      const data = report
+        ? await api("/api/reports/model-options", {method:"POST", body:{runtime:draft.runtime,kind:feature === "reports" ? "morning" : "weekly",refresh:!automatic}})
+        : await api("/api/settings/models", {method:"POST", body:{...draft, refresh:!automatic}});
       if (!current()) return;
       const unchanged = JSON.stringify(this.modelCatalog(feature)) === JSON.stringify(data.catalog);
       if (draft.runtime !== "codex" || !data.catalog.error || data.catalog.options?.length || !this.catalogs.has(key))

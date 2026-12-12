@@ -33,6 +33,7 @@ for name, path in {
 (RUNTIME / 'daily').mkdir()
 (RUNTIME / 'settings.json').write_text(json.dumps({'llm': {'pi_chat': {'provider': 'test', 'model': 'test-model'}}}))
 import agent_notifications
+import antigravity_models
 import database_schema
 import dsh_models
 import flask
@@ -142,7 +143,7 @@ def control_fixture_reminder():
         reminder_fixture["book"] = [item if isinstance(item, dict) else
                                     {"title":item, "mode":"agent", "instruction":"查询会议公告和会前准备",
                                      "schedule":{"kind":"once","at":planned}} for item in value["book"]]
-        service.send("main","请安排测试会议提醒",str(uuid.uuid4()), quote=value.get("quote"))
+        service.send("main","请安排测试会议提醒",str(uuid.uuid4()), quote=value.get("quote"), quotes=value.get("quotes", ()))
     if "hold" in value:
         if value["hold"]:
             reminder_fixture["release"].clear()
@@ -599,6 +600,11 @@ pi_models.metadata = periodic_reports.report_model.pi_metadata = lambda request:
 dsh_models.catalog = lambda **kwargs: {'error': '', 'notice': '', 'options': [
     {'provider': 'fixture', 'value': 'news-model', 'label': 'news-model', 'reasoning_efforts': ['low', 'high']}]}
 dsh_models.metadata = lambda request: {'contextWindow': 65536, 'maxTokens': 8192, 'reasoning_efforts': ['low', 'high']}
+antigravity_models.catalog = lambda **kwargs: {'error': '', 'notice': '', 'options': [
+    {'provider': 'antigravity', 'value': 'gemini-4-hydrogen', 'label': 'Gemini 4 Hydrogen', 'reasoning_efforts': ['low', 'high']},
+    {'provider': 'antigravity', 'value': 'gemini-qa', 'label': 'Gemini QA', 'reasoning_efforts': ['low', 'high']}]}
+antigravity_models.report_capacities = lambda: {
+    'gemini-4-hydrogen': {'contextWindow': 1048576, 'maxTokens': 65536}}
 
 
 def fixture_report_model(config, prompt):

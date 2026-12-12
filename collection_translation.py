@@ -17,6 +17,7 @@ FAILURE_REASONS = {
     "translation_unconfigured": "翻译服务缺少密钥或模型配置。",
     "translation_pi_failed": "后备翻译任务执行失败。",
     "translation_dsh_failed": "后备翻译任务执行失败。",
+    "translation_antigravity_failed": "Antigravity 后备翻译任务执行失败。",
     "collection_invalid_item": "采集到的新闻数据无效，无法入库。",
     "HTTP_401": "翻译服务未接受当前凭据。",
     "HTTP_403": "翻译服务拒绝了访问请求。",
@@ -143,7 +144,7 @@ def http_translate(raw, settings, provider):
 
 def pi_translate(raw, settings):
     runtime = settings["llm"]["translation"].get("fallback_runtime", "pi")
-    config = settings["agent"]["dsh"] if runtime == "dsh" else settings["llm"]["pi_chat"]
+    config = settings["llm"]["pi_chat"] if runtime == "pi" else settings["agent"][runtime]
     if not config.get("provider") or not config.get("model"):
         raise ValueError("translation_unconfigured")
     prompt = "\n\n".join(part["content"] for part in messages(raw))
@@ -165,7 +166,7 @@ def translate(raw, settings):
     failures = []
     for provider in [*providers, *([config.get("fallback_runtime", "pi")] if config.get("pi_fallback_enabled", True) else [])]:
         try:
-            return pi_translate(raw, settings) if provider in ("pi", "dsh") else http_translate(raw, settings, provider)
+            return pi_translate(raw, settings) if provider in model_apis.TRANSLATION_FALLBACK_RUNTIMES else http_translate(raw, settings, provider)
         except Exception as exc:
             originals = original_fields(raw)
             if not any(has_foreign_words(text) for text in originals.values()):

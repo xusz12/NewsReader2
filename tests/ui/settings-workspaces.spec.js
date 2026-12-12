@@ -29,7 +29,7 @@ for (const width of [1440,390]) {
     await expect(visible.locator('#scheduleSettings')).toBeVisible();
     await expect(visible.locator('#reportModelSettings [data-model-feature]')).toHaveCount(2);
     await openSettingsItem(page,'deepseek');
-    await expect(visible.locator('details[data-api-provider]')).toHaveCount(4);
+    await expect(visible.locator('details[data-api-provider]')).toHaveCount(5);
     await expect(visible.locator('details[data-api-provider][open]')).toHaveCount(0);
     for (const [query, target, group] of [
       ['午报模型','reportDailyModel','research'], ['Jev 密钥','apiTitle-jev','services'],

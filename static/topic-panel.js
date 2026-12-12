@@ -547,7 +547,7 @@ export class TopicPanel {
     const filteredNode = nodes.find(node => node.id === this.filter);
     let notice = "";
     if (topic.archived_at) notice = '<p class="muted topic-status" role="status">已归档，停止收录新新闻。恢复后从新的入库新闻继续跟踪。</p>';
-    else if (this.matchingWaiting) notice = '<p class="muted topic-status" role="status">两家判断服务暂不可用，等待恢复或配置密钥。</p>';
+    else if (this.matchingWaiting) notice = '<p class="muted topic-status" role="status">判断服务暂不可用，等待恢复或配置密钥。</p>';
     else if (!this.configured) notice = '<p class="muted topic-status">判断服务尚未配置，相关新闻归属等待处理。请在「API 密钥与连接」中配置密钥。</p>';
     else if (this.matchingError) notice = '<div class="button-row error-state topic-error" role="status">判断服务暂时无法完成主题判断，请检查「自动分类与判断」中的服务选择后重试。<button class="btn-secondary" type="button" data-topic-action="retry">重试</button></div>';
     const all = this.filter ? '<button class="reader-action-btn reader-action-btn--meta" type="button" data-topic-action="all">全部新闻</button>' : '';

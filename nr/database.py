@@ -44,6 +44,7 @@ class Database:
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=15)
         conn.row_factory = sqlite3.Row
+        conn.create_function("nr_lower", 1, lambda value: None if value is None else str(value).lower(), deterministic=True)
         register_feed_functions(conn)
         return conn
 

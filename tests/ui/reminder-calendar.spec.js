@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { openNavigation, openSettings } from "./helpers.js";
+import { checkReadingAppearances, openNavigation, openSettings } from "./helpers.js";
 
 const api = "/api/personal-assistant/reminders";
 const view = "#feedColReminders";
@@ -12,6 +12,7 @@ async function openCalendar(page) {
 
 async function book(request) {
   await request.post("/__test/personal-assistant", {data:{reset:true}});
+  await request.post("/__test/personal-reminder", {data:{now:"2026-12-07 08:00"}});
   const {today} = await (await request.get(api + "/calendar")).json();
   const date = new Date(today.slice(0, 7) + "-09T12:00:00Z");
   date.setUTCMonth(date.getUTCMonth() + 1);
@@ -290,4 +291,34 @@ test("报告引文可往返，库外新闻保留原话和原站链接",async ({p
   await expect(source).toContainText("待核实的安排");
   await expect(source.locator("[data-quote-open]")).toHaveCount(0);
   await expect(source.getByRole("link",{name:"查看来源网站原文"})).toHaveAttribute("href",sources[1].url);
+});
+
+for (const width of [1440,1100,390]) test.describe('提醒多引文 ' + width, () => {
+  test.use({viewport:{width,height:900},isMobile:width<=920,hasTouch:width<=920});
+  test('同一原始委托中的每段引文分别定位并恢复对应入口',async ({page,request}) => {
+    await request.post('/__test/personal-assistant',{data:{reset:true}});
+    await request.post('/__test/reports',{data:{}});
+    const {items} = await (await request.get('/api/news?per=100&read_filter=all')).json();
+    const news = items.find(item => item.detail_ready && item.url);
+    const quotes = [{item_id:news.id,title:news.title,url:news.url,quote_text:'新闻引文',quote_source:'original'},
+      {item_id:'report:report-evening',url:'newsreader-report:report-evening',title:'合成晚报',quote_source:'original',quote_text:'报告引文'}];
+    await request.post('/__test/personal-reminder',{data:{now:'2026-12-07 08:00',quotes,book:[
+      {mode:'direct',title:'核对两份材料',message_text:'对照新闻和报告。',schedule:{kind:'once',at:'2026-12-09 09:00'}}]}});
+    await expect.poll(async () => (await (await request.get(api)).json()).reminders.length).toBe(1);
+    await page.goto('/'); await openCalendar(page);
+    if (width <= 920) await page.locator('#reminderAgenda .news-card').first().click();
+    const source = page.locator('#reminderDetail [data-fold="source"]');
+    await source.locator('summary').click();
+    await expect(source.locator('[data-quote-open]')).toHaveText([news.title,'合成晚报']);
+    await checkReadingAppearances(page, async scale => {
+      const metrics = await source.evaluate(el => [el.scrollWidth-el.clientWidth, Number(getComputedStyle(el).getPropertyValue('--reading-scale')),
+        [...el.querySelectorAll('[data-quote-open]')].every(link => link.getBoundingClientRect().width <= el.clientWidth + 1)]);
+      expect(metrics[0]).toBeLessThanOrEqual(1); expect(metrics.slice(1)).toEqual([scale,true]);
+    });
+    const report = source.locator('[data-quote-open="1"]');
+    await report.click();
+    await expect(page.locator('#reportProse')).toBeVisible();
+    await page.locator(width <= 920 ? '#mobileReaderBackBtn' : '#reportReminderBackBtn').click();
+    await expect(report).toBeFocused();
+  });
 });

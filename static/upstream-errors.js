@@ -9,7 +9,7 @@ import { confirmAction } from "./confirm-dialog.js";
 
 const classificationReasons = { http_401: "鉴权失败（HTTP 401）", http_403: "无调用权限（HTTP 403）", http_429: "请求限流（HTTP 429）",
   http_529: "服务过载（HTTP 529）", network_error: "网络连接失败", invalid_response: "模型返回格式异常",
-  insufficient_quota: "账户额度不足", decision_refused: "模型拒绝回答，未保存判断结果",
+  authentication_failed: "API 密钥鉴权失败", insufficient_quota: "账户额度不足", decision_refused: "模型拒绝回答，未保存判断结果",
   unsupported_decision_model: "判断模型不受支持", classification_failed: "模型调用失败", worker_unavailable: "分类服务暂不可用", interrupted: "分类任务中断" };
 
 const recordsFrom = data => (data.records || (data.days || []).flatMap(day => day.groups.flatMap(group =>

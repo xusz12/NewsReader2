@@ -5,6 +5,7 @@ import codex_client
 import oar_client
 import pi_models
 import dsh_models
+import antigravity_models
 from llm_client import _pi_subprocess_env
 
 
@@ -12,7 +13,7 @@ def run(config, prompt, *, task, timeout):
     if task not in {"translation", "connection_test", "recommendation_rules"}:
         raise ValueError("invalid_runtime_task")
     runtime = config.get("runtime")
-    if runtime not in {"pi", "dsh", "codex"} or (task == "translation" and runtime == "codex"):
+    if runtime not in {"pi", "dsh", "codex", "antigravity"} or (task == "translation" and runtime == "codex"):
         raise ValueError("invalid_agent_runtime")
     with tempfile.TemporaryDirectory(prefix="newsreader-runtime-") as directory:
         root = Path(directory)
@@ -24,7 +25,8 @@ def run(config, prompt, *, task, timeout):
             parser = codex_client.OarEventParser().parse
             env = codex_client.oar_environment()
         else:
-            selected = (dsh_models if runtime == "dsh" else pi_models).normalize_config(config.get(runtime, {}))
+            models = {"pi": pi_models, "dsh": dsh_models, "antigravity": antigravity_models}[runtime]
+            selected = models.normalize_config(config.get(runtime, {}))
             if not selected["provider"] or not selected["model"]:
                 raise ValueError(f"{runtime}_model_not_selected")
             request = oar_client.bridge_request(prompt=prompt, resume_prompt="", state_dir=root / "state",

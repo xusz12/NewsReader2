@@ -21,19 +21,58 @@ test.beforeEach(async ({request}) => {
   }});
 });
 
-for (const width of [390, 1440]) for (const runtime of ['pi', 'codex', 'dsh'])
+test('Antigravity 目录暂不可用时可返回原会话，刷新后可启用已保存的模型', async ({page,request}) => {
+  const original = await (await request.get('/api/settings')).json();
+  const agent = {...original.agent,antigravity:{provider:'antigravity',model:'gemini-qa'}};
+  expect((await request.put('/api/settings',{data:{agent}})).ok()).toBe(true);
+  await page.route('**/agent/model-options?**', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('runtime') !== 'antigravity' || params.has('refresh')) return route.continue();
+    const response = await route.fetch();
+    await route.fulfill({json:{...(await response.json()),catalog:{options:[],error:'oar_antigravity_auth',notice:'请在本机 agy 登录后刷新模型目录。'}}});
+  });
+  try {
+    await page.goto('/');
+    await page.locator('#feedColFeed [data-filter="all"]').click();
+    await openNews(page, 'ui-000');
+    await page.locator('#agentModelTrigger').click();
+    await choosePicker(page, 'Agent Runtime','Antigravity (AGY)');
+    await expect(page.locator('.agent-model-status')).toContainText('登录');
+    await page.locator('[data-agent-model-close]').click();
+    await expect(page.locator('#agentSendBtn')).toBeEnabled();
+    await expect(page.locator('#agentModelTrigger')).toHaveAttribute('title','当前会话模型：test-model · low');
+    await page.locator('#agentModelTrigger').click();
+    await choosePicker(page, 'Agent Runtime','Antigravity (AGY)');
+    await page.getByRole('button',{name:'刷新模型目录',exact:true}).click();
+    await expect(page.locator('#agentSendBtn')).toBeEnabled();
+    const session = (await (await request.get('/api/news/ui-000/agent/session')).json()).session;
+    expect(session).toMatchObject({provider:'antigravity',model:'gemini-qa'});
+  } finally {
+    expect((await request.put('/api/settings',{data:{agent:original.agent}})).ok()).toBe(true);
+  }
+});
+
+for (const width of [390, 1440]) for (const runtime of ['pi', 'codex', 'dsh', 'antigravity'])
   test(`临时模型仅用于当前会话，新会话与其他新闻沿用默认 ${width} ${runtime}`, async ({page, request}) => {
     await page.setViewportSize({width, height:900});
     const original = await (await request.get('/api/settings')).json();
     const base = '/api/news/ui-000/agent';
-    const model = {pi:'comparison-model',codex:'ui-catalog-a',dsh:'news-model'}[runtime];
-    const option = {pi:model+' · test',codex:model,dsh:model+' · fixture'}[runtime];
+    const model = {pi:'comparison-model',codex:'ui-catalog-a',dsh:'news-model',antigravity:'gemini-qa'}[runtime];
+    const option = {pi:model+' · test',codex:model,dsh:model+' · fixture',antigravity:'Gemini QA'}[runtime];
     await page.goto('/');
     await page.locator('#feedColFeed [data-filter="all"]').click();
     await openNews(page, 'ui-000');
     await page.locator('#agentModelTrigger').click();
     await expect(page.locator('#agentModelTitle')).toHaveText('当前会话模型');
-    if (runtime !== 'pi') await choosePicker(page, 'Agent Runtime', runtime === 'dsh' ? 'DSH' : 'Codex');
+    if (runtime !== 'pi') await choosePicker(page, 'Agent Runtime', {dsh:'DSH',codex:'Codex',antigravity:'Antigravity (AGY)'}[runtime]);
+    if (runtime === 'antigravity') {
+      const refreshed = page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith('/agent/model-options') && url.searchParams.get('runtime') === runtime && url.searchParams.get('refresh') === '1';
+      });
+      await page.getByRole('button',{name:'刷新模型目录',exact:true}).click();
+      expect((await refreshed).ok()).toBe(true);
+    }
     await expect(page.getByRole('combobox', {name:'Agent 模型', exact:true})).toBeEnabled();
     await choosePicker(page, 'Agent 模型', option);
     await expect(page.getByRole('combobox', {name:'Agent 推理程度', exact:true})).toBeEnabled();

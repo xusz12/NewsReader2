@@ -20,7 +20,7 @@ def fixture(tmp_path, monkeypatch):
     return app, client, '/api/news/' + item['id'] + '/agent', settings
 
 
-@pytest.mark.parametrize('runtime', ['codex','pi'])
+@pytest.mark.parametrize('runtime', ['codex','pi','antigravity'])
 def test_change_model_keeps_transcript_and_next_job_uses_choice(fixture, runtime):
     app, client, base, settings = fixture
     first = client.post(base + '/jobs', json={'question':'第一轮问题'}).json
@@ -47,12 +47,13 @@ def test_change_model_keeps_transcript_and_next_job_uses_choice(fixture, runtime
     assert json.loads(saved['executor_config'])['reasoning_effort'] == 'high'
 
 
-def test_retry_uses_original_dsh_binding_after_manual_model_switch(fixture, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("runtime", "provider"), [("dsh", "fixture"), ("antigravity", "antigravity")])
+def test_retry_uses_original_binding_after_manual_model_switch(fixture, tmp_path, monkeypatch, runtime, provider):
     import sys
     from nr import agent_jobs
 
     app, client, base, settings = fixture
-    settings["agent"].update(runtime="dsh", dsh={"provider":"fixture","model":"original","reasoning_effort":"high"})
+    settings["agent"].update({"runtime":runtime, runtime:{"provider":provider,"model":"original","reasoning_effort":"high"}})
     first = client.post(base + "/jobs", json={"question":"原问题"}).json
     thread = first["session"]["id"]
     with app.runtime.db.agent_connect() as conn:
@@ -73,7 +74,7 @@ def test_retry_uses_original_dsh_binding_after_manual_model_switch(fixture, tmp_
     monkeypatch.setattr(agent_jobs, "bridge_command", lambda _: [sys.executable, "-c", program, str(capture)])
     assert app.runtime.agent.process_pending_agent_once()
     request = json.loads(capture.read_text())
-    assert (request["runtime"], request["provider"], request["model"], request["reasoning_effort"]) == ("dsh", "fixture", "original", "high")
+    assert (request["runtime"], request["provider"], request["model"], request["reasoning_effort"]) == (runtime, provider, "original", "high")
     assert not Path(request["state_dir"]).exists() and not native.exists()
     snapshot = client.get(base + "/session").json
     assert snapshot["session"]["provider"] == "codex" and snapshot["jobs"][-1]["status"] == "succeeded"

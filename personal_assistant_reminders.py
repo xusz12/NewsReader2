@@ -58,6 +58,24 @@ def initialize(conn):
         conn.execute("ALTER TABLE job_reminders ADD COLUMN runtime TEXT")
 
 
+def migrate_queue_quotes(conn):
+    column = conn.execute("SELECT hidden FROM pragma_table_xinfo('queued_chat') WHERE name='quotes_json'").fetchone()
+    if column and column[0]:
+        return
+    if column:
+        conn.execute("""UPDATE queued_chat SET selection_json=json_set(selection_json,'$.quotes',json(quotes_json))
+                        WHERE quotes_json IS NOT NULL""")
+        conn.execute("ALTER TABLE queued_chat DROP COLUMN quotes_json")
+    conn.execute("""ALTER TABLE queued_chat ADD COLUMN quotes_json TEXT
+                    GENERATED ALWAYS AS (json_extract(selection_json,'$.quotes')) VIRTUAL""")
+
+
+def queued_quotes(row):
+    if row["quotes_json"]:
+        return json.loads(row["quotes_json"])
+    return [json.loads(row["quote_json"])] if row["quote_json"] else []
+
+
 def stamp(value):
     return value.astimezone(timezone.utc).isoformat(timespec="milliseconds")
 

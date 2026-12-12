@@ -48,6 +48,80 @@ def fake_decisions(monkeypatch, choices=None):
     return calls
 
 
+def fake_gemini(monkeypatch, choices=None):
+    calls = []
+    def send(request, **kwargs):
+        body = json.loads(request.data)
+        calls.append((request, body))
+        answers = {}
+        for name, q in body["questions"].items():
+            if q["type"] == "noul":
+                answers[name] = {"type": "noul", "noul": .2, "confidence": .8}
+            else:
+                choice = (choices or {}).get(name, "AI" if name == "topic" else "属于")
+                answers[name] = {"type": "choice", "choice": choice, "confidence": 1,
+                                 "probabilities": {k: float(k == choice) for k in q["criteria"]}}
+        return io.StringIO(json.dumps({"answers": answers, "usage": {"total_input_tokens": 100}}))
+    monkeypatch.setattr(nc, "urlopen", send)
+    return calls
+
+
+def test_gemini_native_classification_and_rubric(monkeypatch):
+    calls = fake_gemini(monkeypatch)
+    result = nc.classify("新闻标题", "gemini-key", "gemini-decision-1", provider="gemini-decisions")
+    request, body = calls[0]
+    assert request.full_url == "https://generativelanguage.googleapis.com/v1beta/decisions"
+    assert request.get_header("X-goog-api-key") == "gemini-key"
+    assert request.get_header("Authorization") is None
+    assert body["model"] == result["model"] == "gemini-decision-1"
+    assert body["input"] == "新闻标题"
+    assert body["questions"]["topic"] == nc.RULES["questions"]["topic"]
+    assert body["questions"]["china_focus"]["criteria"] == {
+        k + "_description": v for k, v in nc.RULES["questions"]["china_focus"]["criteria"].items()}
+    assert result["category"] == "ai" and result["provider"] == "gemini-decisions"
+    assert json.loads(result["usage_json"]) == {"total_input_tokens": 100}
+
+
+def test_gemini_invalid_key_allows_failover(monkeypatch):
+    def send(request, **kwargs):
+        detail = {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "API_KEY_INVALID"}
+        body = {"error": {"code": 400, "details": [detail]}}
+        raise HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(json.dumps(body).encode()))
+    monkeypatch.setattr(nc, "urlopen", send)
+    with pytest.raises(nc.ClassificationError, match="authentication_failed") as failed:
+        nc.classify("新闻标题", "invalid-key", "gemini-decision-1", provider="gemini-decisions")
+    assert failed.value.block_config and nc.service_unavailable(failed.value)
+
+
+def test_gemini_refusal_and_missing_answers():
+    with pytest.raises(ValueError, match="decision_refused"):
+        protocol.normalize_response("gemini-decisions", {"prompt_feedback": {"block_reason": "safety"}, "answers": {}}, nc.RULES["questions"])
+    with pytest.raises(ValueError, match="invalid_response"):
+        protocol.normalize_response("gemini-decisions", {"answers": {}}, nc.RULES["questions"])
+
+
+def test_gemini_settings_catalog_and_connection(api_fixture, monkeypatch):
+    _, client, secrets = api_fixture
+    secrets["GEMINI_API_KEY"] = "gemini-key"
+    current = client.get("/api/settings").json
+    assert client.put("/api/settings", json={"llm": current["llm"], "classification": {"provider": "gemini-decisions"}}).status_code == 200
+    assert tasks.classification_config() == ("gemini-key", "gemini-decision-1", "gemini-decisions")
+    assert client.get("/api/news/classification").json["provider_label"] == "Gemini Decision 1"
+    def send(req, **kwargs):
+        assert req.get_header("X-goog-api-key") == "gemini-key"
+        if req.data:
+            assert json.loads(req.data)["questions"]["connection_check"]["type"] == "noul"
+            return Reply({"answers": {"connection_check": {"type": "noul", "noul": .95, "confidence": .95}}})
+        assert req.full_url == "https://generativelanguage.googleapis.com/v1beta/models/gemini-decision-1"
+        return Reply({"name": "models/gemini-decision-1"})
+    monkeypatch.setattr(preferences, "urlopen", send)
+    catalog = client.post("/api/settings/apis/gemini-decisions/models").json["catalog"]
+    assert catalog["source"] == "official" and [m["value"] for m in catalog["options"]] == ["gemini-decision-1"]
+    assert client.post("/api/settings/apis/gemini-decisions/test", json={}).json["ok"]
+    assert client.post("/api/settings/apis/gemini-decisions/test", json={"model": "gemini-chat"}).status_code == 400
+    assert client.put("/api/settings", json={"llm": current["llm"], "api_models": {"gemini-decisions": {"model": "gemini-chat"}}}).status_code == 400
+
+
 def test_combined_request_limits_recommendations_to_the_title(monkeypatch):
     calls = fake_decisions(monkeypatch)
     question = news_recommendations.compile_rule({"interests": ["技术突破"], "exclusions": []})["question"]
@@ -106,28 +180,33 @@ def test_invalid_or_refused_answer_never_becomes_a_business_result(monkeypatch, 
 
 
 @pytest.mark.parametrize('choice', ['新增节点', '不收录', '信息不足', 'existing'])
-def test_decisions_drives_membership_and_milestones_with_classification_disabled(env, monkeypatch, choice):
+@pytest.mark.parametrize("provider", ["openai-decisions", "gemini-decisions"])
+def test_decisions_drives_membership_and_milestones_with_classification_disabled(env, monkeypatch, choice, provider):
+    model = protocol.SUPPORTED_MODELS[provider][0]
+    upstream = fake_gemini if provider == "gemini-decisions" else fake_decisions
     connect, service, agent_calls = env
     ident = ready(service)
     old = service.detail(ident)['nodes'][0]
-    calls = fake_decisions(monkeypatch, {'milestone': 'existing:' + old['id'] if choice == 'existing' else choice})
-    worker = nc.Service(connect, lambda: ('key', 'gpt-6-luna', 'openai-decisions'), topic_queue=tt.MatchQueue())
-    worker.configure(8, enabled=False, unread_only=True, provider='openai-decisions')
+    calls = upstream(monkeypatch, {'milestone': 'existing:' + old['id'] if choice == 'existing' else choice})
+    worker = nc.Service(connect, lambda: ('key', model, provider), topic_queue=tt.MatchQueue())
+    worker.configure(8, enabled=False, unread_only=True, provider=provider)
     with closing(connect()) as db:
         article(db, 'news')
-    assert worker.process_one('key', 'gpt-6-luna', provider='openai-decisions')
+    assert worker.process_one('key', model, provider=provider)
     with closing(connect()) as db, db:
         db.execute('UPDATE topic_checks SET updated_at=0')
         assert db.execute('SELECT status FROM item_classifications').fetchone()[0] == 'pending'
     service.process_one()
-    assert worker.process_one('key', 'gpt-6-luna', provider='openai-decisions')
+    assert worker.process_one('key', model, provider=provider)
     detail = service.detail(ident)
     assert detail['total'] == 1
     assert len(detail['nodes']) == 1 + int(choice == '新增节点')
     with closing(connect()) as db:
         saved = json.loads(db.execute('SELECT result_json FROM topic_checks').fetchone()[0])
-    assert saved['provider'] == saved['horizontal']['provider'] == 'openai-decisions'
-    assert calls[-1][1]['input'][0]['content'][0]['data']['summary'] == '监管机构已批准本次交易'
+    assert saved['provider'] == saved['horizontal']['provider'] == provider
+    evidence = calls[-1][1]['input']
+    state = json.loads(evidence)['state'] if provider == 'gemini-decisions' else evidence[0]['content'][0]['data']
+    assert state['summary'] == '监管机构已批准本次交易'
     assert len(agent_calls) == 2
 
 

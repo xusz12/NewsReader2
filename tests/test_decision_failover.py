@@ -17,11 +17,17 @@ from test_news_classification import conn, insert, response
 from test_topic_tracking import article, env, ready
 
 
-MODELS = {'jev': 'jev-latest', 'openai-decisions': 'gpt-6-luna'}
+MODELS = {'jev': 'jev-latest', 'openai-decisions': 'gpt-6-luna', 'gemini-decisions': 'gemini-decision-1'}
 
 
 def config(provider):
     return 'key-' + provider, MODELS[provider], provider
+
+
+def original_pair(provider):
+    if provider == "gemini-decisions":
+        return "", MODELS[provider], provider
+    return config(provider)
 
 
 def db_factory(conn):
@@ -46,7 +52,7 @@ def run(service, provider):
 
 @pytest.mark.parametrize('primary', decision_protocol.PROVIDERS)
 def test_failover_and_single_recovery_probe_with_concurrent_work(conn, primary):
-    backup = decision_protocol.alternate(primary)
+    backup = decision_protocol.alternates(primary)[0]
     now = [1000]
     calls = []
     probing, release = threading.Event(), threading.Event()
@@ -97,7 +103,7 @@ def test_both_unavailable_back_off_independently_without_claiming_idle_work(conn
         if provider in errors:
             raise errors[provider]
         return {**nc.parse_response(response()), 'provider': provider}
-    service = nc.Service(db_factory(conn), lambda: config('jev'), runner, backup_config=config, clock=lambda: now[0])
+    service = nc.Service(db_factory(conn), lambda: config('jev'), runner, backup_config=original_pair, clock=lambda: now[0])
     service.configure(8, fallback_enabled=True)
     enqueue(conn, 'first')
     assert run(service, 'jev')
@@ -138,7 +144,7 @@ def test_same_news_retries_on_first_available_provider(conn, monkeypatch, code, 
             raise nc.ClassificationError('network_error', retryable=True)
         return {**nc.parse_response(response()), 'provider': provider}
 
-    service = nc.Service(db_factory(conn), lambda: config('jev'), runner, backup_config=config, clock=lambda: now[0])
+    service = nc.Service(db_factory(conn), lambda: config('jev'), runner, backup_config=original_pair, clock=lambda: now[0])
     service.configure(8, fallback_enabled=True)
     enqueue(conn, 'only-news-item')
     assert run(service, 'jev')
@@ -171,7 +177,7 @@ def test_repeated_failures_keep_the_same_interval_for_news_and_topic_matches(env
         calls.append(provider)
         raise nc.ClassificationError(code, retryable=True)
 
-    service = nc.Service(connect, lambda: config('jev'), runner, backup_config=config,
+    service = nc.Service(connect, lambda: config('jev'), runner, backup_config=original_pair,
                          topic_queue=tt.MatchQueue(), clock=lambda: now[0])
     service.configure(1, fallback_enabled=True)
     with closing(connect()) as db:
@@ -197,7 +203,7 @@ def test_only_provider_unavailability_switches(conn, code, should_switch):
             raise nc.ClassificationError(code, retryable=code in {'network_error', 'invalid_response'},
                                          block_config=code in {'http_401', 'http_422', 'insufficient_quota'})
         return {**nc.parse_response(response()), 'provider': provider}
-    service = nc.Service(db_factory(conn), lambda: config('jev'), runner, backup_config=config)
+    service = nc.Service(db_factory(conn), lambda: config('jev'), runner, backup_config=original_pair)
     service.configure(8, fallback_enabled=True)
     enqueue(conn, 'test')
     assert run(service, 'jev')
@@ -222,7 +228,7 @@ def test_no_unauthorized_second_call(conn, mode):
     enqueue(conn, 'test')
     assert run(service, 'jev')
     assert calls == ['jev']
-    assert backup_reads == (['openai-decisions'] if mode == 'missing-backup' else [])
+    assert backup_reads == (['openai-decisions', 'gemini-decisions'] if mode == 'missing-backup' else [])
     assert dict(conn.execute('SELECT attempts,status FROM item_classifications').fetchone()) == {'attempts':1, 'status':'pending'}
 
 
@@ -271,9 +277,28 @@ def test_settings_persistence_and_live_route_when_primary_key_missing(api_fixtur
     assert progress['configured'] and progress['using_backup'] and progress['active_provider'] == 'openai-decisions'
     assert client.get('/api/topics').json['matching_configured']
     keys.clear()
+    keys['GEMINI_API_KEY'] = 'gemini-key'
+    assert client.get('/api/news/classification').json['active_provider'] == 'gemini-decisions'
+    keys.clear()
     assert client.get('/api/news/classification').json['waiting_for_service']
     keys['TYPESAFE_API_KEY'] = 'restored-key'
     assert client.get('/api/news/classification').json['active_provider'] == 'jev'
+
+
+def test_two_failed_providers_hand_off_the_same_item_to_gemini(conn):
+    calls = []
+    def runner(title, key, model, provider="jev"):
+        calls.append(provider)
+        if provider != "gemini-decisions":
+            raise nc.ClassificationError("http_503", retryable=True)
+        return {**nc.parse_response(response()), "model": model, "provider": provider}
+    service = nc.Service(db_factory(conn), lambda: config("jev"), runner, backup_config=config)
+    service.configure(1, fallback_enabled=True)
+    enqueue(conn, "news")
+    assert run(service, "jev")
+    assert calls == ["jev", "openai-decisions", "gemini-decisions"]
+    assert tuple(conn.execute("SELECT status, attempts, provider FROM item_classifications").fetchone()) == (
+        "done", 1, "gemini-decisions")
 
 
 def test_late_failure_cannot_reopen_recovered_primary(conn):
@@ -289,7 +314,7 @@ def test_late_failure_cannot_reopen_recovered_primary(conn):
         if title == 'outage' and provider == 'jev':
             raise nc.ClassificationError('network_error', retryable=True)
         return {**nc.parse_response(response()), 'provider': provider}
-    service = nc.Service(db_factory(conn), lambda: config('jev'), runner, backup_config=config, clock=lambda: now[0])
+    service = nc.Service(db_factory(conn), lambda: config('jev'), runner, backup_config=original_pair, clock=lambda: now[0])
     service.configure(2, fallback_enabled=True)
     enqueue(conn, 'slow')
     thread = threading.Thread(target=run, args=(service, 'jev'))

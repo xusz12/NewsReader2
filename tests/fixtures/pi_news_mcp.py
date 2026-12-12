@@ -19,7 +19,7 @@ for line in sys.stdin:
     elif method == 'tools/list':
         result = {'tools': [{'name': name, 'description': 'Synthetic web search fixture',
             'inputSchema': {'type': 'object', 'properties': {('url' if name == 'web_fetch' else 'query'): {'type': 'string'}}, 'required': ['url' if name == 'web_fetch' else 'query']}}
-            for name in (['web_search', 'web_fetch'] if '--managed' in sys.argv else ['web_search', 'hidden_tool'])]}
+            for name in (['report_status'] if '--report' in sys.argv else ['web_search', 'web_fetch'] if '--managed' in sys.argv else ['web_search', 'hidden_tool'])]}
     elif method == 'tools/call':
         if '--fail' in sys.argv:
             print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': {'isError': True, 'content': [{'type': 'text', 'text': 'Search quota exhausted'}]}}), flush=True)

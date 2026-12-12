@@ -88,6 +88,9 @@ def _run_turn(profile, system_instructions, build_prompt, resumed, state_dir, wo
         request["resume_prompt"] = request.pop("prompt")
     else:
         del request["resume_prompt"]
+    if runtime == "antigravity":
+        from personal_assistant_tools import REMINDER_TOOLS, TOOLS
+        config["enabled_tools"] = [tool["name"] for tool in TOOLS + REMINDER_TOOLS]
     request.update(task="personal_assistant", system_instructions=system_instructions, cwd=str(workspace), nr_tools=config)
     if compact_before_turn:
         request["compact_before_turn"] = True

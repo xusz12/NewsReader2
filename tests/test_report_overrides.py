@@ -100,6 +100,10 @@ def test_api_fixed_and_custom_windows_and_safe_catalog(service, db, monkeypatch)
     for runtime in ('codex', 'pi'):
         assert client.post('/api/reports/model-options', json={'runtime': runtime}).json['catalog']['options']
     assert client.post('/api/reports/model-options', json={'runtime': 'shell'}).json['error'] == 'report_model_selection_invalid'
+    unknown = client.post('/api/reports/manual', json={'kind':'evening','period_start':START,'period_end':END,
+        'request_id':uuid.uuid4().hex, 'database_token':options['database_token'],
+        'model_override':{'runtime':'antigravity','model':'unknown-virtual-model'}})
+    assert unknown.status_code == 409 and unknown.json['error'] == 'report_model_capacity_unknown'
     for window in ({'selection': '2026-10-29'}, {'period_start': START, 'period_end': END}):
         response = client.post('/api/reports/manual', json={
             'kind': 'evening', **window, 'request_id': uuid.uuid4().hex, 'database_token': options['database_token'],

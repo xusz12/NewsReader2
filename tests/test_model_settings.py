@@ -30,6 +30,50 @@ def test_empty_pi_default_and_legacy_config(monkeypatch,tmp_path):
     assert settings.load_app_settings()['llm']['pi_chat']=={'provider':'','model':''}
 
 
+def test_antigravity_features_and_report_groups_are_independent(tmp_path, monkeypatch):
+    import news_summaries
+    import report_model
+    from api_fixtures import _setup_agent_api_fixture
+
+    app, client, *_ = _setup_agent_api_fixture(tmp_path, monkeypatch)
+    agy = {'provider': 'antigravity', 'model': 'gemini-test', 'reasoning_effort': 'low'}
+    enabled = ('summaries', 'topics', 'recommendations')
+    response = client.put('/api/settings', json={'agent': {'runtime': 'antigravity', 'antigravity': agy},
+        'feature_models': {feature: {'runtime': 'antigravity', 'antigravity': agy} for feature in enabled}})
+    assert response.status_code == 200
+    saved = configuration.current_runtime_settings()
+    assert report_model.selection(saved, 'chat')['antigravity'] == agy
+    for feature in enabled:
+        assert saved['feature_models'][feature]['antigravity'] == agy
+    summary = news_summaries.capture_config(saved)
+    assert news_summaries.transport_limit(summary) == 185000
+    for feature in ('summaries', 'topics'):
+        config = news_summaries.capture_config(saved, feature)
+        payload = news_summaries.runtime_request(config, 'test', tmp_path, allow_research=feature == 'topics')
+        assert (payload['runtime'], payload['model'], payload['reasoning_effort']) == ('antigravity', 'gemini-test', 'low')
+        assert ('web_tools' in payload) == (feature == 'topics')
+    assert saved['feature_models']['reports']['runtime'] == 'pi'
+    assert client.put('/api/settings', json={'feature_models': {'reports': {'runtime': 'antigravity'}}}).status_code == 400
+    models = report_model.antigravity_models
+    known = {**agy, 'model':'gemini-4-hydrogen'}
+    options = [{'value':value,'provider':'antigravity','reasoning_efforts':['low']} for value in [known['model'], 'gemini-pro-orchestrator']]
+    monkeypatch.setattr(models, 'catalog', lambda **kw: {'options':options, 'error':'', 'cached':True})
+    for kind in ('morning','noon','evening','weekly','monthly'):
+        response = client.post('/api/reports/model-options', json={'runtime':'antigravity','kind':kind})
+        assert response.json['catalog']['options'] == options[:1]
+    bad = {'runtime':'antigravity','antigravity':{**known,'model':'gemini-pro-orchestrator','reasoning_effort':''}}
+    assert client.put('/api/settings', json={'feature_models':{'reports':bad}}).json['error'] == 'report_model_capacity_unknown'
+    unavailable = {'runtime':'antigravity','antigravity':{**known,'model':'gemini-4-neon','reasoning_effort':''}}
+    assert client.put('/api/settings', json={'feature_models':{'reports':unavailable}}).json['error'] == 'report_model_selection_invalid'
+    chosen = {'runtime':'antigravity','antigravity':known}
+    assert client.put('/api/settings', json={'feature_models':{'reports_periodic':chosen}}).status_code == 200
+    saved = configuration.current_runtime_settings()
+    assert saved['feature_models']['reports']['runtime'] == 'pi'
+    assert saved['feature_models']['reports_periodic']['antigravity'] == known
+    manual = client.get('/api/reports/manual-options').json['model_defaults']
+    assert manual['weekly']['model_label'] == manual['monthly']['model_label'] == 'Antigravity · gemini-4-hydrogen · low'
+
+
 def test_feature_models_migrate_once_and_do_not_share_mutable_settings(monkeypatch, tmp_path):
     import app
     path = tmp_path / 'settings.json'
@@ -38,8 +82,9 @@ def test_feature_models_migrate_once_and_do_not_share_mutable_settings(monkeypat
     legacy['llm']['pi_chat'] = {'provider':'old-provider', 'model':'old-pi'}
     path.write_text(json.dumps(legacy))
     first = settings.load_app_settings()
+    inherited = settings.feature_model_config(first, 'chat')
     for feature in settings.MODEL_FEATURES:
-        assert first['feature_models'][feature] == settings.feature_model_config(first, 'chat')
+        assert first['feature_models'][feature] == inherited
     # Saving a changed Chat choice freezes the previously inherited values.
     monkeypatch.setattr(configuration, 'load_app_settings', settings.load_app_settings)
     saved = app.runtime.preferences.validate_runtime_settings({'agent':{'runtime':'pi'}, 'llm':{**legacy['llm'],'pi_chat':{'provider':'new','model':'new'}}})

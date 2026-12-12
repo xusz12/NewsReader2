@@ -335,17 +335,18 @@ def test_scheduled_learning_only_uses_historical_fallback_on_first_version(env, 
     assert job['stats']['negative'] == 49 and job['stats']['historical_negative'] == 0
 
 
-def test_job_keeps_model_snapshot_and_latest_fixed_preferences_can_activate(env):
+@pytest.mark.parametrize(("runtime", "provider"), [("pi", "test"), ("antigravity", "antigravity")])
+def test_job_keeps_model_snapshot_and_latest_fixed_preferences_can_activate(env, runtime, provider):
     db, client, service = env
     seed(db)
     def select_model(name):
-        model = {'runtime':'pi','pi':{'provider':'test','model':name}}
+        model = {'runtime':runtime,runtime:{'provider':provider,'model':name}}
         assert client.put('/api/settings', json={'feature_models':{'recommendations':model}}).status_code == 200
     select_model('first')
     assert client.post(URL+'learn').status_code == 202
     select_model('second')
     def run(config, prompt, **kwargs):
-        assert config == {'runtime':'pi','pi':{'provider':'test','model':'first'}}
+        assert config == {'runtime':runtime,runtime:{'provider':provider,'model':'first'}}
         assert kwargs['task'] == 'recommendation_rules' and 'confirmed_value' in prompt
         assert client.put(URL+'pinned',json={'interests':[],'exclusions':['商业广告']}).status_code == 200
         return json.dumps(dict(interests=[INTEREST], exclusions=[], removals=[]))
@@ -353,6 +354,8 @@ def test_job_keeps_model_snapshot_and_latest_fixed_preferences_can_activate(env)
     assert service.process_one()
     draft = state(client)['draft']
     assert draft['base_version'] is None and 'first' in draft['model_label']
+    if runtime == 'antigravity':
+        assert draft['model_label'] == 'Antigravity · first'
     assert act(client,draft['version']).status_code == 200
     with closing(db.connect()) as conn:
         combined = online.compile_rule(online.pinned(conn), online.active_learned(conn))

@@ -42,7 +42,7 @@ def test_empty_queues_only_read_and_do_not_request_credentials(tmp_path, monkeyp
     with closing(connect()) as conn, conn:
         conn.execute("UPDATE item_classifications SET status='pending' WHERE item_id=?", (item["id"],))
     assert not classification.process_configured()
-    assert keys == ["jev", "openai-decisions"]
+    assert keys == ["jev", "openai-decisions", "gemini-decisions"]
     monkeypatch.setattr(preferences, "provider_has_configured_key", lambda provider: bool(config(provider)[0]))
     assert not tasks.decision_service_status(classification)["configured"]
-    assert keys[-2:] == ["jev", "openai-decisions"]
+    assert keys[-3:] == ["jev", "openai-decisions", "gemini-decisions"]

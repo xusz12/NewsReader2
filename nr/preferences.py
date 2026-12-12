@@ -26,6 +26,7 @@ import news_summaries
 import periodic_reports
 import pi_models
 import dsh_models
+import antigravity_models
 import source_deletion
 import x_accounts
 from feed_sources import (
@@ -555,7 +556,7 @@ end try
             raise ValueError("invalid_agent_session_ttl")
 
         runtime = agent_payload.get("runtime", current_settings["agent"].get("runtime", "pi"))
-        if not isinstance(runtime, str) or runtime not in {"pi", "codex", "dsh"}:
+        if not isinstance(runtime, str) or runtime not in {"pi", "codex", "dsh", "antigravity"}:
             raise ValueError("invalid_agent_runtime")
         codex_config = codex_client.normalize_config(agent_payload.get("codex", current_settings["agent"]["codex"]))
         if codex_config != current_settings["agent"]["codex"]:
@@ -563,8 +564,22 @@ end try
         dsh_config = dsh_models.normalize_config(agent_payload.get("dsh", current_settings["agent"]["dsh"]))
         if dsh_config != current_settings["agent"]["dsh"]:
             dsh_models.validate_effort(dsh_config)
+        agy_config = antigravity_models.normalize_config(agent_payload.get("antigravity", current_settings["agent"]["antigravity"]))
+        if agy_config != current_settings["agent"]["antigravity"]:
+            antigravity_models.validate_effort(agy_config)
+        if runtime == "antigravity" and not agy_config["model"]:
+            raise ValueError("antigravity_model_not_selected")
         feature_models = normalize_feature_models(payload.get("feature_models", {}), current_settings)
         for feature, config in feature_models.items():
+            previous = current_settings["feature_models"][feature]
+            if config["runtime"] == "antigravity" and not config["antigravity"]["model"]:
+                raise ValueError("antigravity_model_not_selected")
+            report = feature in ("reports", "reports_periodic") and config["runtime"] == "antigravity"
+            if config.get("antigravity") != previous.get("antigravity") or (report and previous["runtime"] != "antigravity"):
+                try:
+                    antigravity_models.validate_effort(config["antigravity"], report=report)
+                except RuntimeError as exc:
+                    raise ValueError(str(exc)) from None
             if config["dsh"] != current_settings["feature_models"][feature].get("dsh", {}):
                 dsh_models.validate_effort(config["dsh"])
             if config["codex"] != current_settings["feature_models"][feature]["codex"]:
@@ -610,6 +625,7 @@ end try
                 "runtime": runtime,
                 "codex": codex_config,
                 "dsh": dsh_config,
+                "antigravity": agy_config,
             },
             "database": {
                 "path": configured_db_path,
@@ -803,6 +819,8 @@ def register(app, db, jobs, preferences, store, worker):
             return jsonify(ok=True, catalog=model_catalogs.safe_catalog(config))
         if body.get("runtime") == "dsh":
             return jsonify(ok=True, catalog=dsh_models.catalog(refresh=body.get("refresh") is True))
+        if body.get("runtime") == "antigravity":
+            return jsonify(ok=True, catalog=antigravity_models.catalog(refresh=body.get("refresh") is True))
         if body.get("runtime") == "pi":
             return jsonify(ok=True, catalog=pi_chat_settings_snapshot("", "")["catalog"])
         return jsonify(ok=False, error="invalid_agent_runtime"), 400

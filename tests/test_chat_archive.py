@@ -32,12 +32,13 @@ def archive_api(tmp_path, monkeypatch):
     return app, client, f"/api/news/{item['id']}", settings
 
 
-@pytest.mark.parametrize('runtime', ['pi', 'codex', 'dsh'])
+@pytest.mark.parametrize('runtime', ['pi', 'codex', 'dsh', 'antigravity'])
 @pytest.mark.parametrize('message_source', ['legacy', 'persisted'])
 def test_full_research_and_quote_reach_archive_model(archive_api, monkeypatch, runtime, message_source):
     app, client, path, settings = archive_api
     settings['agent']['runtime'] = runtime
     settings['agent']['dsh'] = {'provider':'fixture','model':'dsh-model'}
+    settings['agent']['antigravity'] = {'provider':'antigravity','model':'gemini-fixture'}
     captured = {}
     summary = '政策利率下调未必降低企业实际融资成本：关键在于银行是否把资金成本下降传导给企业，以及信用风险溢价是否抵消降息效果。现有讨论尚缺企业实际贷款利率的证据。'
 
@@ -68,6 +69,8 @@ def test_full_research_and_quote_reach_archive_model(archive_api, monkeypatch, r
 
     assert response.status_code == 200
     assert response.json['provider'] == runtime
+    if runtime == 'antigravity':
+        assert response.json['runtime'] == 'oar-antigravity' and response.json['model'] == 'gemini-fixture'
     assert response.json['archive_summary'] == summary
     prompt = captured['prompt']
     assert messages[0]['quote_text'].strip() in prompt
@@ -334,3 +337,25 @@ def test_incomplete_archive_never_falls_back_to_client_messages(archive_api, mon
     assert response.status_code == status
     assert response.json['error'] == error
     assert client.get(path + '/detail').json['notes'] == before
+
+
+@pytest.mark.parametrize("persisted", [True, False])
+def test_archive_reads_all_quote_items_with_combined_length_over_4000(archive_api, monkeypatch, persisted):
+    app, client, path, _ = archive_api
+    quotes = [{"text":"原"*3000, "source":"original","paragraph":2},
+              {"text":"译"*2500,"source":"translated","paragraph":2}]
+    messages = [{"role":"user","content":"比较两段","quotes":quotes},{"role":"assistant","content":"两段的关注点不同"}]
+    body = {"messages":messages}
+    if persisted:
+        session = store_conversation(app, client, path, messages)
+        with app.runtime.db.agent_connect() as conn:
+            conn.execute("UPDATE agent_messages SET quote_text='旧客户端首段',quotes_json=? WHERE session_id=? AND role='user'",
+                         (json.dumps(quotes, ensure_ascii=False),session))
+        body = {"agent_session_id":session,"messages":[{"role":"user","content":"不完整的副本"}]}
+    prompts = []
+    monkeypatch.setattr(news_chat, "run_oar_once", lambda command, request, env, timeout: prompts.append(request["prompt"]) or "两段依据已归档。")
+    response = client.post(path + "/chat/archive", json=body)
+    assert response.status_code == 200
+    saved = json.loads(prompts[0].split("对话资料：\n")[1])
+    assert saved[0]["quotes"] == quotes and saved[-1]["content"] == messages[-1]["content"]
+    assert client.get(path + "/detail").json["notes"][-1]["archive_summary"] == "两段依据已归档。"

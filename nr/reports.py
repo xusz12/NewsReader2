@@ -17,7 +17,8 @@ def report_request_error(exc):
     if code not in {"report_database_changed", "report_not_found", "report_window_invalid",
                     "report_manual_conflict", "report_delete_running", "report_deleted", "report_model_unconfigured",
                     "report_model_selection_invalid", "report_reasoning_unsupported", "report_model_catalog_failed",
-                    "report_model_dependencies_missing", "report_window_changed", "report_read_unavailable",
+                    "report_model_capacity_unknown", "report_model_dependencies_missing", "report_window_changed", "report_read_unavailable",
+                    "antigravity_model_not_selected", "invalid_antigravity_model", "invalid_antigravity_settings", "invalid_antigravity_reasoning_effort",
                     "report_sources_unread", "report_material_option_invalid"}:
         code = "invalid_report_request"
     return jsonify(ok=False, error=code), 404 if code == "report_not_found" else 409

@@ -29,6 +29,20 @@ def fake_codex(tmp_path, monkeypatch, events, *, linger=False, exit_code=0):
 START = [{"type":"oar_session", "id":"019a1234-1234-7123-8123-123456789abc", "runtime":"oar-codex"}]
 
 
+def test_antigravity_report_capacity_checks_registry_and_utf8_transport(monkeypatch):
+    selected = {"provider":"antigravity","model":"gemini-4-hydrogen","runtime":"antigravity"}
+    config = {**selected, "limits":model.capacity(selected)}
+    assert config["limits"]["context_window"] == 131072
+    assert config["limits"]["output_tokens"] == 32768
+    monkeypatch.setattr(model, "estimate_tokens", lambda prompt: 100)
+    assert model.fits(config, "字"*61666+"xx")
+    assert not model.fits(config, "字"*61667)
+    with pytest.raises(RuntimeError, match="report_input_too_large"):
+        model.run(config, "字"*61667)
+    with pytest.raises(RuntimeError, match="report_model_capacity_unknown"):
+        model.capacity({**selected, "model":"gemini-4-hydrogen-unknown"})
+
+
 def test_report_catalog_hides_opencode_free_models_without_changing_other_providers(monkeypatch):
     options = [
         {'provider':'opencode', 'value':'big-pickle'},

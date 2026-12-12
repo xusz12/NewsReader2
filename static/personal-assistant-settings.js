@@ -165,10 +165,10 @@ export class PersonalAssistantSettings {
       </fieldset></section><section class="settings-section-card">
       <div class="section-card-title"><span>个人助手模型</span></div>
       <fieldset class="form-fieldset section-stack" ${this.saving ? "disabled" : ""}><div class="form-group-grid">${selectField("Runtime", "personal.runtime", runtime, runtimeOptions, null)}
-      ${runtime !== "codex" ? selectField("服务商", `personal.${runtime}.provider`, c.provider, providers, "请选择") : ""}
-      ${selectField("模型", `personal.${runtime}.model`, c.model, models, runtime !== "codex" ? "请选择模型" : "沿用本机默认", {preserveUnknown:false})}
+      ${["pi", "dsh"].includes(runtime) ? selectField("服务商", `personal.${runtime}.provider`, c.provider, providers, "请选择") : ""}
+      ${selectField("模型", `personal.${runtime}.model`, c.model, models, runtime !== "codex" ? "请选择模型" : "沿用本机默认", {preserveUnknown:runtime === "antigravity"})}
       ${selectField("推理强度", `personal.${runtime}.reasoning_effort`, c.reasoning_effort || "", efforts.map(x=>typeof x === "string" ? x : {value:x.reasoning_effort || x.value,label:x.description || x.label || x.reasoning_effort}), "沿用默认", {preserveUnknown:false})}</div>
-      ${c.model && !selected ? `<p class="muted">已保存的 ${e(c.model)} 当前不在模型列表中，请刷新列表或重新选择。</p>` : ""}
+      ${c.model && !selected && (runtime !== "antigravity" || options.length) ? `<p class="muted">已保存的 ${e(c.model)} 当前不在模型列表中，请刷新列表或重新选择。</p>` : ""}
       <div class="button-row"><button type="button" class="btn-secondary" data-personal-action="catalog" ${this.catalogLoading ? "disabled" : ""}>刷新模型</button><span class="muted" role="status">${e(this.catalogNotice || "")}</span></div>
       </fieldset>
       </section>`;
@@ -205,7 +205,7 @@ export class PersonalAssistantSettings {
     if (key.endsWith(".provider")) { this.draft[this.draft.runtime].model = ""; delete this.draft[this.draft.runtime].reasoning_effort; }
     if (key.endsWith(".model")) delete this.draft[this.draft.runtime].reasoning_effort;
     this.notice = ""; this.profileFailed = false; this.syncButtons();
-    if (["runtime", "pi.provider", "pi.model", "codex.model", "dsh.provider", "dsh.model"].includes(key)) {
+    if (key === "runtime" || key.endsWith(".provider") || key.endsWith(".model")) {
       this.render(); this.host.querySelector(`[data-select-trigger="${input.name}"]`)?.focus({preventScroll:true});
       if (key === "runtime") void this.loadCatalog();
     }

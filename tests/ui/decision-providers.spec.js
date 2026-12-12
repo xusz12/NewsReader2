@@ -105,7 +105,7 @@ test('备用接手、等待和恢复时更新运行状态并保留设置草稿',
   await draft.check();
   Object.assign(progress, {using_backup:false, waiting_for_service:true});
   await page.locator('#classificationRefreshBtn').click();
-  await expect(status).toContainText('两家判断服务暂不可用');
+  await expect(status).toContainText('判断服务暂不可用');
   Object.assign(progress, {waiting_for_service:false, provider_label:'Jev'});
   await page.locator('#classificationRefreshBtn').click();
   await expect(status).toContainText('首选服务 Jev');
@@ -118,7 +118,7 @@ for (const width of [1440,390]) for (const theme of ['light','dark','system-ligh
     if (theme.startsWith('system')) await page.emulateMedia({colorScheme:theme.split('-')[1]});
     await setup(page, request);
     await chooseTheme(page, theme.startsWith('system') ? 'system' : theme);
-    const decisions = page.getByRole('radio', {name:'OpenAI Decisions',exact:true});
+    const decisions = page.getByRole('radio', {name:'Gemini Decision 1',exact:true});
     await decisions.focus();
     await decisions.press('Space');
     await expect(decisions).toBeChecked();
@@ -129,7 +129,7 @@ for (const width of [1440,390]) for (const theme of ['light','dark','system-ligh
     await page.locator('#classificationSettings').scrollIntoViewIfNeeded();
     await page.screenshot({path:`.ui-artifacts/decision-routing-${width}-${theme}.png`});
     await page.locator('#classificationApiSettingsBtn').click();
-    const input = card(page,'openai-decisions').locator('input[name]');
+    const input = card(page,'gemini-decisions').locator('input[name]');
     await input.scrollIntoViewIfNeeded();
     await expect(input).toBeInViewport();
     const font = await input.evaluate(node=>getComputedStyle(node).fontSize);
@@ -137,7 +137,7 @@ for (const width of [1440,390]) for (const theme of ['light','dark','system-ligh
       await page.evaluate(size=>document.documentElement.dataset.fontSize=size,size);
       await expect(input).toHaveCSS('font-size',font);
     }
-    const styles = await page.locator('[data-api-provider="jev"] input[name], [data-api-provider="openai-decisions"] input[name]').evaluateAll(nodes=>nodes.map(node=>{
+    const styles = await page.locator('[data-api-provider="jev"] input[name], [data-api-provider="gemini-decisions"] input[name]').evaluateAll(nodes=>nodes.map(node=>{
       const s=getComputedStyle(node); return [s.fontSize,s.padding,s.borderRadius,s.color];
     }));
     expect(styles[0]).toEqual(styles[1]);

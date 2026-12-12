@@ -20,6 +20,7 @@ import personal_assistant_reminders as reminders
 from stdio_tools import StdioTools
 
 
+QUERY_CHAR_LIMIT = 100000
 MEMORY_SEED = "# 长期记忆\n\n这里只保留已确认的个人偏好、观点和专题笔记索引。\n详细依据、推测条件、反例和观点变化保存在 notes/，并标明来源。\n"
 
 
@@ -134,7 +135,7 @@ def schema(path):
     with closing(read_connection(path)) as connection:
         return {"tables": [dict(row) for row in connection.execute(
             "SELECT name, sql FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name")],
-            "guide": "items 为新闻；item_state 的 important_at / favorite_at 为重要与收藏。正文 article_details、译文 article_ai 通过 url 关联。个人表达见 article_notes、article_note_entries、article_note_metadata.author、standalone_ideas；不要把 agent 作者内容当作用户观点。事件在 event_topics/topic_nodes，报告引文的 item_id 为 report:<id>，去掉 report: 前缀查询 periodic_reports.id，其他表也可查询。日期保留库内时区；用 MAX(published_at) 确认新闻新鲜度。"}
+            "guide": "items 为新闻；item_state 的 important_at / favorite_at 为重要与收藏。正文 article_details、译文 article_ai 通过 url 关联。个人表达见 article_notes、article_note_entries、article_note_metadata.author、standalone_ideas，独立想法的标签在 standalone_idea_tags（idea_id、tag、sort_order）；不要把 agent 作者内容当作用户观点。事件在 event_topics/topic_nodes，报告引文的 item_id 为 report:<id>，去掉 report: 前缀查询 periodic_reports.id，其他表也可查询。日期保留库内时区；用 MAX(published_at) 确认新闻新鲜度。"}
 
 
 def query(path, sql, params=None, limit=40):
@@ -172,7 +173,7 @@ def query(path, sql, params=None, limit=40):
                     truncated = True
                 values.append(value)
             size += len(json.dumps(values, ensure_ascii=False))
-            if size > 100000:
+            if size > QUERY_CHAR_LIMIT:
                 truncated = True
                 break
             rows.append(values)
@@ -188,11 +189,11 @@ def history(path, text="", thread_id="", before=0, limit=30, message_id=0, offse
     sql = """SELECT m.id, m.thread_id, t.title, m.role, substr(m.content,?,12000) AS content, m.created_at, m.status,
         q.item_id, q.title AS source_title, q.url, substr(q.quote_text,?,12000) AS quote_text, q.quote_source, q.quote_paragraph,
         length(m.content) AS content_length, length(q.quote_text) AS quote_length
-        FROM messages m JOIN threads t ON t.id=m.thread_id LEFT JOIN message_quotes q ON q.message_id=m.id
+        FROM messages m JOIN threads t ON t.id=m.thread_id LEFT JOIN message_quote_items q ON q.message_id=m.id AND q.seq=0
         WHERE m.status='done'"""
     params = [offset + 1, offset + 1]
     if text:
-        sql += " AND (instr(lower(m.content),lower(?)) OR instr(lower(q.quote_text),lower(?)) OR instr(lower(q.title),lower(?)))"
+        sql += " AND (instr(lower(m.content),lower(?)) OR EXISTS (SELECT 1 FROM message_quote_items qi WHERE qi.message_id=m.id AND (instr(lower(qi.quote_text),lower(?)) OR instr(lower(qi.title),lower(?)))))"
         params.extend([text] * 3)
     for clause, value in (("m.thread_id=?", thread_id or None), ("m.id<?", before or None), ("m.id=?", message_id or None)):
         if value is not None:
@@ -200,7 +201,29 @@ def history(path, text="", thread_id="", before=0, limit=30, message_id=0, offse
             params.append(value)
     result = query(path, sql + " ORDER BY m.id DESC", params, limit)
     result["truncated"] |= any(max(row[-2], row[-1] or 0) > offset + 12000 for row in result["rows"])
-    result["notice"] = "正文与引文分别返回最多 12000 字符。按 message_id 和 offset 继续读取长消息，按 before 向前翻页。"
+    ids = [row[0] for row in result["rows"]]
+    quotes = {}
+    if ids:
+        with closing(read_connection(path)) as conn:
+            rows = conn.execute(f"""SELECT message_id,seq,substr(item_id,1,500) AS item_id,substr(title,1,500) AS title,substr(url,1,1000) AS url,
+                quote_source,quote_paragraph,substr(quote_text,?,?) AS quote_text,length(quote_text) AS quote_length
+                FROM message_quote_items WHERE message_id IN ({','.join('?' for _ in ids)}) ORDER BY message_id,seq""",
+                (offset + 1, 12000 if message_id else 500, *ids))
+            for row in rows:
+                quote = dict(row)
+                quotes.setdefault(quote.pop("message_id"), []).append(quote)
+                if quote["quote_length"] > len(quote["quote_text"]) + offset:
+                    result["truncated"] = True
+    result["columns"].append("quotes")
+    remaining = QUERY_CHAR_LIMIT
+    for index, row in enumerate(result["rows"]):
+        row.append(quotes.get(row[0], []))
+        remaining -= len(json.dumps(row, ensure_ascii=False))
+        if index and remaining < 0:
+            del result["rows"][index:]
+            result["truncated"] = True
+            break
+    result["notice"] = "quotes 按引用顺序列出。列表含各段引文的前 500 字，指定 message_id 时每段最多返回 12000 字，可用 offset 继续。用 before 翻到更早的消息。"
     return result
 
 

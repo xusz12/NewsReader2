@@ -27,6 +27,7 @@
 - 返回已访问的阅读范围时可先显示短期首屏预览，同时保留共享加载状态；取得响应后替换为最新结果。预览期间不自动标读，本地状态版本变化后不显示旧预览；失败反馈及重试继续使用现有列表组件。
 - 独立想法和历史板块想法共用右栏的 `.detail-toolbar-right`。「递给个人助手」和最右侧的「删除」复用 `.reader-tool-btn.reader-action-btn--meta`，删除沿用危险操作色和共享确认框。独立想法的自动保存进度复用工具栏的 `#ideaToolbarTime` 状态文字。正文下方的 `#ideaSaveError` 承载错误详情，保存成功时就地更新状态与时间。
 - 历史趋势笔记复用想法卡片及详情中的 `.standalone-title`、`.standalone-body` 与日期样式，随全局阅读字号和主题变化。工具栏显示「板块想法」「只读」，正文可引用，确认删除仅移除选中的板块想法。
+- `#ideaTagFilters.news-category-filters` 与 `.filter-chip` 显示标签单选，与新闻分类共用方向键及 Home／End 导航。编辑器用 `.card-tag`、`.note-delete-btn` 和共享候选菜单，标签行位于 `.standalone-fields` 外。候选菜单按标签行左右边界和可见编辑区定位，可用空间不足时向上展开，以 `min(240px, 40dvh)` 为高度上限并在菜单内滚动。卡片底部的 `.card-footer-left` 单行排列前三个标签与剩余数量。
 - 独立想法编辑器在打开时加载，等待及失败重试使用共享状态、按钮样式；切换条目时丢弃过期加载结果，保留各自草稿。不增加页面专属字号、间距或主题规则。
 
 ## 个人助手（2026-11-12）
@@ -40,6 +41,8 @@
 - 个人助手与文章问答共用 `.agent-input--auto` 和 `resizeAgentInput`。个人助手输入框默认一行，随自动折行和手动换行增长至最多五行，超出时在框内滚动。软键盘缩小视口时按剩余空间调整上限，保留发送按钮和消息空间。手机从左缘右划可从助手设置返回原对话，再从对话收起抽屉。手势沿用阅读器的起点、方向和距离规则，输入、选文和纵向滚动保留原交互。
 - 助手右栏齿轮沿用对话工具栏。设置顶栏的返回箭头复用 `.topbar-tool-btn.topbar-ghost-btn`，可访问名称为「返回对话」。设置的三个标签与采集记录共用 `.segmented-control / .segmented-button` 滑块，使用方向键、Home 和 End 切换。滑块及下方的卡片共用 `.settings-sheet` 的最大宽度和抽屉设置的水平内距。各页复用 `.settings-sheet / .settings-section-card / .section-stack`、表单和共享 SelectControls。`.form-fieldset` 仅重置原生 fieldset 边距／边框用于成组禁用。身份与记忆各自保存，保留导航草稿，不修改原模型配置。
 - 定时汇报与排队预览沿用 `.agent-msg / .agent-caption / .agent-bubble` 和共享引文卡。`#personalReminderSettings` 使用 `.settings-section-card / .section-card-title / .section-stack`，列表项和折叠历史使用 `.settings-section-card--compact / .settings-disclosure`。刷新、暂停、恢复、删除和历史中的「彻底删除」按钮使用 `.reader-tool-btn / .reader-action-btn--meta`，删除复用 `confirmAction`。可见时每 10 秒仅刷新提醒列表，并保留草稿、焦点及历史展开状态。
+- 双端的 `.chat-draft-quotes` 在输入行上方独立滚动，限高 `min(160px, 24dvh)`。个人助手逐段复用 `.thought-quote.draft-quote`，文章问答复用 `.agent-message-quote`、`.agent-quote-label`、透明底、斜体与左竖线。逐段删除使用 `.note-delete-btn`。两段起用 `.button-row` 显示数量和清空。引文区与输入行共用一条分隔线，手机问答按引文实际所需高度调整输入上限。
+- 消息下方的 `.agent-msg-actions` 复用固定尺寸 `.note-delete-btn` 和共享 `copy`、`select` 图标，触屏扩展点击区。多选顶栏复用 `.agent-btn`，正文保留原 DOM，复选框和主题色描边指示选中。底栏 `#personalMessageBar` 复用 `.agent-input-row.button-row` 与 `.reader-tool-btn`，分享菜单复用 `AnchoredPopover`、紧凑的 `.anchored-popover--actions` 与 `share` 图标，展开时由菜单接管键盘。
 - 助手名字选填。默认标题与对话身份均为「个人助手」，空态复用 `.agent-empty-caption`，允许直接发言。输入框上方与历史气泡复用研读想法的 `.thought-quote / .draft-quote` 及来源文案，草稿保留独立移除按钮。生成期间输入和递引文均可用。
 - 输入区上方的状态行使用 `.button-row`，右侧为「引用并追问」预留位置。选中同一条已保存消息的正文时显示按钮，取消选中时隐藏，消息区高度和阅读位置保持稳定。按钮复用 `.reader-tool-btn.reader-action-btn--meta`。引文卡标明「引用你的消息」或「引用助手回复」，保留所选原句。从历史对话引用时回到主对话的草稿。
 - `.agent-chat-stream` 首次及向上翻页各取最多 30 条。生成中的 `.agent-bubble` 固定显示「正在整理资料…」，阶段变化只更新 `#personalAssistantStatus` 的文字。完成时按消息 ID 将全文填入原气泡，失败或停止时显示「本轮没有生成回复」。切回前台时沿用已载入的消息与滚动位置，跨过一页的增量可回到最近 30 条。
@@ -159,7 +162,8 @@
 - 日报和新闻总结来源右侧重要／稍后再看使用 `.card-action-btn--icon.card-action-btn--plain`，与主题时间线一致，紧凑列表两端均常显；状态与保存队列、失败回滚、正文完成后的状态刷新共用；同一新闻出现在多个段落时同步更新全部按钮。点击标题进入新闻正文，返回保留具体来源的焦点、展开状态和滚动位置。已删除或不可解析的来源保留标题和原站安全链接，不提供无效标记按钮。
 - 触屏来源标题的 `.reader-source-open` 使用横向 `flex` 并保持至少44px触控高度，纵向居中、文字左对齐；内部新闻按钮与外部原站链接保持一致。显式覆盖 `.news-card-open` 的纵向布局，避免 `align-items:center` 将按钮文字横向居中；使用块级 flex 避免内联基线在标题与元信息之间产生额外空隙。来源不因是否存在新闻映射而改变标题对齐。手机回归必须启用触摸输入并确认 `(pointer: coarse)` 生效，不能只修改窗口宽度；覆盖短标题、长标题、阅读字号及原站链接回退。
 - `ReaderHighlights` 在新闻或报告的实际阅读容器挂载，复用唯一的 `#selectionPopover`；报告按正文的 Unicode 偏移保存高亮，标题、段落、简讯与强调文字均可定位。报告仅挂载 `#agentDock`，保留独立对话草稿；不挂载 `ResearchNotes`，选区工具条不显示「引用写想法」，Agent 不显示存为想法入口。新闻正文仍保留原有想法功能；来源返回保留 DOM、来源展开状态及滚动位置。
-- `#agentModelControls` 位于共享 `.agent-input-row` 内、发送按钮左侧，仅放一个28px `.agent-btn` 纯图标按钮；tooltip 与可访问说明显示当前模型与推理程度，不额外占用一行；选择项收入共享 `AnchoredPopover`，沿用 `.popover-form / .form-group-grid` 和 `selectField / SelectControls`。浮层按当前视口定位，支持 Esc、外部点击、键盘焦点与嵌套模型菜单；收起 Agent 或切换阅读目标时关闭。设置、文章会话与报告复用 `runtimeOptions` 及现有模型 Picker，均支持 Pi、Codex 和外置 DSH。选择 DSH 时按需读取本机目录，未安装时使用现有状态行显示安装指引。推理仅列出模型支持的选项；读取失败提供重试，迟到响应不覆盖新目标。浮层标题为「当前会话模型」，tooltip 与成功反馈同样标明作用范围；切换不删除历史，下一轮重新建立原生上下文并携带历史，生成中禁用。临时 Runtime、模型与推理程度只绑定当前会话；新建会话恢复设置中的当前默认配置，切换新闻／报告时读取各自会话的配置，不继承上一条的选择，返回原会话仍保留其选择。控件不跟随阅读字号放大。桌面与手机的 textarea 均默认一行，沿用共享输入框的内容测量与增长上限；`.agent-send-btn` 固定为40×40px，不随输入框伸缩或阅读字号变化，发送按钮与模型按钮均和输入框底边对齐，输入框伸缩不改变底部对齐方式。手机布局沿用现有面板和可见视口测量。
+- `#agentModelControls` 位于共享 `.agent-input-row` 内、发送按钮左侧，仅放一个28px `.agent-btn` 纯图标按钮；tooltip 与可访问说明显示当前模型与推理程度，不额外占用一行；选择项收入共享 `AnchoredPopover`，沿用 `.popover-form / .form-group-grid` 和 `selectField / SelectControls`。浮层按当前视口定位，支持 Esc、外部点击、键盘焦点与嵌套模型菜单；收起 Agent 或切换阅读目标时关闭。设置、文章会话与报告共用现有模型 Picker，均支持 Pi、Codex、外置 DSH 和 Antigravity。选择 DSH 时按需读取本机目录，未安装时使用现有状态行显示安装指引。推理仅列出模型支持的选项；读取失败提供重试，迟到响应不覆盖新目标。浮层标题为「当前会话模型」，tooltip 与成功反馈同样标明作用范围；切换不删除历史，下一轮重新建立原生上下文并携带历史，生成中禁用。临时 Runtime、模型与推理程度只绑定当前会话；新建会话恢复设置中的当前默认配置，切换新闻／报告时读取各自会话的配置，不继承上一条的选择，返回原会话仍保留其选择。控件不跟随阅读字号放大。桌面与手机的 textarea 均默认一行，沿用共享输入框的内容测量与增长上限；`.agent-send-btn` 固定为40×40px，不随输入框伸缩或阅读字号变化，发送按钮与模型按钮均和输入框底边对齐，输入框伸缩不改变底部对齐方式。手机布局沿用现有面板和可见视口测量。
+- 文章问答、总结、主题、推荐规则学习、个人助手、定期报告及阅读器的会话模型菜单共用 `runtimeOptions`。报告使用按容量筛选的 AGY 目录。选择 Antigravity (AGY) 后直接显示本机账户的 Gemini 模型和支持的推理强度。「刷新模型目录」读取当前账户的最新选项，打开设置或切回窗口时读取缓存。设置页沿用模型连接测试，阅读器用现有紧凑文字按钮刷新。
 - 报告使用 `report:<id>` 阅读主体，正文不进入新闻流；高亮使用独立报告 URL 命名空间，旧版报告想法数据仍兼容保留，Agent 沿用新闻库隔离与通知。报告生成模型和研读 Chat 模型分别管理。
 
 ## 2026-10-29 二级分类数量边框
@@ -356,14 +360,14 @@
 
 ## API 管理（2026-11-01 更新）
 
-- 「API 密钥与连接」沿用内部 `deepseek` 分类标识。翻译服务包含 DeepSeek 与 OpenCode Go 订阅，判断服务包含 Jev 与 OpenAI Decisions。四张卡片共用 `apiProviderHTML`，先密钥、再模型、最后测试。测试反馈使用 `.terminal-box`，首次操作前隐藏。字段及行内动作使用共享 `.field-action-row`。
-- 顶部「正文翻译」卡片的首选服务使用 `.field-options / .settings-toggle` 原生 radio，跨 API 与运行时后备使用共享 `.settings-switch`，后备运行时用现有 Picker 选择 Pi 或 DSH。调用顺序与缺少密钥／模型的提示使用 `.muted` 和 `role="status"`。默认 DeepSeek → OpenCode Go 订阅 → Pi。选择 Go 时先调用 OpenCode Go 订阅，再按开关调用 DeepSeek，最后只尝试选定的一个运行时。可独立关闭后备，切换首选不会改写各家模型。使用本页保存／撤销，新翻译与重试采用已保存策略，已有译文不变。
+- 「API 密钥与连接」沿用内部 `deepseek` 分类标识。翻译服务包含 DeepSeek 与 OpenCode Go 订阅，判断服务包含 Jev、OpenAI Decisions 与 Gemini Decision 1。五张卡片共用 `apiProviderHTML`，先密钥、再模型、最后测试。测试反馈使用 `.terminal-box`，首次操作前隐藏。字段及行内动作使用共享 `.field-action-row`。
+- 顶部「正文翻译」卡片的首选服务使用 `.field-options / .settings-toggle` 原生 radio，跨 API 与运行时后备使用共享 `.settings-switch`，后备运行时用现有 Picker 选择 Pi、DSH 或 Antigravity。调用顺序与缺少密钥／模型的提示使用 `.muted` 和 `role="status"`。默认 DeepSeek → OpenCode Go 订阅 → Pi。选择 Go 时先调用 OpenCode Go 订阅，再按开关调用 DeepSeek，最后只尝试选定的一个运行时。可独立关闭后备，切换首选不会改写各家模型。使用本页保存／撤销，新翻译与重试采用已保存策略，已有译文不变。
 - 「API 密钥与连接」标题右侧的「测试全部服务」复用共享工具按钮。它对服务商列表逐项复用单项连接测试，在标题下用 `.terminal-box[role=status]` 显示进度、通过数及问题明细。缺少密钥或必要模型的服务标为「未测试」。单项与批量操作共用进行中的请求和当前配置的结果。
 - 各分区独立提供模型 Picker、自定义模型、密钥保存／更新／删除、获取目录及连接测试。模型草稿、密钥草稿、目录、请求状态和结果按服务隔离；局部响应只更新对应分区，保留另一分区的输入、焦点和已打开的模型菜单。切换设置分类、关闭再打开均保留草稿，撤销会丢弃旧探测结果。分类页面的 Jev 链接滚动并聚焦对应标题。
 - 密钥单独保存到钥匙串；环境变量优先并明确提示。「测试连接」使用已保存的密钥和当前模型草稿。翻译服务的成功提示标明仅验证连接。修改模型或密钥后旧结果失效；获取目录失败保留有效目录，删除密钥保留模型选择。已配置密钥不代表连接测试成功。
 - OpenCode Go／Jev 手动获取目录使用25秒网络超时；失败原因通过原有 `.muted[role="status"]` 展示，区分请求超时（含连接、HTTPS 握手或读取）、HTTP 鉴权与权限失败、网络不可达及响应解析失败。错误不回显原始响应或密钥；请求结束后恢复按钮，保留目录和未保存模型，可手动重试，不新增弹窗或样式。
 - OpenCode Go 的 HTTP 翻译目录仅列出支持 Chat Completions 的模型；带有其他 API 协议元数据的条目不进入候选列表，保留自定义输入和已有设置。Go 使用独立的官方订阅目录。OpenCode 的候选目录统一隐藏免费模型，覆盖 API 管理、Pi 功能模型及日报临时模型；复用原模型 Picker，以模型 ID 与官方价格元数据识别免费项（包括 Big Pickle）。过滤发生在目录数据层，其他服务商不受影响；保留已有配置及自定义输入，不自动改选付费模型。连接失败沿用 `.terminal-box`，区分服务端明确报告的免费限制、订阅用量、消费上限、余额不足与临时限流，并显示有效 `Retry-After` 建议等待时间；未知429明确说明原因未明，不伪装成密钥错误。测试单次执行，不自动重试或切换模型，失败保留草稿。
-- DeepSeek、OpenCode Go 订阅均直连 HTTP API 完成正文翻译与精读。DeepSeek 模型沿用 `llm.translation.model`，Go 使用 `api_models.opencode-go.model`；原 `opencode` 首选与模型归并到 Go，已有明确 Go 模型优先。Go 沿用原 `OPENCODE_API_KEY` 密钥，不重复显示普通 OpenCode 卡片或单选项。直连翻译不再后备到普通 OpenCode 按量接口；后备按开关尝试另一家直连 API 和选定的 Pi 或 DSH。API 管理的密钥不再注入 Pi；Pi 功能使用自身登录或显式环境配置。DeepSeek 还用于 X 评论总结及旧版主题／标签接口。DeepSeek 密钥卡片的辅助文字说明 Pi、DSH 使用该账户搜索、抓取以及按成功请求计费。Jev 默认 `jev-latest`，用于分类、主题新闻归属与重要进展。
+- DeepSeek、OpenCode Go 订阅均直连 HTTP API 完成正文翻译与精读。DeepSeek 模型沿用 `llm.translation.model`，Go 使用 `api_models.opencode-go.model`；原 `opencode` 首选与模型归并到 Go，已有明确 Go 模型优先。Go 沿用原 `OPENCODE_API_KEY` 密钥，不重复显示普通 OpenCode 卡片或单选项。直连翻译不再后备到普通 OpenCode 按量接口；后备按开关尝试另一家直连 API 和选定的 Pi、DSH 或 Antigravity。API 管理的密钥不再注入 Pi；Pi 功能使用自身登录或显式环境配置。DeepSeek 还用于 X 评论总结及旧版主题／标签接口。DeepSeek 密钥卡片的辅助文字说明 Pi、DSH 使用该账户搜索、抓取以及按成功请求计费。Jev 默认 `jev-latest`，用于分类、主题新闻归属与重要进展。
 - 各功能的默认模型在「研读与助手」的对应任务处编辑。服务商用途、后备与重试行为放在帮助问答。采集页直接编辑翻译策略与并发。
 
 ## 2026-10-21 组件修复规则
@@ -375,7 +379,7 @@
 
 ## Agent 引用（2026-11-05）
 
-- `.agent-bubble blockquote` 与 `#agentQuote` 共用引用排版：透明背景、继承所在消息／面板的文字颜色、3px `currentColor` 左竖线、`--fs-meta × --reading-scale` 字号及斜体；不再为引用设置反色底块。普通消息仍沿用既有配色。待发送引用与已发送划线引用保留换行；回复中的 Markdown 引用使用同一规则。
+- `.agent-bubble blockquote` 与 `#agentQuote .agent-message-quote` 共用引用排版：透明背景、继承所在消息／面板的文字颜色、3px `currentColor` 左竖线、`--fs-meta × --reading-scale` 字号及斜体；不再为引用设置反色底块。普通消息仍沿用既有配色。待发送引用与已发送划线引用保留换行；回复中的 Markdown 引用使用同一规则。
 - 内缩使用 `--space-3`，普通引用上下留白使用 `--space-2`，已发送引用底部使用 `--space-3`；「引用文本」标签沿用引用字号、正常字体及600字重。新闻、报告和主题确认对话共用 `.agent-bubble`，桌面、手机与浅色／深色／系统／墨水屏同步生效。
 
 ## Agent 回复通知
@@ -451,8 +455,8 @@
 
 - 新闻分类的自动分类卡片增加「判断服务」单选组，使用与正文翻译服务相同的 `.field-options / .field-label / .settings-toggle`，放在自动分类 disabled fieldset 之外；关闭自动分类仍可切换服务，用于主题归属与重要进展筛选。
 - 新闻分类用共享开关管理自动分类、仅未读范围与备用判断策略。管理判断 API 时打开「API 密钥与连接」，滚动并聚焦目标服务商；优先提示缺少密钥的首选／备用服务。分类关闭后仍可配置判断服务。
-- 服务选择通过 `classification.provider` 保存／撤销，旧配置默认 Jev。保存后用于后续请求，在途请求继续完成，已保存判断保留。默认只调用首选服务。模型配置分别保存在 `api_models.jev.model` 和 `api_models.openai-decisions.model`。
-- 分类进度、采集异常及主题任务进度按后端返回的所选服务显示名称；主题详情统一引导到「采集与处理 → 自动分类与判断」。OpenAI Decisions 当前仅支持 `gpt-6-luna`，目录过滤其他模型，自定义不支持的模型在保存和测试时提示错误。
+- 服务选择通过 `classification.provider` 保存／撤销，旧配置默认 Jev。保存后用于后续请求，在途请求继续完成，已保存判断保留。默认只调用首选服务。各家的模型配置保存在 `api_models.<provider>.model`。
+- 分类进度、采集异常及主题任务进度按后端返回的所选服务显示名称；主题详情统一引导到「采集与处理 → 自动分类与判断」。OpenAI Decisions 支持 `gpt-6-luna`，Gemini Decision 1 支持 `gemini-decision-1`。各自的目录只显示支持的决策模型，保存和测试时都会校验模型名称。
 - 不新增 CSS、字号或响应式规则，设置控件保持不受阅读字号缩放影响。桌面／手机及浅色、深色、系统、墨水屏复用现有主题。
 
 - 2026-11-18：「自动使用备用判断服务」位于判断服务单选组下，复用 `.settings-toggle.settings-switch` 与本页保存／撤销。开关默认关闭，独立于自动分类。开启后，以共享 `.muted[role=status]` 展示首选、备用或等待恢复的实际状态。

@@ -155,8 +155,9 @@ class LearningService:
         runtime = config['runtime']
         selected = config[runtime]
         config = {'runtime': runtime, runtime: selected}
-        label = ' · '.join(filter(None, ({'pi':'Pi','codex':'Codex','dsh':'DSH'}[runtime],
-            selected.get('provider'), selected.get('model') or '默认模型', selected.get('reasoning_effort'))))
+        runtime_label = {'pi': 'Pi', 'codex': 'Codex', 'dsh': 'DSH', 'antigravity': 'Antigravity'}[runtime]
+        label = ' · '.join(filter(None, (runtime_label, selected.get('provider') if runtime != 'antigravity' else '',
+            selected.get('model') or '默认模型', selected.get('reasoning_effort'))))
         key = uuid.uuid4().hex
         conn.execute("""INSERT INTO recommendation_learning_jobs(id,trigger_kind,status,base_version,period_key,
             period_start,period_end,model_label,config_json,created_at,updated_at)

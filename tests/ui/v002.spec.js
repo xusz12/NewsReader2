@@ -221,7 +221,7 @@ test('Agent UI submits ordinary and quoted questions to real backend', async ({ 
   await page.locator('#agentSendBtn').click();
   const result = await quoted;
   expect(result.status()).toBe(202);
-  expect(result.request().postDataJSON().quote_source).toBe('selection');
+  expect(result.request().postDataJSON().quotes[0]).toMatchObject({source:'translated',text:expect.any(String)});
   await request.delete('/api/news/ui-064/agent/session');
 });
 

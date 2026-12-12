@@ -89,25 +89,32 @@ def select_page(conn, joins, where, args, *, category="all", categories=False,
     return result
 
 
-def select_idea_page(conn, idea_type, *, reading_only=False, query="", ascending=False,
+def select_idea_page(conn, idea_type, *, reading_only=False, query="", tag="", ascending=False,
                      cursor=None, limit=30, offset=0):
-    parts = []
-    if idea_type in {"all", "article"}:
+    parts, args = [], []
+    if idea_type in {"all", "article"} and not tag:
         parts.append(f"""SELECT 'article:' || items.id AS idea_id, an.updated_at,
-            items.title, an.note FROM article_notes an JOIN items ON items.url=an.url
+            items.title, an.note, NULL AS standalone_id FROM article_notes an JOIN items ON items.url=an.url
             WHERE {visible_news_sql(by_id=True)}""")
     if idea_type in {"all", "standalone", "unlinked"}:
-        parts.append("SELECT 'standalone:' || id AS idea_id, updated_at, title, note FROM standalone_ideas")
-    if idea_type in {"all", "trend", "unlinked"} and not reading_only:
+        scope = ""
+        if tag:
+            scope = """WHERE id IN (SELECT idea_id FROM standalone_idea_tags WHERE tag IN (
+                SELECT tag FROM (SELECT DISTINCT tag FROM standalone_idea_tags) WHERE nr_lower(tag)=?))"""
+            args.append(tag.lower())
+        parts.append(f"SELECT 'standalone:' || id AS idea_id, updated_at, title, note, id AS standalone_id FROM standalone_ideas {scope}")
+    if idea_type in {"all", "trend", "unlinked"} and not reading_only and not tag:
         parts.append("""SELECT 'trend:' || mtn.id AS idea_id, mtn.updated_at,
             COALESCE(NULLIF(mtd.display_name,''),mtn.tag) || ' · ' || CASE WHEN mtn.direction='bullish' THEN '看多' ELSE '看空' END AS title,
-            mtn.note FROM market_trend_notes mtn LEFT JOIN market_tag_definitions mtd ON mtd.key=mtn.tag""")
+            mtn.note, NULL AS standalone_id FROM market_trend_notes mtn LEFT JOIN market_tag_definitions mtd ON mtd.key=mtn.tag""")
     if not parts:
         return {"total": 0, "ids": [], "date_counts": {}}
     direction = "ASC" if ascending else "DESC"
-    page_where = ""
-    search = "WHERE instr(lower(COALESCE(title,'') || ' ' || note),lower(?))>0" if query else ""
-    args = [query] if query else []
+    page_where = search = ""
+    if query:
+        search = """WHERE instr(nr_lower(COALESCE(title,'') || ' ' || COALESCE(note,'')),?)>0 OR EXISTS
+            (SELECT 1 FROM standalone_idea_tags t WHERE t.idea_id=base.standalone_id AND instr(nr_lower(t.tag),?)>0)"""
+        args.extend([query.lower(), query.lower()])
     if cursor:
         page_where = f"WHERE (updated_at,idea_id) {'>' if ascending else '<'} (?,?)"
         args.extend([cursor["updated_at"], cursor["idea_id"]])

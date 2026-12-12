@@ -14,12 +14,16 @@ import uuid
 
 ROOT = Path(__file__).resolve().parent
 ERROR_MESSAGES = {
+    "oar_antigravity_missing": "未找到 Antigravity CLI。请安装 agy，或用 OAR_ANTIGRAVITY_BIN 指定可执行文件。",
+    "oar_antigravity_incompatible": "当前 Antigravity CLI 无法提供所需功能，请检查 agy 版本和配置。",
+    "antigravity_model_not_selected": "请先刷新 Antigravity 模型目录并选择模型。",
     "oar_dsh_missing": "未找到本机 DSH。macOS 可安装官方 DeepSeek Harness 桌面版，也可用 npm install -g @deepseek-ai/dsh 安装 CLI。已有安装可用 OAR_DSH_BIN 指定 dsh 可执行文件。",
     "oar_dsh_incompatible": "当前 DSH 版本或配置不支持此操作，请检查本机 DSH。",
     "dsh_model_not_selected": "请先选择 DSH 服务商与模型。",
     "oar_quota": "服务明确报告账户额度不足。",
     "oar_rate_limited": "服务限制请求频率。",
     "oar_input_too_large": "输入超出服务限制。",
+    "oar_tools_not_allowed": "模型尝试使用本次任务未开放的工具，请重试。",
     "oar_overloaded": "服务容量暂不可用。",
     "oar_incomplete_answer": "模型输出未完整结束，请重试。",
     "oar_project_untrusted": "Pi 原有规则未信任此项目，OAR 已暂停以免自动扩大权限；请先在 Pi 检查项目信任。",
@@ -53,7 +57,7 @@ def bridge_request(*, prompt: str, resume_prompt: str, state_dir: Path, provider
             args += ["--evidence", str(state_dir / "web-evidence")]
         tools["web_tools"] = {"command": sys.executable, "args": args}
     return {"prompt": prompt, "resume_prompt": resume_prompt, "state_dir": str(state_dir),
-            "cwd": str(state_dir if task in {"material_summary", "web_research", "chat_archive"} else ROOT), "runtime": runtime, **tools, "provider": provider, "model": model,
+            "cwd": str(state_dir if runtime == "antigravity" or task in {"material_summary", "web_research", "chat_archive"} else ROOT), "runtime": runtime, **tools, "provider": provider, "model": model,
             **({"reasoning_effort": reasoning_effort} if reasoning_effort else {}),
             **({"task": task} if task else {}),
             "config_id": uuid.uuid4().hex}

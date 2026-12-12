@@ -16,7 +16,7 @@ test.beforeEach(async ({ request }) => {
   created = [];
   for (let i = 0; i < 67; i++) {
     const data = await (await request.post('/api/standalone-ideas', { data: {
-      title: `${prefix} ${String(i).padStart(2, '0')}`, note: `分页内容 ${i}，保存后继续浏览。`,
+      title: `${prefix} ${String(i).padStart(2, '0')}`, note: `分页内容 ${i}，保存后继续浏览。`, tags: i % 2 ? [] : ["分页标签"],
     } })).json();
     created.push(data.idea);
   }
@@ -263,4 +263,22 @@ test('linked note saves retain the loaded standalone pages', async ({ page, requ
     await request.delete(path + '/notes/' + noteId);
     if (addedId) await request.delete(path + '/notes/' + addedId);
   }
+});
+
+test('标签筛选在续页中保留关键词和同一标签', async ({page}) => {
+  await start(page);
+  await page.locator('#ideaTagFilters').getByRole('button',{name:'分页标签',exact:true}).click();
+  await expect(cards(page)).toHaveCount(30);
+  const appended = page.waitForResponse(res => {
+    const url = new URL(res.url());
+    return url.pathname === '/api/ideas' && url.searchParams.has('cursor_id') &&
+      url.searchParams.get('tag') === '分页标签' && url.searchParams.get('q') === prefix;
+  });
+  await scrollToEnd(page);
+  await appended;
+  await expect(cards(page)).toHaveCount(34);
+  expect(new Set(await ids(page))).toEqual(new Set(created.filter(item => item.tags.length).map(item => item.idea_id)));
+  await page.locator('#ideasSearchInput').fill('分页标签');
+  await expect(cards(page)).toHaveCount(30);
+  await expect(page.locator('[data-idea-tag="分页标签"]')).toHaveAttribute('aria-pressed','true');
 });

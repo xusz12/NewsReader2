@@ -344,9 +344,10 @@ def register(app, db):
             conn.execute("BEGIN")
             selection = news_query.select_idea_page(
                 conn, idea_type, reading_only=request.args.get("reading_only") == "1",
-                query=(request.args.get("q") or "").strip(), ascending=sort_order == "reverse",
+                tag=request.args.get("tag", "").strip(), query=(request.args.get("q") or "").strip(), ascending=sort_order == "reverse",
                 cursor=cursor, limit=per + int(cursor_mode), offset=0 if cursor_mode else (page - 1) * per,
             )
+            catalog = ideas.available_tags(conn)
             page_items = ideas.load_idea_rows(conn, idea_type, sort_order, selection["ids"][:per])
         total = selection["total"]
         date_counts = selection["date_counts"]
@@ -359,6 +360,7 @@ def register(app, db):
         return jsonify(
             {
                 "items": page_items,
+                "available_tags": catalog,
                 "total": total,
                 "date_counts": date_counts,
                 "page": page,

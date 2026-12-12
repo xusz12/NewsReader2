@@ -32,15 +32,16 @@ AGENT_WORKER_COUNT = 2
 
 
 def _agent_oar_request(job: dict, session: dict, context: dict, history: list[dict], runtime_dir: Path) -> dict:
+    quotes = news_chat.stored_quotes(job)
     if session.get("provider") == "codex":
         config = codex_client.normalize_config(json.loads(session.get("executor_config") or "{}"))
         return codex_client.oar_request(config,
-            news_chat.build_agent_prompt(context, job["question"], job.get("quote_text") or "", history=history),
-            resume_prompt=news_chat.build_agent_resume_prompt(job["question"], job.get("quote_text") or ""),
+            news_chat.build_agent_prompt(context, job["question"], quotes, history=history),
+            resume_prompt=news_chat.build_agent_resume_prompt(job["question"], quotes),
             state_dir=runtime_dir, thread_id=codex_client.read_thread(runtime_dir, config), live_search=True)
     payload = bridge_request(
-        prompt=news_chat.build_agent_prompt(context, job["question"], job.get("quote_text") or "", history=history),
-        resume_prompt=news_chat.build_agent_resume_prompt(job["question"], job.get("quote_text") or ""),
+        prompt=news_chat.build_agent_prompt(context, job["question"], quotes, history=history),
+        resume_prompt=news_chat.build_agent_resume_prompt(job["question"], quotes),
         state_dir=runtime_dir, provider=session.get("executor_provider") or DEFAULT_PI_CHAT_PROVIDER,
         model=job.get("model") or DEFAULT_PI_CHAT_MODEL,
         reasoning_effort=json.loads(session.get("executor_config") or "{}").get("reasoning_effort", ""),
@@ -406,7 +407,7 @@ class AgentWorker:
             context = json.loads(session["context_json"] or "{}")
             message_rows = agent_sessions._agent_session_message_rows(conn, session["id"])
             history = [
-                {"role": row["role"], "content": row["content"], "quote_text": row["quote_text"]}
+                {"role": row["role"], "content": row["content"], "quotes": row["quotes"]}
                 for row in message_rows
                 if row["job_id"] != job["id"] and row["content"]
             ]

@@ -90,3 +90,21 @@ export async function contrast(button) {
     return (values[1] + .05) / (values[0] + .05);
   });
 }
+
+export async function checkReadingAppearances(page, check) {
+  const initial = await page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.fontSize]);
+  try {
+    for (const [theme, colorScheme] of [['light','light'],['dark','dark'],['system','light'],['system','dark'],['eink','light']]) {
+      await page.emulateMedia({colorScheme});
+      for (const [fontSize, scale] of [['small',.9],['standard',1],['large',1.15],['extra-large',1.3]]) {
+        await page.evaluate(([theme, fontSize]) => { Object.assign(document.documentElement.dataset, {theme,fontSize}); }, [theme,fontSize]);
+        await check(scale, theme);
+      }
+    }
+  } finally {
+    await page.evaluate(([theme,fontSize]) => {
+      document.documentElement.dataset.theme = theme || 'system';
+      document.documentElement.dataset.fontSize = fontSize || 'standard';
+    }, initial);
+  }
+}

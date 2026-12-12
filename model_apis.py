@@ -28,7 +28,8 @@ def client_headers(provider: str, *, session_id: str = "") -> dict[str, str]:
 def request_headers(api_key: str, provider: str = "") -> dict[str, str]:
     # OpenCode rejects urllib's default client signature with Cloudflare 1010.
     # Identify this application, consistently with the existing DeepSeek client.
-    return {"Authorization": f"Bearer {api_key}", "Accept": "application/json", **client_headers(provider)}
+    auth = {"x-goog-api-key": api_key} if provider == "gemini-decisions" else {"Authorization": f"Bearer {api_key}"}
+    return {**auth, "Accept": "application/json", **client_headers(provider)}
 
 
 def http_error_details(error) -> dict:
@@ -43,7 +44,12 @@ def http_error_details(error) -> dict:
     nested = payload.get("error")
     nested = nested if isinstance(nested, dict) else {}
     codes = [nested.get("type"), nested.get("code"), payload.get("error_name"), payload.get("error_code")]
+    google_details = nested.get("details")
+    if isinstance(google_details, list):
+        codes.extend(detail.get("reason") for detail in google_details if isinstance(detail, dict)
+                     and detail.get("@type") == "type.googleapis.com/google.rpc.ErrorInfo")
     known = {
+        "API_KEY_INVALID": ("authentication_failed", "密钥鉴权失败，请检查密钥是否有效。"),
         "FreeUsageLimitError": ("free_usage_limit", "免费模型的使用限制已触发。请在 OpenCode 控制台检查免费额度与访问限制，或选择支持外部应用调用的模型。"),
         "FreeTierError": ("free_model_restricted", "所选免费模型仅允许在 OpenCode 内使用，第三方应用不可调用。请选择支持外部调用的文本模型。"),
         "GoUsageLimitError": ("subscription_limit", "OpenCode Go 的用量限制已触发。请在控制台检查用量与恢复时间。"),
@@ -102,8 +108,8 @@ API_PROVIDERS = {
         "test_url": "https://api.deepseek.com/beta/chat/completions",
         "translation_base_url": "https://api.deepseek.com/beta",
         "model_path": "llm.translation.model",
-        "description": "用于正文翻译、中文精读、X 评论总结及旧版标签。Pi 和 DSH 的联网搜索与网页抓取共用此密钥，按成功请求单独计费。",
-        "fallback": "正文翻译与精读按上方顺序切换 API，全部失败后可尝试选定的 Pi 或 DSH。原文保留，可重新翻译。X 评论总结及旧版功能仍单独使用 DeepSeek。",
+        "description": "用于正文翻译、中文精读、X 评论总结及旧版标签。Pi、DSH 和 Antigravity 的联网搜索与网页抓取共用此密钥，按成功请求单独计费。",
+        "fallback": "正文翻译与精读按上方顺序切换 API，全部失败后可尝试选定的 Pi、DSH 或 Antigravity。原文保留，可重新翻译。X 评论总结及旧版功能仍单独使用 DeepSeek。",
     },
     "jev": {
         "label": "Jev", "secret_name": "TYPESAFE_API_KEY",
@@ -122,6 +128,15 @@ API_PROVIDERS = {
         "fallback": "临时错误退避重试，限流时降低并发；凭据或额度问题暂停。保留已有结果；仅在开启自动备用时切换判断服务。",
         "docs_url": "https://developers.openai.com/api/docs/guides/decisions",
     },
+    "gemini-decisions": {
+        "label": "Gemini Decision 1", "secret_name": "GEMINI_API_KEY",
+        "models_url": f"https://generativelanguage.googleapis.com/v1beta/models/{decision_protocol.GEMINI_MODEL}",
+        "test_url": "https://generativelanguage.googleapis.com/v1beta/decisions",
+        "model_path": "api_models.gemini-decisions.model", "default_model": decision_protocol.GEMINI_MODEL,
+        "description": "使用 Gemini API 密钥判断新闻分类、主题归属、重要进展和个性化推荐。",
+        "fallback": "开启自动备用后，首选服务暂不可用时按顺序尝试已配置的判断服务。",
+        "docs_url": "https://aistudio.google.com/api-reference/decisions",
+    },
     "opencode-go": {
         # Reuse the original managed key slot when replacing the OpenCode card.
         "label": "OpenCode Go 订阅", "secret_name": "OPENCODE_API_KEY",
@@ -130,12 +145,13 @@ API_PROVIDERS = {
         "translation_base_url": "https://opencode.ai/inference/go/openai/v1",
         "model_path": "api_models.opencode-go.model", "default_model": "",
         "description": "使用 Go 订阅完成新闻正文翻译与精读。沿用原 OpenCode 分区保存的密钥与模型；密钥须属于已开通 Go 的账户。可在上方设为首选翻译服务。Pi 功能使用 Pi 自身的登录配置。",
-        "fallback": "订阅额度不足或调用失败时，按上方开关尝试 DeepSeek 和 Pi。正文翻译不再直接调用普通 OpenCode 按量接口。目录只显示适用于此翻译接口的非免费订阅模型。",
+        "fallback": "订阅额度不足或调用失败时，按上方开关尝试 DeepSeek 及选定的 Pi、DSH 或 Antigravity 后备。目录只显示适用于此翻译接口的非免费订阅模型。",
         "docs_url": "https://opencode.ai/v2/docs/console/go/",
     },
 }
 
 TRANSLATION_PROVIDERS = tuple(provider for provider, config in API_PROVIDERS.items() if config.get("translation_base_url"))
+TRANSLATION_FALLBACK_RUNTIMES = ("pi", "dsh", "antigravity")
 
 
 def canonical_provider(provider: str) -> str:
@@ -155,7 +171,7 @@ def normalize_translation(value: object, *, defaults: dict | None = None) -> dic
         raise ValueError("unsupported_translation_provider")
     if not isinstance(model, str) or len(model.strip()) > 120 or any(ord(c) < 32 for c in model):
         raise ValueError("invalid_translation_model")
-    if result["fallback_runtime"] not in ("pi", "dsh"):
+    if result["fallback_runtime"] not in TRANSLATION_FALLBACK_RUNTIMES:
         raise ValueError("invalid_translation_fallback")
     for key in ("fallback_enabled", "pi_fallback_enabled"):
         if type(result[key]) is not bool:
@@ -187,7 +203,7 @@ def normalize_api_models(value: object, *, defaults: dict | None = None) -> dict
         # migrates the old model; the normalized result no longer has that alias.
         if provider == "opencode-go" and not model.strip():
             model = legacy_model
-        if provider == "openai-decisions" and model.strip() and model.strip() not in decision_protocol.OPENAI_MODELS:
+        if provider in decision_protocol.SUPPORTED_MODELS and model.strip() and model.strip() not in decision_protocol.SUPPORTED_MODELS[provider]:
             raise ValueError("unsupported_decision_model")
         normalized[provider] = {"model": model.strip()}
     return normalized
@@ -213,6 +229,9 @@ def is_hidden_model(provider: str, model: str, metadata: dict | None = None) -> 
 def parse_model_options(provider: str, payload: object) -> list[dict]:
     if not isinstance(payload, dict):
         return []
+    if provider == "gemini-decisions":
+        model = decision_protocol.GEMINI_MODEL
+        return [{"value": model, "label": model, "source": "official"}] if payload.get("name") == f"models/{model}" else []
     rows = payload.get("models" if provider == "jev" else "data")
     if not isinstance(rows, list):
         return []
@@ -223,7 +242,7 @@ def parse_model_options(provider: str, payload: object) -> list[dict]:
             continue
         name = name.strip()
         seen.add(name)
-        if provider == "openai-decisions" and name not in decision_protocol.OPENAI_MODELS:
+        if provider in decision_protocol.SUPPORTED_MODELS and name not in decision_protocol.SUPPORTED_MODELS[provider]:
             continue
         if is_hidden_model(provider, name, row):
             continue
@@ -248,7 +267,7 @@ def probe_payload(provider: str, model: str) -> dict:
 def valid_probe_response(provider: str, payload: object) -> bool:
     if not isinstance(payload, dict) or payload.get("error"):
         return False
-    if provider == "openai-decisions":
+    if provider in decision_protocol.SUPPORTED_MODELS:
         try:
             decision_protocol.normalize_response(provider, payload, {"connection_check": {"type": "noul"}})
         except ValueError:

@@ -1737,7 +1737,10 @@ button.news-card { width: 100%; text-align: left; color: var(--fg); flex-shrink:
 }
 .agent-context p { margin: 0; }
 .agent-context .button-row > [role="status"] { flex: 1; min-width: 0; }
-#personalAssistantQuoteSelection:disabled { visibility: hidden; }
+#personalAssistantQuoteSelection:disabled, #agentQuoteSelection:disabled { visibility: hidden; }
+.agent-quote-actions { justify-content: flex-end; padding-inline: var(--space-4); }
+.chat-draft-quotes { max-height: min(160px, 24dvh); overflow-y: auto; overscroll-behavior: contain; }
+.chat-draft-quotes:not([hidden]) + .agent-input-row { border-top: 0; }
 .agent-context p:first-child {
   color: var(--fg);
   display: -webkit-box;
@@ -1753,6 +1756,21 @@ button.news-card { width: 100%; text-align: left; color: var(--fg); flex-shrink:
   max-width: 92%;
 }
 
+.agent-msg-actions { display: flex; gap: var(--space-3); align-self: flex-start; opacity: 0; }
+.agent-msg.user .agent-msg-actions { align-self: flex-end; }
+.agent-msg:is(:hover,:focus-within) .agent-msg-actions { opacity: 1; }
+.agent-msg-actions .note-delete-btn { position: relative; }
+.agent-msg [data-select-checkbox] { display: none; margin-inline-end: var(--space-2); accent-color: var(--accent); }
+.selecting-messages [data-select-checkbox] { display: inline-block; }
+.selecting-messages .agent-msg-actions { visibility: hidden; }
+.selecting-messages .agent-msg:has([data-select-checkbox]) { cursor: pointer; }
+.agent-msg.message-selected .agent-bubble { outline: 2px solid var(--accent); outline-offset: 1px; }
+#personalSelectedCount { flex: 1; white-space: nowrap; }
+#personalMessageBar .reader-tool-btn svg { width: 1em; height: 1em; }
+@media (hover: none), (pointer: coarse) {
+  .agent-msg-actions { opacity: 1; min-height: 44px; align-items: center; gap: var(--space-5); }
+  .agent-msg-actions .note-delete-btn::after { content: ""; position: absolute; inset: calc(var(--space-5) / -2); }
+}
 .agent-msg.user {
   align-self: flex-end;
 }
@@ -2788,7 +2806,7 @@ button:disabled {
   margin-left: 8px;
 }
 .agent-bubble blockquote:not(.thought-quote),
-#agentQuote {
+#agentQuote .agent-message-quote {
   margin: var(--space-2) 0;
   padding: 0 0 0 var(--space-3);
   border-left: 3px solid currentColor;
@@ -2798,11 +2816,11 @@ button:disabled {
   font-style: italic;
   overflow-wrap: anywhere;
 }
-.agent-bubble .agent-message-quote {
+.agent-message-quote {
   margin: 0 0 var(--space-3);
   white-space: pre-wrap;
 }
-#personalAssistantQuote .draft-quote > div { max-height: min(90px, 16dvh); }
+#agentQuote .note-delete-btn { float: right; }
 .agent-quote-label {
   display: block;
   margin-bottom: var(--space-1);
@@ -2810,11 +2828,7 @@ button:disabled {
   font-style: normal;
   font-weight: 600;
 }
-#agentQuote {
-  max-height: 90px;
-  overflow: auto;
-  white-space: pre-wrap;
-}
+
 .reader-empty {
   height: 100%;
   min-height: 240px;
@@ -2942,6 +2956,13 @@ button:disabled {
   font-size: var(--fs-meta);
 }
 .standalone-meta { margin-bottom: var(--space-6); }
+.standalone-tags { position: relative; margin-block-end: var(--space-3); }
+.standalone-tags .card-tag { display: inline-flex; align-items: center; overflow-wrap: anywhere; }
+.idea-tag-entry { width: 12ch; }
+.idea-tag-entry .select-menu { position: absolute; top: 100%; width: max-content; max-width: min(100%, 32ch); max-height: min(240px, 40dvh); }
+#ideasCardList .card-footer-left { flex-wrap: nowrap; max-width: 100%; }
+#ideasCardList .card-tag { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#ideasCardList .card-tag:first-child, #ideasCardList .card-tag:last-child { flex-shrink: 0; max-width: 55%; }
 .standalone-title {
   display: block;
   width: 100%;
@@ -3963,6 +3984,7 @@ button:disabled {
 }
 /* Shared anchored form surface; its contents use the existing form controls. */
 .anchored-popover { position: fixed; z-index: 300; width: 360px; display: flex; flex-direction: column; gap: var(--space-4); overflow: auto; overscroll-behavior: contain; padding: var(--space-4); background: var(--surface-raised); color: var(--fg); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
+.anchored-popover--actions { width: max-content; min-width: min(10rem, 100%); gap: var(--space-2); }
 .personal-assistant-slot {
   grid-area: 2 / 2 / 4 / 3;
   position: relative;

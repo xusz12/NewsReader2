@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { chooseTheme, answerConfirm, openSettings } from "./helpers.js";
+import { checkReadingAppearances, chooseTheme, choosePicker, answerConfirm, openSettings } from "./helpers.js";
 
 test.beforeEach(async ({request}) => {
   await request.post("/__test/personal-assistant", {data:{reset:true}});
@@ -100,23 +100,22 @@ for (const width of [390, 1440]) test.describe(`引用对话 · ${width}`, () =>
       await expect(action).toBeVisible();
       if (width === 390) await action.tap();
       else await action.press("Enter");
-      await expect(draft.locator("p")).toHaveText(fragment);
-      await expect(draft.locator("strong")).toContainText(label);
+      if (width === 390) await expect(input).not.toBeFocused();
+      else await expect(input).toBeFocused();
+      await expect(draft.locator("p").last()).toHaveText(fragment);
+      await expect(draft.locator("strong").last()).toContainText(label);
       await expect(input).toHaveValue("可以举个例子吗？");
-      if (role === "user") {
-        await draft.getByRole("button", {name:"移除引文"}).click();
-        await expect(draft).toBeHidden();
-      }
     }
     await page.reload();
     await open(page);
-    await expect(draft.locator("p")).toHaveText("独立工作区");
+    await expect(draft.locator("p")).toHaveText(["重要进展", "独立工作区"]);
     await page.locator("#personalAssistantSend").click();
     const saved = page.locator("#personalAssistantMessages .user").last();
-    await expect(saved.locator(".thought-quote p")).toHaveText("独立工作区");
+    await expect(saved.locator(".thought-quote p")).toHaveText(["重要进展", "独立工作区"]);
     await expect(saved).toContainText("可以举个例子吗？");
     const {messages} = await (await request.get("/api/personal-assistant/threads/main")).json();
-    expect(messages.at(-2).quote).toMatchObject({item_id:"message:" + messages[1].id,
+    expect(messages.at(-2).quote).toEqual(messages.at(-2).quotes[0]);
+    expect(messages.at(-2).quotes[1]).toMatchObject({item_id:"message:" + messages[1].id,
       quote_source:"assistant_message", quote_text:"独立工作区", url:""});
   });
 });
@@ -386,6 +385,23 @@ test("独立讨论跨新闻、重载保留，自动记忆可查看修改删除",
   expect(errors).toEqual([]);
 });
 
+test("个人助手按账户目录选择 Gemini 模型和推理强度", async ({page,request}) => {
+  await ready(page);
+  await openAssistantSettings(page);
+  await choosePicker(page, "Runtime", "Antigravity (AGY)");
+  const refreshed = page.waitForRequest(request =>
+    request.url().endsWith("/personal-assistant/model-options") && request.postDataJSON().refresh === true);
+  await page.getByRole("button",{name:"刷新模型",exact:true}).click();
+  await refreshed;
+  await choosePicker(page, "模型", "Gemini QA");
+  await choosePicker(page, "推理强度", "high");
+  await page.getByRole("button",{name:"保存",exact:true}).click();
+  await expect(page.locator("#personalSettingsStatus")).toHaveText("个人助手已保存");
+  await expect(page.locator("#personalAssistantRuntime")).toHaveText("Antigravity");
+  const {profile} = await (await request.get("/api/personal-assistant/profile")).json();
+  expect(profile.antigravity).toMatchObject({provider:"antigravity",model:"gemini-qa",reasoning_effort:"high"});
+});
+
 test("名字与 runtime 独立保存，原有模型设置不被改动", async ({page,request}) => {
   const original=(await (await request.get("/api/settings")).json()).agent;
   await ready(page);await open(page);await openAssistantSettings(page);
@@ -409,6 +425,7 @@ test("停止与失败有明确状态，关窗继续运行，草稿不会丢失",
   await page.locator("#personalAssistantInput").fill("慢慢整理资料");
   await page.locator("#personalAssistantSend").click();
   await expect(page.getByRole("button",{name:"停止回复",exact:true})).toBeEnabled();
+  await expect(page.locator("#personalAssistantMessages .assistant .agent-msg-actions")).toHaveCount(0);
   await page.locator("#personalAssistantInput").fill("下一条讨论的草稿");
   await expect(page.locator("#personalAssistantMessages")).toContainText("慢慢整理资料");
   await page.locator("#personalAssistantBtn").click();
@@ -420,6 +437,7 @@ test("停止与失败有明确状态，关窗继续运行，草稿不会丢失",
   await request.post("/__test/personal-assistant", {data:{mode:"fail"}});
   await page.locator("#personalAssistantSend").click();
   await expect(page.locator("#personalAssistantStatus")).toContainText("本轮未完成");
+  await expect(page.locator("#personalAssistantMessages .assistant .agent-msg-actions")).toHaveCount(0);
   await expect(page.locator("#personalAssistantMessages .assistant .agent-bubble").last()).toHaveText("本轮没有生成回复");
   await request.post("/__test/personal-assistant", {data:{mode:"success"}});
   await send(page,"继续讨论");
@@ -687,4 +705,196 @@ test("整理上下文期间可继续写草稿并停止",async({page,request})=>{
   await input.fill("下一条草稿");await page.getByRole("button",{name:"停止回复"}).click();
   await expect(page.locator("#personalAssistantStatus")).toContainText("已停止");
   await expect(input).toHaveValue("下一条草稿");
+});
+
+const excerpt = (text, n = 1) => ({item_id:"ui-064",title:"会议纪要",url:"https://example.test/meeting",
+  quote_source:"original",quote_paragraph:n,quote_text:text});
+
+for (const width of [1440, 1100, 390]) test.describe("消息操作 " + width, () => {
+  test.use({viewport:{width,height:850}, isMobile:width <= 920, hasTouch:width <= 920});
+  test("复制原文、多选排序、分享格式与草稿恢复",async ({page, request}) => {
+    const quotes = [excerpt("第一段\n第二行"), excerpt("另一条依据", 2)];
+    await page.addInitScript(quotes => {
+      sessionStorage.setItem("nr_personal_assistant_draft", JSON.stringify({text:"**核对依据**",quotes}));
+      Object.defineProperty(navigator,"clipboard",{value:undefined,configurable:true});
+      document.execCommand = command => {
+        if (command !== "copy") return false;
+        window.copied = document.activeElement.value;
+        return !window.copyFails;
+      };
+      Object.defineProperty(navigator,"share",{configurable:true,value:async value => {window.shared = value;}});
+    }, quotes);
+    await ready(page); await open(page);
+    const toggle = page.locator('#personalSelectMessages'), stream = page.locator('#personalAssistantMessages');
+    const bar = page.locator('#personalMessageBar'), input = page.locator('#personalAssistantInput');
+    const draft = page.locator('#personalAssistantQuote');
+    await expect(toggle).toBeDisabled();
+    await send(page, "**核对依据**");
+    const {messages} = await (await request.get("/api/personal-assistant/threads/main")).json();
+    const user = stream.locator('.user').first(), assistant = stream.locator('.assistant').first();
+    for (const [node, raw] of [[user,messages[0].content],[assistant,messages[1].content]]) {
+      if (width > 920) await node.hover();
+      await node.getByRole("button",{name:"复制消息"}).click();
+      expect(await page.evaluate(() => window.copied)).toBe(raw);
+      await expect(node.locator('[data-copy-message] polyline')).toBeAttached();
+    }
+    await input.fill("保留给下一轮的问题");
+    for (const node of [user, assistant]) {
+      await node.locator('.agent-bubble > p').first().evaluate(el => getSelection().selectAllChildren(el));
+      await page.locator('#personalAssistantQuoteSelection').click();
+    }
+    await expect(draft.locator('.draft-quote')).toHaveCount(2);
+    for (const quote of await user.locator('.thought-quote p').all()) {
+      await quote.evaluate(node => getSelection().selectAllChildren(node));
+      await expect(page.locator('#personalAssistantQuoteSelection')).toBeDisabled();
+    }
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await checkReadingAppearances(page, async scale => {
+      const metrics = await assistant.locator('[data-copy-message]').evaluate(el => {
+        const box = el.getBoundingClientRect(), actions = el.parentElement;
+        return {size:[box.width,box.height],scale:Number(getComputedStyle(el).getPropertyValue('--reading-scale')),
+          touch:matchMedia('(pointer:coarse)').matches, opacity:getComputedStyle(actions).opacity,
+          inset:parseFloat(getComputedStyle(el,'::after').left), overflow:el.closest('.personal-assistant-view').scrollWidth-el.closest('.personal-assistant-view').clientWidth};
+      });
+      expect(metrics.size).toEqual([24,24]); expect(metrics.scale).toBe(scale); expect(metrics.overflow).toBeLessThanOrEqual(1);
+      if (width <= 920) { expect(metrics.touch).toBe(true); expect(metrics.opacity).toBe("1"); expect(metrics.size[0]-2*metrics.inset).toBeGreaterThanOrEqual(44); }
+    });
+    await assistant.locator('[data-select-message]').click();
+    await expect(toggle).toHaveAttribute('aria-pressed','true');
+    await expect(assistant.getByRole('checkbox')).toBeChecked();
+    await expect(input).toBeHidden(); await expect(draft).toBeHidden();
+    await user.locator('.agent-bubble').evaluate(el => {window.originalBubble=el;});
+    await user.getByRole('checkbox').check();
+    expect(await user.locator('.agent-bubble').evaluate(el => el === window.originalBubble)).toBe(true);
+    await checkReadingAppearances(page, async (scale, theme) => {
+      const layout = await bar.evaluate(node => {
+        const bubble = document.querySelector('#personalAssistantMessages .message-selected .agent-bubble');
+        const box = node.getBoundingClientRect();
+        return [box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight, node.scrollWidth-node.clientWidth,
+          getComputedStyle(bubble).outlineStyle, getComputedStyle(bubble).transitionDuration];
+      });
+      expect(layout[0]).toBe(true); expect(layout[1]).toBeLessThanOrEqual(1); expect(layout[2]).toBe('solid');
+      if (theme === 'eink') expect(layout[3]).toBe('0s');
+    });
+    const expected = '### 你\n\n' + quotes.map(q => '> 会议纪要 · 引用原文第 ' + q.quote_paragraph + ' 段 · ' + q.url + '\n> ' + q.quote_text.replaceAll('\n','\n> ')).join('\n\n') +
+        '\n\n**核对依据**\n\n---\n\n### 测试助手\n\n' + messages[1].content;
+    await bar.getByRole('button',{name:'分享'}).click();
+    expect((await page.locator('#personalMessageShare').boundingBox()).width).toBeLessThan(240);
+    await page.keyboard.press("Control+q");
+    await expect(page.locator('#personalMessageShare')).toBeVisible();
+    await page.getByRole('button',{name:'系统分享'}).click();
+    expect(await page.evaluate(() => window.shared.text)).toBe(expected);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator,'share',{configurable:true,value:async () => {throw new DOMException('cancelled','AbortError');}});
+      document.querySelector('#toast').textContent='';
+    });
+    await bar.getByRole('button',{name:'分享'}).click();
+    await page.getByRole('button',{name:'系统分享'}).click();
+    await expect(page.locator('#toast')).toHaveText('');
+    await expect(bar).toContainText('已选 2 条');
+    await page.evaluate(() => {window.copyFails=true;});
+    await bar.getByRole('button',{name:'复制'}).click();
+    await expect(bar).toContainText('已选 2 条');
+    await page.evaluate(() => {window.copyFails=false;});
+    await bar.getByRole('button',{name:'复制'}).click();
+    expect(await page.evaluate(() => window.copied)).toBe(expected);
+    await expect(bar).toBeHidden(); await expect(draft.locator('.draft-quote')).toHaveCount(2);
+    await expect(input).toHaveValue("保留给下一轮的问题");
+    await toggle.click();
+    if (width > 920) {
+      await openSettings(page); await page.locator("#settingsListTitle").press("Escape");
+      await expect(bar).toBeVisible();
+      await expect(toggle).not.toBeFocused();
+    }
+    await expect(bar.getByRole('button',{name:'复制'})).toBeDisabled();
+    await user.locator('.agent-bubble > p').click();
+    await expect(bar).toContainText('已选 1 条');
+    await page.evaluate(() => Object.defineProperty(navigator,'share',{configurable:true,value:undefined}));
+    const download = page.waitForEvent('download');
+    await bar.getByRole('button',{name:'分享'}).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/\.md$/);
+    const {readFile} = await import('node:fs/promises');
+    expect(await readFile(await file.path(),'utf8')).toBe(expected.split('\n\n---\n\n')[0]+'\n');
+    await expect(page.locator('#personalMessageShare')).toBeHidden();
+    await page.keyboard.press('Escape'); await expect(bar).toBeHidden(); await expect(input).toBeVisible();
+    await expect(page.locator('#personalAssistantPanel')).toBeVisible();
+    await draft.getByRole('button',{name:'移除引文'}).first().click();
+    await expect(draft.locator('.draft-quote')).toHaveCount(1);
+  });
+});
+
+test('多引文发送快照保留在途新摘录，去重、上限与清空',async ({page}) => {
+  const source = excerpt('发送时取这段');
+  const originalRequest = crypto.randomUUID();
+  await page.addInitScript(({quote,id}) => {
+    sessionStorage.setItem('nr_personal_assistant_draft',JSON.stringify({text:'第一轮',quote,
+      pendingRequest:{id,key:JSON.stringify({text:'第一轮',quote})}}));
+  },{quote:source,id:originalRequest});
+  await ready(page); await open(page);
+  const firstSend = page.waitForRequest(r => r.method()==='POST' && r.url().endsWith('/threads/main/messages'));
+  await send(page, '第一轮');
+  expect((await firstSend).postDataJSON()).toMatchObject({request_id:originalRequest,quotes:[source]});
+  const stream = page.locator('#personalAssistantMessages'), draft = page.locator('#personalAssistantQuote');
+  const ask = page.locator('#personalAssistantQuoteSelection');
+  async function attach(node) {
+    await node.evaluate(el => getSelection().selectAllChildren(el)); await expect(ask).toBeEnabled(); await ask.click();
+  }
+  const earlier = stream.locator('.user .agent-bubble > p').first();
+  await attach(earlier); await attach(earlier);
+  await expect(draft.locator('blockquote')).toHaveCount(1);
+  let release, reached;
+  const held = new Promise(resolve => {release=resolve;});
+  const sending = new Promise(resolve => {reached=resolve;});
+  await page.route('**/api/personal-assistant/threads/main/messages',async route => {
+    const response = await route.fetch();
+    reached(route.request().postDataJSON()); await held; await route.fulfill({response});
+  },{times:1});
+  await page.locator('#personalAssistantInput').fill('第二轮');
+  await page.locator('#personalAssistantSend').click();
+  const payload = await sending;
+  const later = stream.locator('.assistant .agent-bubble > p').last();
+  try {
+    await attach(later); await expect(draft.locator('blockquote')).toHaveCount(2);
+  } finally {release();}
+  await expect(draft.locator('blockquote')).toHaveCount(1);
+  expect(payload.quotes.map(q => q.quote_text)).toEqual(['第一轮']);
+  await expect(draft).toContainText('独立工作区');
+  await expect(page.locator('#personalAssistantStatus')).toContainText('本轮已完成');
+  await send(page,Array.from({length:12}, (_,i) => '资料第 ' + i + ' 段。').join('\n\n'));
+  const paragraphs = stream.locator('.user').last().locator('.agent-bubble > p');
+  for(let i=0;i<11;i++) await attach(paragraphs.nth(i));
+  await expect(draft.locator('blockquote')).toHaveCount(10);
+  expect(await draft.evaluate(el => el.clientHeight <= 160 && el.scrollHeight > el.clientHeight)).toBe(true);
+  await expect(page.locator('#personalAssistantSend')).toBeInViewport();
+  await draft.getByRole('button',{name:'清空'}).click();
+  await expect(draft).toBeHidden();
+});
+
+test('跨页多选在增量中保留，重置裁剪已离开消息',async ({page}) => {
+  const row = id => ({id, role:id % 2 ? 'user':'assistant',status:'done',content:'讨论消息 '+id});
+  const packet = {thread:{id:"selection-thread",runtime:"codex"}, job:null, queued_chat:null};
+  let incremental = {messages:[],has_more:false};
+  await page.route('**/api/personal-assistant/threads/*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const data = params.has('status_only') ? {} : params.has('before') ? {messages:[row(1),row(2)],has_more:false} :
+      params.has('after') ? incremental : {messages:[row(3),row(4)],has_more:true};
+    return route.fulfill({json:{ok:true,...packet,...data}});
+  });
+  await ready(page); await open(page);
+  const stream = page.locator('#personalAssistantMessages'), bar = page.locator('#personalMessageBar');
+  await stream.locator('[data-message-id="4"] [data-select-message]').click();
+  await stream.getByRole('button',{name:'载入更早消息'}).click();
+  await stream.locator('[data-message-id="1"] input').check();
+  await expect(bar).toContainText('已选 2 条');
+  incremental = {messages:[row(5),row(6)],has_more:true};
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(stream.locator('[data-message-id="6"]')).toBeAttached();
+  await expect(bar).toContainText('已选 2 条');
+  incremental = {messages:[row(4), row(5),row(6)],has_more:true,reset:true};
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(bar).toContainText('已选 1 条');
+  await expect(stream.locator('[data-message-id="4"] input')).toBeChecked();
+  await page.locator('#personalAssistantSettingsBtn').click();
+  await expect(page.locator('#personalSelectMessages')).toHaveAttribute('aria-pressed','false');
 });

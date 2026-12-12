@@ -157,6 +157,9 @@ class Workspace:
     def persist(self):
         self.store(self.key, self.state)
 
+    def editorial_progress(self):
+        return encoded([self.state[key] for key in ("reviews", "plan", "drafts", "draft_reads", "final")])
+
     def unread_drafts(self):
         return [p["id"] for p in (self.state["plan"] or {}).get("parts", [])
                 if p["id"] not in self.state["drafts"] or self.state["draft_reads"].get(p["id"]) !=
@@ -419,11 +422,13 @@ def generate_workspace(snapshot, config, call, checkpoint, progress, state_store
             raise RuntimeError("report_model_timeout")
         if config.get("_cancelled", lambda: False)():
             raise RuntimeError("report_interrupted")
-        before = encoded([workspace.state[k] for k in ("reviews", "plan", "drafts", "final")])
+        before = workspace.editorial_progress()
         continuation = "" if not turn else "\n上轮已结束，但完整报告尚未保存。继续调用 report_status，从已有成果完成剩余工作；不要只汇报进度或提前结束。"
         try:
             call(selected, prompt+continuation)
         except RuntimeError as exc:
+            if str(exc) == "report_output_truncated" and config["runtime"] == "antigravity" and before != workspace.editorial_progress():
+                continue
             if str(exc) != "report_output_truncated" or config["runtime"] not in ("pi", "dsh") or expanded:
                 raise
             current = selected["limits"]["output_tokens"]
@@ -444,7 +449,7 @@ def generate_workspace(snapshot, config, call, checkpoint, progress, state_store
             workspace.state["accepted"] = True
             workspace.persist()
             return workspace.state["final"]
-        stalled = stalled+1 if before == encoded([workspace.state[k] for k in ("reviews", "plan", "drafts", "final")]) else 0
+        stalled = stalled+1 if before == workspace.editorial_progress() else 0
         if stalled >= 2:
             break
     raise RuntimeError("report_work_incomplete")

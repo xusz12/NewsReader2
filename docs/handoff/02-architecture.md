@@ -37,6 +37,7 @@
 - 项目锁定 `@botiverse/oar@0.147.0`、`@earendil-works/pi-coding-agent@1.8.0` 和 `@earendil-works/pi-ai@1.8.0`。OAR 与直接 SDK 调用共用同一套 Pi 依赖。模型选项只列出 NR 已接入的运行时。各入口的升级步骤和验证记录见[统一调用迁移清单](../runtime-migration.md)。
 - 第一批新闻 Chat／文章 Agent／对话归档摘要的 Pi、Codex 均固定经过 `oar_client.py` → `scripts/oar_bridge.mjs` → OAR，不保留这批功能的 CLI 回退。当前新闻面板通过后台 Agent 任务提问，对话归档仍使用共享的 `/chat/archive`。
 - Pi、Codex、外置 DSH 经 OAR 执行文章问答、个人助手、总结、主题和报告任务。Pi 使用私有配置，DSH 在私有目录恢复原生会话，两者按任务注册 NR 工具。Codex 使用本机 app-server 和原生搜索。
+- 外置 Antigravity CLI 经 OAR 执行问答、归档、个人助手、总结、主题追踪、推荐规则学习、翻译后备和定期报告。`antigravity_models.py` 提供按需刷新的本地模型目录，`scripts/antigravity_runtime.mjs` 负责每轮独立的原生会话与任务工具。[Gemini 设置与适用范围](../runtime-migration.md#antigravity-与-gemini2026-12-11)
 - 文章问答及联网研究的 `nr_web` 只调用 DeepSeek Search 和 Fetch。必联网任务检查本次工具进程写入的成功记录。个人助手同时挂载 `nr_assistant` 查询新闻、讨论和记忆。模型推理与检索凭据分别读取。
 - 归档、材料任务、后备翻译及连接测试使用临时会话。长报告使用报告 MCP 工作区。直接翻译、分类和判断仍走专用 API。外置安装、模型目录及状态边界见[运行时说明](../runtime-migration.md)。
 - 真实依赖与本地模拟模型验证新旧会话、实际搜索工具、过滤、信任、归档不落盘、停止与进程树清理。自动化用本地模型服务，另通过 computer use 验证真实模型与页面，公网搜索限制单独记录；验收细目见[统一调用迁移清单](../runtime-migration.md)。
@@ -288,3 +289,5 @@ flowchart LR
 
 - 2026-11-18：`classification.fallback_enabled` 默认 false。开启后，在后台领取分类、主题匹配或重要进展任务前检查服务可用性。在同一租约内首先尝试首选，遇到网络、限流、服务端错误、鉴权、模型不可用或额度不足，最多追加一次备用调用。拒答、非法概率和请求校验失败仍由当前任务处理。
 - 两家独立计时、降速和恢复，共享设置的总并发上限。每个服务从故障发生时起默认等待 5 秒，包括鉴权和额度错误。服务端给出更长的 `Retry-After` 时，以该服务的时限为准。两家均不可用时，分类、主题匹配和重要进展任务按两个服务中最早的可重试时间重新排队，调用备用已花费的时间计入首选的等待。下一轮优先使用可用的首选服务。首选仍在等待时，可用的备用服务可以继续处理任务。等待期满后只用一条实际任务探测该服务，有效回答恢复正常路由。没有任务时不发送探测。两个服务均暂不可用时暂停领取，运行中的任务仍通过原租约完成或排队。服务恢复状态保存在进程内，重启后由后续任务重新判断。
+
+2026-12-11 新增判断服务 `gemini-decisions`，支持分类、主题归属、重要进展与推荐判断。它使用 `GEMINI_API_KEY` 调用 Gemini Developer API 的 `/v1beta/decisions`，固定模型为 `gemini-decision-1`。返回按题名校验，通过后记录本次请求的模型。开启自动备用时，在同一租约内先尝试首选，再按 Jev、OpenAI Decisions、Gemini Decision 1 的顺序尝试其余已配置且可用的服务，每家最多调用一次。[Gemini Decisions 协议](https://aistudio.google.com/api-reference/decisions/create-decision)

@@ -4,6 +4,16 @@
 
 OAR 负责管理底层 runtime。底层仍需要 Pi RPC 进程和 Codex app-server；要撤掉的是 NR 自己维护的多套执行与事件解析分支。
 
+## Antigravity 与 Gemini（2026-12-11）
+
+NewsReader 使用 OAR 0.147.0 的 Antigravity 适配器调用本机 `agy acp`。安装并登录 Antigravity CLI 后，在「研读与助手 → 文章问答」等功能的运行时菜单选择「Antigravity (AGY)」，点击「刷新模型目录」，选定模型和推理强度后保存。也可以用 `OAR_ANTIGRAVITY_BIN` 指定 CLI。模型 ID 和推理档位来自当前账户。打开设置只读取本地缓存，点击「测试连接」会发送一条固定的模型请求。[OAR Antigravity 运行时](https://github.com/botiverse/oar/blob/v0.147.0/docs/runtimes/antigravity.md)
+
+文章与报告正文问答、对话归档、个人助手、新闻总结、主题追踪、推荐规则学习和翻译后备支持 AGY。文章问答和个人助手每轮在临时工作目录中启动，通过 NR 保存的对话重建上下文。问答与联网研究可使用 NR 的网页搜索和抓取，个人助手还可使用新闻库、讨论、提醒和记忆工具。材料总结、翻译、归档、推荐规则学习和连接测试使用独立的无业务工具会话。新闻总结按 AGY 的 185,000 字节单次输入上限预检材料。
+
+早报、午报、晚报、周报和月报均支持 AGY。「研读与助手 → 报告模型」可分别设置日报和周月报，也可以在手动创建时临时选择。AGY 账户目录提供可用模型与推理档位。报告按完整模型 ID 匹配随 NR 依赖安装的厂商规格，只列出能核实上下文和最大输出的模型。短报告直接处理本期材料，长报告使用本期专属的报告工具。[报告容量和工作区](periodic-reports.md#模型容量与执行)
+
+在 macOS 的 `agy 1.5.22` 上验证了真实账号目录、`gemini-4-hydrogen` 连接测试和两轮文章问答。另用同一模型和合成新闻验证了早报选稿与成文、`agy 1.5.29` 上周报工作区的章节回读，以及月报重要来源的引用。`npm run test:oar` 包含本机 CLI 与模拟 Gemini 服务的回归，用于检查工具权限、工具回执、输入上限和服务商错误。
+
 ## 外置 DSH 与 DeepSeek 联网工具（2026-11-20）
 
 NewsReader 通过 OAR 0.147.0 调用本机 DSH。探测时优先使用 `OAR_DSH_BIN` 指定的可执行文件，其次使用 `PATH` 中可用的 `dsh`。macOS 还会在个人与系统「应用程序」目录查找官方 DeepSeek Harness 桌面版，并通过系统注册的应用标识 `com.deepseek.dsh` 查找移到其他位置的安装。OAR 直接调用应用包内的 `Contents/Resources/runtime/cli/bin/dsh`，设置页显示识别出的桌面版本和模型数量。另装 CLI 的方式是 `npm install -g @deepseek-ai/dsh`。[官方桌面版说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)

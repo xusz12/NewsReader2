@@ -133,3 +133,16 @@ for(const width of [320,390,921,1440])test('临时模型选择沿用应用主题
     await expect(page.getByRole('button',{name:'开始生成',exact:true})).toBeInViewport();
   }
 });
+
+test('临时报表仅列出已知容量的 AGY 模型，刷新后绑定本次选择',async({page})=>{
+  await open(page); await expand(page);
+  await choosePicker(page,'Runtime','Antigravity (AGY)');
+  const refresh = page.waitForRequest(req => req.url().endsWith('/api/reports/model-options') && req.postDataJSON()?.refresh === true);
+  await page.locator('[data-report-catalog-reload]').click(); await refresh;
+  await expect(page.locator('select[name="reportModel"] option')).not.toContainText(['Gemini QA']);
+  await choosePicker(page,'模型','Gemini 4 Hydrogen · antigravity');
+  await choosePicker(page,'推理程度','low');
+  const {body,report} = await submit(page);
+  expect(body.model_override).toEqual({runtime:'antigravity',provider:'antigravity',model:'gemini-4-hydrogen',reasoning_effort:'low'});
+  expect(report.model_label).toBe('Antigravity · gemini-4-hydrogen · low');
+});

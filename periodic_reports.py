@@ -396,7 +396,8 @@ def model_label(config):
     if config.get("runtime") == "codex":
         selected = config.get("codex", {})
         return " · ".join(filter(None, ("Codex", selected.get("model") or "默认模型", selected.get("reasoning_effort"))))
-    return " · ".join(filter(None, ("DSH" if config.get("runtime") == "dsh" else "Pi", config.get("model") or "未配置模型", config.get("reasoning_effort"))))
+    runtime = {"dsh": "DSH", "antigravity": "Antigravity"}.get(config.get("runtime"), "Pi")
+    return " · ".join(filter(None, (runtime, config.get("model") or "未配置模型", config.get("reasoning_effort"))))
 
 
 def stored_snapshot(conn, report):
@@ -853,7 +854,7 @@ class Service:
             progress = lambda stage, **details: self.update_progress(job, stage, source_count=len(snapshot["sources"]), **details)
             progress("preparing")
             if snapshot["sources"] and ("limits" not in config or
-                    (config["runtime"] in ("pi", "dsh") and config["limits"].get("output_budget_version") != 2)):
+                    (config["runtime"] in ("pi", "dsh", "antigravity") and config["limits"].get("output_budget_version") != 2)):
                 config["limits"] = report_model.capacity(config)
                 with closing(self.connect()) as conn, conn:
                     changed = conn.execute("UPDATE periodic_reports SET config_json=?,lease_until=? WHERE id=? AND lease=? AND status='running'",
@@ -876,7 +877,7 @@ class Service:
         except Exception as exc:
             error = str(exc)
             permanent = {"report_input_too_large", "report_repair_too_large", "report_workspace_capacity", "report_model_capacity_unknown", "report_output_truncated"}
-            if error not in permanent | {"report_model_unconfigured", "report_model_dependencies_missing", "report_model_timeout", "report_invalid_result", "report_interrupted", "report_tools_not_allowed", "report_snapshot_missing", "report_coverage_incomplete", "report_work_incomplete"}:
+            if error not in permanent | {"report_model_unconfigured", "report_model_dependencies_missing", "report_antigravity_unavailable", "report_model_timeout", "report_invalid_result", "report_interrupted", "report_tools_not_allowed", "report_snapshot_missing", "report_coverage_incomplete", "report_work_incomplete"}:
                 error = "report_model_failed"
             with closing(self.connect()) as conn, conn:
                 conn.execute("""UPDATE periodic_reports SET status=?,error=?,lease=NULL,lease_until=NULL,next_attempt=?,updated_at=?,

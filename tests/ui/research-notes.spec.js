@@ -136,7 +136,8 @@ test('Agent archive calls the summary API and adds an authored card without eras
   await page.locator('#archiveAgentBtn').click();
   const archived = await response;
   expect(archived.status()).toBe(200);
-  expect(archived.request().postDataJSON().messages).toEqual(quotedConversation);
+  expect(archived.request().postDataJSON().messages).toEqual(quotedConversation.map(({quote_text, ...message}) =>
+    quote_text ? {...message, quotes:[{text:quote_text,source:'selection'}]} : message));
   await expect(page.locator('.agent-note')).toHaveCount(1);
   await expect(page.locator('.thought-agent-badge')).toHaveText('AI 研读归档');
   await expect(page.locator('.agent-note')).toContainText('关注准备金与融资利率');

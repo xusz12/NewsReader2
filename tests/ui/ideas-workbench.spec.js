@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { answerConfirm, clearArticleNotes, chooseTheme, openNavigation } from './helpers.js';
+import { answerConfirm, checkReadingAppearances, clearArticleNotes, chooseTheme, openNavigation } from './helpers.js';
 
 const path = '/api/news/ui-064';
 const linked = page => page.locator('[data-idea-id="article:ui-064"]');
@@ -436,3 +436,73 @@ for (const width of [1440, 390, 360]) {
     }
   });
 }
+
+for (const width of [1440, 1100, 390]) test.describe('独立标签 ' + width, () => {
+  test.use({viewport:{width,height:900}, isMobile:width <= 920, hasTouch:width <= 920});
+  test('标签联想、自动保存、筛选与编辑器布局', async ({page, request}) => {
+    await start(page, width);
+    const filters = page.locator('#ideaTagFilters'), input = page.locator('#ideaTagInput');
+    await expect(filters).toBeHidden();
+    const candidates = Array.from({length:10}, (_,i) => '候选标签跨市场研究长名称' + i);
+    await request.post('/api/standalone-ideas', {data:{title:'已有材料', tags:['政策','利率',...candidates]}});
+    await page.reload();
+    await openNavigation(page);
+    await page.locator('#navNotesBtn').click();
+    await expect(filters).toBeVisible();
+    const chips = filters.getByRole('button');
+    await chips.first().press('End'); await expect(chips.last()).toBeFocused();
+    await chips.last().press('ArrowRight'); await expect(chips.first()).toBeFocused();
+    await chips.first().press('ArrowLeft'); await expect(chips.last()).toBeFocused();
+    await chips.last().press('Home'); await expect(chips.first()).toBeFocused();
+    await standaloneCard(page).click();
+    await input.fill('政');
+    await expect(page.locator('.standalone-markdown-help')).toBeHidden();
+    await expect(page.getByRole('option',{name:'政策', exact:true})).toBeVisible();
+    await input.press('ArrowDown');
+    await input.press('Enter');
+    await input.fill('利');
+    const rate = page.getByRole('option',{name:'利率',exact:true});
+    if (width <= 920) await rate.tap(); else await rate.click();
+    for (const tag of ['信用','汇率','债券']) {
+      await input.fill(tag);
+      await input.press(',');
+    }
+    await input.press('Backspace');
+    await expect(page.locator('#ideaTagChips .card-tag')).toHaveCount(4);
+    await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
+    const saved = (await (await request.get('/api/ideas?tag=信用')).json()).items;
+    expect(saved.map(row => row.tags)).toEqual([['政策','利率','信用','汇率']]);
+    await input.evaluate(node => {node.parentElement.style.marginInlineStart='auto';});
+    await input.fill('候选');
+    const menu = page.locator('#ideaTagOptions');
+    await expect(menu.getByRole('option')).toHaveCount(10);
+    const geometry = await menu.evaluate(node => {
+      const row = node.closest('.standalone-tags').getBoundingClientRect(), box = node.getBoundingClientRect();
+      return [box.left >= row.left - 1 && box.right <= row.right + 1, box.height <= 241, node.scrollHeight > node.clientHeight];
+    });
+    expect(geometry).toEqual([true,true,true]);
+    await input.press('Escape'); await expect(menu).toBeHidden();
+    await checkReadingAppearances(page, async scale => {
+      const metrics = await input.evaluate(node => {
+        const editor = node.closest('.standalone-editor');
+        return [Number(getComputedStyle(editor).getPropertyValue('--reading-scale')), editor.scrollWidth-editor.clientWidth,
+          node.getBoundingClientRect().right <= innerWidth];
+      });
+      expect(metrics).toEqual([scale,0,true]);
+    });
+    if (width <= 920) await page.locator('#mobileReaderBackBtn').click();
+    await expect(standaloneCard(page).locator('.card-tag')).toHaveText(['独立','政策','利率','信用','+1']);
+    await filters.getByRole('button',{name:'政策',exact:true}).click();
+    await expect(page.locator('#ideasCardList [data-idea-id]')).toHaveCount(2);
+    await page.locator('[data-idea-type="article"]').click();
+    await expect(filters).toBeHidden();
+    await page.locator('[data-idea-type="standalone"]').click();
+    await expect(filters.getByRole('button',{name:'全部',exact:true})).toHaveAttribute('aria-pressed','true');
+    await filters.getByRole('button',{name:'政策',exact:true}).click();
+    await standaloneCard(page).click();
+    await page.getByRole('button',{name:'移除标签 政策',exact:true}).click();
+    await expect(page.locator('#ideaToolbarTime')).toHaveText('已保存');
+    await expect(page.locator('#ideaTitle')).toHaveValue('研究备忘');
+    await expect(standaloneCard(page)).toHaveCount(0);
+  });
+});

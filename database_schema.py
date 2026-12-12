@@ -22,6 +22,7 @@ def apply_schema(conn: sqlite3.Connection, schema_path: Path) -> None:
         "ai_jobs": (("worker_pid", "INTEGER"), ("worker_start", "TEXT"), ("claim_id", "TEXT")),
         "news_reminders": (("review_chain_id", "INTEGER DEFAULT NULL"),),
         "standalone_ideas": (("title", "TEXT NOT NULL DEFAULT ''"), ("request_id", "TEXT")),
+        "standalone_idea_tags": (("sort_order", "INTEGER NOT NULL DEFAULT 0"),),
         "item_classifications": (("provider", "TEXT NOT NULL DEFAULT 'jev'"), ("abandoned", "INTEGER NOT NULL DEFAULT 0")),
         "event_topics": (("horizontal_rule", "TEXT NOT NULL DEFAULT ''"), ("rules_revision", "INTEGER NOT NULL DEFAULT 1")),
         "topic_checks": (("rules_json", "TEXT NOT NULL DEFAULT '{}'"),),

@@ -33,6 +33,8 @@ def agent_runtime_metadata(runtime_key: str) -> dict:
     # first migrated turn. route.json is no longer an execution policy here.
     if runtime_key.startswith("newsreader-oar-dsh-"):
         return {"runtime": "oar-dsh", "runtime_label": "DSH", "runtime_compatibility": ""}
+    if runtime_key.startswith("newsreader-oar-antigravity-"):
+        return {"runtime": "oar-antigravity", "runtime_label": "Antigravity", "runtime_compatibility": ""}
     return {"runtime": "oar-pi", "runtime_compatibility": ""}
 
 
@@ -107,12 +109,79 @@ def run_codex_chat_archive(*, title: str, source: str, published_at: str, messag
             "runtime": "codex", "runtime_label": "Codex"}
 
 
-def normalize_chat_messages(raw_messages: object, *, max_messages: int = AGENT_MAX_MESSAGES, max_chars: int = CHAT_ARCHIVE_MESSAGE_MAX_LEN) -> list[dict[str, str]]:
+QUOTE_LABELS = {
+    "original": "原文", "translated": "译文", "conclusion": "精读结论", "points": "精读要点",
+    "selection": "选文", "user_message": "用户消息", "assistant_message": "助手回复",
+    "中文阅读引用": "中文阅读", "中文正文引用": "中文正文", "中文要点引用": "精读要点",
+    "中文结论引用": "精读结论", "英文原文引用": "原文",
+}
+MESSAGE_SOURCES = {"user_message", "assistant_message"}
+MAX_QUOTE_PARAGRAPH = 2**31 - 1
+
+
+def legacy_quotes(entry):
+    text = entry.get("quote_text", "")
+    if not isinstance(text, str):
+        raise ValueError("invalid_message_content")
+    source = entry.get("quote_source")
+    if isinstance(source, str):
+        source = source.strip()
+    return [{"text": text, "source": source or "selection"}] if text.strip() else []
+
+
+def stored_quotes(row):
+    data = dict(row)
+    quotes = json.loads(data.get("quotes_json") or "[]") or legacy_quotes(data)
+    for quote in quotes:
+        if quote["source"] in MESSAGE_SOURCES:
+            quote.pop("paragraph", None)
+        else:
+            quote.pop("message_id", None)
+            if "paragraph" in quote and (type(quote["paragraph"]) is not int or not 1 <= quote["paragraph"] <= MAX_QUOTE_PARAGRAPH):
+                quote.pop("paragraph")
+    return quotes
+
+
+def normalize_agent_quotes(entry):
+    quotes = entry["quotes"] if "quotes" in entry else legacy_quotes(entry)
+    if not isinstance(quotes, list) or len(quotes) > 10:
+        raise ValueError("invalid_agent_quotes")
+    result = []
+    for quote in quotes:
+        if not isinstance(quote, dict) or not isinstance(quote.get("text"), str) or not quote["text"].strip():
+            raise ValueError("invalid_agent_quotes")
+        text, source = quote["text"].strip(), quote.get("source")
+        if len(text) > AGENT_MAX_QUOTE_LENGTH:
+            raise ValueError("quote_too_long")
+        if not isinstance(source, str) or source not in QUOTE_LABELS:
+            raise ValueError("invalid_quote_source")
+        value = {"text": text, "source": source}
+        paragraph = quote.get("paragraph")
+        message_id = quote.get("message_id")
+        if source in MESSAGE_SOURCES:
+            if paragraph is not None:
+                raise ValueError("invalid_agent_quotes")
+            if type(message_id) is not int or not 1 <= message_id < 2**63:
+                raise ValueError("invalid_quote_message")
+            value["message_id"] = message_id
+        elif message_id is not None:
+            raise ValueError("invalid_quote_message")
+        elif paragraph is not None:
+            if type(paragraph) is not int or not 1 <= paragraph <= MAX_QUOTE_PARAGRAPH:
+                raise ValueError("invalid_agent_quotes")
+            value["paragraph"] = paragraph
+        result.append(value)
+    if sum(len(quote["text"]) for quote in result) > 12000:
+        raise ValueError("quote_too_long")
+    return result
+
+
+def normalize_chat_messages(raw_messages: object, *, max_messages: int = AGENT_MAX_MESSAGES, max_chars: int = CHAT_ARCHIVE_MESSAGE_MAX_LEN) -> list[dict]:
     if not isinstance(raw_messages, list) or not raw_messages:
         raise ValueError("invalid_messages")
     if len(raw_messages) > max_messages:
         raise ValueError("too_many_messages")
-    normalized: list[dict[str, str]] = []
+    normalized: list[dict] = []
     for entry in raw_messages:
         if not isinstance(entry, dict):
             raise ValueError("invalid_messages")
@@ -128,15 +197,10 @@ def normalize_chat_messages(raw_messages: object, *, max_messages: int = AGENT_M
         if len(text) > max_chars:
             raise ValueError("message_too_long")
         message = {"role": role, "content": text}
-        if role == "user" and "quote_text" in entry:
-            quote = entry["quote_text"]
-            if not isinstance(quote, str):
-                raise ValueError("invalid_message_content")
-            quote = quote.strip()
-            if len(quote) > AGENT_MAX_QUOTE_LENGTH:
-                raise ValueError("quote_too_long")
-            if quote:
-                message["quote_text"] = quote
+        if role == "user":
+            quotes = normalize_agent_quotes(entry)
+            if quotes:
+                message["quotes"] = quotes
         normalized.append(message)
     return normalized
 
@@ -178,20 +242,29 @@ def agent_context_metadata(context: dict) -> dict:
             "context_title": context.get("title", "")}
 
 
-def agent_quote_block(quote_text: str) -> str:
-    if not quote_text.strip():
-        return ""
-    quoted = "\n".join(f"> {line}" for line in quote_text.strip().splitlines())
-    return f"用户划线引用：\n{quoted}"
+def agent_quote_block(quotes):
+    if isinstance(quotes, str):
+        quotes = legacy_quotes({"quote_text": quotes})
+    blocks = []
+    for i, quote in enumerate(quotes, 1):
+        label = QUOTE_LABELS.get(quote["source"], "选文")
+        if quote.get("paragraph"):
+            unit = "条" if quote["source"] in ("points", "中文要点引用") else "段"
+            label += f"第 {quote['paragraph']} {unit}"
+        if quote.get("message_id"):
+            label += f" #{quote['message_id']}"
+        quoted = "\n".join(f"> {line}" for line in quote["text"].strip().splitlines())
+        blocks.append(f"引文 {i}（{label}）\n{quoted}")
+    return "\n\n".join(blocks)
 
 
-def build_agent_prompt(context: dict, question: str, quote_text: str = "", *, history: list[dict] | None = None) -> str:
+def build_agent_prompt(context: dict, question: str, quote_text: str | list = "", *, history: list[dict] | None = None) -> str:
     history_lines: list[str] = []
     for message in history or []:
         role = "用户" if message.get("role") == "user" else "Agent"
         content = str(message.get("content") or "").strip()
         if content:
-            quote = agent_quote_block(message.get("quote_text") or "") if message.get("role") == "user" else ""
+            quote = agent_quote_block(message.get("quotes") or legacy_quotes(message)) if message.get("role") == "user" else ""
             history_lines.append(f"{role}：{quote}\n{content}")
     quote_block = agent_quote_block(quote_text)
     history_block = f"\n此前会话记录：\n{chr(10).join(history_lines)}\n" if history_lines else ""
@@ -215,7 +288,7 @@ def build_agent_prompt(context: dict, question: str, quote_text: str = "", *, hi
     )
 
 
-def build_agent_resume_prompt(question: str, quote_text: str = "") -> str:
+def build_agent_resume_prompt(question: str, quote_text: str | list = "") -> str:
     # The native session already owns the article and prior conversation.
     # Only new user input belongs in a resumed turn.
     quote_block = agent_quote_block(quote_text)
@@ -242,7 +315,7 @@ class NewsChat:
             messages=messages,
         )
         # A private OAR session: never append archival instructions to the chat.
-        prefix = "newsreader-oar-dsh-archive-" if runtime == "dsh" else "newsreader-oar-archive-"
+        prefix = "newsreader-oar-archive-" if runtime == "pi" else f"newsreader-oar-{runtime}-archive-"
         session = prefix + str(uuid.uuid4())
         runtime_dir = self.store.agent_session_runtime_dir(session)
         runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -312,12 +385,12 @@ def register(app, chat, db, store):
                         return jsonify({"ok": False, "error": "job_in_progress"}), 409
                     # Read the stored transcript, not the browser's potentially stale or
                     # shortened copy. Fetch one extra row to detect the display limit.
-                    rows = ac.execute(f"""SELECT role, {AGENT_MESSAGE_CONTENT} AS content, quote_text FROM agent_messages
+                    rows = ac.execute(f"""SELECT role, {AGENT_MESSAGE_CONTENT} AS content, quote_text, quote_source, quotes_json FROM agent_messages
                         WHERE session_id=? ORDER BY created_at ASC, id ASC LIMIT ?""",
                             (active_session_id, AGENT_MAX_MESSAGES + 1)).fetchall()
                     if len(rows) > AGENT_MAX_MESSAGES:
                         return jsonify({"ok": False, "error": "too_many_messages"}), 400
-                    nonempty = [dict(row) for row in rows if row["content"].strip()]
+                    nonempty = [dict(row) | {"quotes": stored_quotes(row)} for row in rows if row["content"].strip()]
                     messages = normalize_chat_messages(nonempty) if nonempty else []
                     if not any(message["role"] == "assistant" for message in messages):
                         return jsonify({"ok": False, "error": "empty_archive_source"}), 400
@@ -347,8 +420,8 @@ def register(app, chat, db, store):
                         pi_model = pi_config["model"]
             elif archive_runtime == "codex":
                 archive_config = configuration.current_runtime_settings()["agent"]["codex"]
-            elif archive_runtime == "dsh":
-                pi_config = configuration.current_runtime_settings()["agent"]["dsh"]
+            elif archive_runtime in ("dsh", "antigravity"):
+                pi_config = configuration.current_runtime_settings()["agent"][archive_runtime]
                 pi_model = requested_model or pi_config["model"]
             if archive_config is not None:
                 payload = run_codex_chat_archive(title=(item["title"] or "").strip(), source=(item["source"] or "").strip(),
@@ -361,7 +434,7 @@ def register(app, chat, db, store):
                     messages=messages,
                     pi_provider=pi_config["provider"],
                     pi_model=pi_model,
-                    **({"runtime": "dsh"} if archive_runtime == "dsh" else {}),
+                    **({"runtime": archive_runtime} if archive_runtime in ("dsh", "antigravity") else {}),
                     **({"reasoning_effort": pi_config["reasoning_effort"]} if pi_config.get("reasoning_effort") else {}),
                 )
         except ValueError as exc:

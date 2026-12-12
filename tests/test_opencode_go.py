@@ -20,9 +20,9 @@ def test_legacy_entry_migrates_to_one_subscription_provider(api_fixture, go_mode
                              'opencode-go': {'model': go_model}}
     preferences.save_app_settings(initial)
     current = client.get('/api/settings').json
-    assert [p['id'] for p in current['api_providers']] == ['deepseek', 'jev', 'openai-decisions', 'opencode-go']
+    assert [p['id'] for p in current['api_providers']] == ['deepseek', 'jev', 'openai-decisions', 'gemini-decisions', 'opencode-go']
     assert current['llm']['translation']['provider'] == 'opencode-go'
-    assert current['api_models'] == {'jev': {'model': 'jev-kept'}, 'opencode-go': {'model': expected}, 'openai-decisions': {'model': ''}}
+    assert current['api_models'] == {'jev': {'model': 'jev-kept'}, 'opencode-go': {'model': expected}, 'openai-decisions': {'model': ''}, 'gemini-decisions': {'model': ''}}
     assert current['api_status']['opencode-go']['configured'] is True
     assert 'opencode' not in current['api_status']
     assert preferences.provider_secret_value('opencode-go') == 'existing-subscription-key'

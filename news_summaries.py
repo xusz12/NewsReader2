@@ -8,6 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from datetime import datetime, date, timedelta
 import codex_client
+import antigravity_models
 import news_summary_selection as selection
 from feed_sources import register_feed_functions
 from settings import feature_model_config
@@ -42,6 +43,7 @@ CREATE TABLE IF NOT EXISTS news_summaries (
  config_json TEXT NOT NULL,validation_json TEXT NOT NULL,body_hash TEXT NOT NULL);
 """
 ERRORS = {
+    "antigravity_model_not_selected": "请先在模型设置中选择 Antigravity 模型。",
     "dsh_model_not_selected": "请先在模型管理中选择 DSH 服务商和模型。",
     "pi_model_not_selected": "请先在模型管理中选择 Pi 服务商和模型；不会自动使用旧默认。",
     "invalid_summary_limits": "总结限制必须是有效的正整数。",
@@ -102,6 +104,9 @@ def native_config_stamp(config):
         root = Path(os.environ.get("DSH_HOME") or Path.home() / ".dsh")
         names = ("cordis.patch.yml", ".credentials.yaml", ".env", "profiles/acp/cordis.patch.yml",
                  "profiles/desktop/cordis.patch.yml", "profiles/web/cordis.patch.yml")
+    elif config["runtime"] == "antigravity":
+        root = Path(os.environ.get("GEMINI_HOME") or Path.home() / ".gemini") / "antigravity-cli"
+        names = ("settings.json",)
     paths = [root / name for name in names]
     if config["runtime"] == "codex":
         paths.extend(
@@ -271,7 +276,7 @@ def runtime_request(config, prompt, state_dir, *, allow_research=False):
         request = codex_client.oar_request(config["codex"], prompt, state_dir=state_dir, resume_prompt="")
         request.update(task=task, web_search="live" if allow_research else "disabled")
         return request
-    if config["runtime"] not in {"pi", "dsh"}:
+    if config["runtime"] not in {"pi", "dsh", "antigravity"}:
         raise ValueError("invalid_runtime")
     return bridge_request(
         prompt=prompt, resume_prompt="", state_dir=state_dir,
@@ -284,11 +289,15 @@ def encoded_input_size(prompt, config):
     return len(js(runtime_request(config, prompt, Path("/temporary-summary-preflight/" + "x" * 256))).encode())
 
 
+def transport_limit(config):
+    return antigravity_models.MAX_PROMPT_BYTES if config["runtime"] == "antigravity" else MAX_INPUT_BYTES
+
+
 def input_budget(s, config):
     # Only the one actual generation request; no review prompt or draft reserve.
     return {
         "generation_bytes": encoded_input_size(draft_prompt(s), config),
-        "transport_limit_bytes": MAX_INPUT_BYTES,
+        "transport_limit_bytes": transport_limit(config),
     }
 
 
@@ -300,7 +309,7 @@ def capture_config(settings, feature="summaries"):
     }
     if config["runtime"] == "codex":
         config["codex"] = codex_client.normalize_config(agent["codex"])
-    elif config["runtime"] in {"pi", "dsh"}:
+    elif config["runtime"] in {"pi", "dsh", "antigravity"}:
         config.update(
             pi_provider=agent[agent["runtime"]].get("provider", ""),
             pi_model=agent[agent["runtime"]].get("model", ""),
@@ -315,7 +324,7 @@ def capture_config(settings, feature="summaries"):
 
 
 def clean_for_runtime(s, config, today=None):
-    limit = MAX_INPUT_BYTES - PREFLIGHT_RESERVE
+    limit = transport_limit(config) - PREFLIGHT_RESERVE
 
     def string_bytes(value):
         return len(js(value).encode()) - 2
@@ -371,7 +380,7 @@ def run_oar(config, prompt, cancel, diagnostics, *, allow_research=False):
         command = bridge_command("newsreader-summary-" + uuid.uuid4().hex)
         pending = js(payload).encode()
         env = codex_client.oar_environment() if is_codex else _pi_subprocess_env()
-        if len(pending) > 2 * 1024 * 1024:
+        if len(pending) > transport_limit(config):
             raise RuntimeError("summary_input_limit")
         if cancel():
             raise RuntimeError("summary_cancelled")
@@ -857,7 +866,7 @@ class Service:
 
         try:
             prompt = draft_prompt(s)
-            if encoded_input_size(prompt, config) > MAX_INPUT_BYTES:
+            if encoded_input_size(prompt, config) > transport_limit(config):
                 raise ValueError("summary_input_limit")
             progress("generating")
             draft = self.runner(config, prompt, cancelled, diagnostics)

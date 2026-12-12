@@ -188,7 +188,8 @@ def test_dsh_tools_resume_and_research_evidence(external_dsh, monkeypatch):
     assert diagnostics[0]["research_tools"] == 1
 
 
-def test_assistant_retry_keeps_thread_model_and_transcript(service):
+@pytest.mark.parametrize(("runtime", "provider"), [("dsh", "fixture"), ("antigravity", "antigravity")])
+def test_assistant_retry_keeps_thread_model_and_transcript(service, runtime, provider):
     seen = []
     def runner(**args):
         seen.append((args["profile"]["runtime"], args["state_dir"]))
@@ -197,16 +198,16 @@ def test_assistant_retry_keeps_thread_model_and_transcript(service):
         return "已完成"
     service.runner = runner
     profile = service.profile()
-    service.save_profile(profile | {"runtime":"dsh", "dsh":{"provider":"fixture","model":"m"}})
+    service.save_profile(profile | {"runtime":runtime, runtime:{"provider":provider,"model":"m"}})
     thread = send(service, "原问题")
     first = wait_done(service, thread)
     service.save_profile(service.profile() | {"runtime":"codex"})
     service.send(thread, None, str(uuid.uuid4()), first["job"]["id"])
     second = wait_done(service, thread)
-    assert second["thread"]["runtime"] == "dsh"
+    assert second["thread"]["runtime"] == runtime
     assert [m["id"] for m in second["messages"]] == [m["id"] for m in first["messages"]]
     assert [m["content"] for m in second["messages"]] == ["原问题","已完成"]
-    assert seen[0] == seen[1] and seen[0][0] == "dsh"
+    assert seen[0] == seen[1] and seen[0][0] == runtime
 
 
 def test_dsh_report_workspace_for_all_periods(external_dsh):
@@ -226,24 +227,27 @@ def test_dsh_report_workspace_for_all_periods(external_dsh):
     assert not (home / "sessions").exists()
 
 
-def test_dsh_translation_fallback_uses_chat_model(monkeypatch):
+@pytest.mark.parametrize(("runtime", "provider"), [("dsh", "route"), ("antigravity", "antigravity")])
+def test_translation_fallback_uses_chat_model(monkeypatch, runtime, provider):
     import collection_translation
     from nr import details
     config = settings.default_app_settings()
-    config["llm"]["translation"].update(provider="deepseek", fallback_runtime="dsh")
-    config["agent"].update(runtime="codex", dsh={"provider":"route","model":"article-model"})
+    config["llm"]["translation"].update(provider="deepseek", fallback_runtime=runtime)
+    config["agent"].update(runtime="codex")
+    config["agent"][runtime] = {"provider": provider, "model": "article-model", "reasoning_effort": "low"}
     routes = []
     def unavailable(**kwargs):
         routes.append(kwargs["provider"])
         raise llm_client.LLMClientError("TRANSLATION_FAILED")
     def finish(**kwargs):
         routes.append(kwargs["runtime"])
-        assert kwargs["pi_provider"] == "route" and kwargs["pi_model"] == "article-model"
+        assert kwargs["pi_provider"] == provider and kwargs["pi_model"] == "article-model"
+        assert kwargs["reasoning_effort"] == "low"
         return {"raw_json":"{}"}
     monkeypatch.setattr(details, "generate_pi_fallback_translation", finish)
     monkeypatch.setattr(details, "generate_article_ai", unavailable)
     details.generate_news_translation(config, title="news", source="Reuters", content="material")
-    assert routes == ["deepseek","opencode-go","dsh"]
+    assert routes == ["deepseek","opencode-go",runtime]
     seen = []
     def translate(selection, prompt, **options):
         seen.append(selection)
@@ -252,7 +256,7 @@ def test_dsh_translation_fallback_uses_chat_model(monkeypatch):
     monkeypatch.setattr(collection_translation, "http_translate", lambda *args: (_ for _ in ()).throw(ValueError("unavailable")))
     raw = {"title":"News updated","summary":"","quoted_text":""}
     result = collection_translation.translate(raw, config)
-    assert seen == [{"runtime":"dsh", "dsh":config["agent"]["dsh"]}]
+    assert seen == [{"runtime":runtime, runtime:config["agent"][runtime]}]
     assert "已更新" in result.values()
 
 

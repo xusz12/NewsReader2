@@ -177,3 +177,59 @@ test('keyboard layout changes never animate in any theme', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(dock).toHaveCSS('transition-duration', '0s');
 });
+
+test('新闻问答在触屏上引用双方原话，排除嵌套引文并清空草稿', async ({page}) => {
+  const session = {id:'mobile-agent',runtime:'codex',model:'test-model'};
+  const messages = [{id:1,role:'user',status:'complete',content:'先问需求和成本。',quotes:[{text:'旧原文',source:'original'}, {text:'旧译文',source:'translated'}]},
+    {id:2,role:'assistant',status:'succeeded',content:Array.from({length:9},(_,i) => '证据第 '+i+' 段。').join('\n\n')}];
+  await page.route('**/api/news/*/agent/session',route => route.fulfill({json:{ok:true,session,context_available:true,messages,jobs:[]}}));
+  await page.locator('#agentDockToggleBtn').tap(); await page.locator('#agentDockToggleBtn').tap();
+  const stream = page.locator('#agentChatStream'), action = page.locator('#agentQuoteSelection'), draft = page.locator('#agentQuote');
+  async function take(node) {
+    await node.evaluate(el => getSelection().selectAllChildren(el)); await expect(action).toBeEnabled(); await action.tap();
+  }
+  const u = stream.locator('.user .agent-bubble'), a = stream.locator('.assistant .agent-bubble p');
+  await expect(u).toBeVisible();
+  for (const nested of await u.locator('.agent-message-quote').all()) {
+    await nested.evaluate(el => getSelection().selectAllChildren(el)); await expect(action).toBeDisabled();
+  }
+  await take(u.locator('p')); await take(a.first()); await take(a.first());
+  expect(await page.evaluate(() => getSelection().toString())).toContain('证据第 0 段');
+  await expect(page.locator('#agentPromptInput')).not.toBeFocused();
+  await expect(draft.locator('.agent-quote-label')).toHaveText(['引用你的消息','引用助手回复']);
+  for (let i=1;i<9;i++) await take(a.nth(i));
+  expect(await draft.evaluate(el => el.clientHeight <= 160 && el.scrollHeight > el.clientHeight)).toBe(true);
+  expect(await draft.evaluate(el => getComputedStyle(el.nextElementSibling).borderTopWidth)).toBe('0px');
+  await take(a.last()); expect(await page.evaluate(() => getSelection().toString())).toContain('证据第 8 段');
+  await expect(page.locator('#agentPromptInput')).toBeInViewport();
+  await expect(draft.locator('blockquote').first()).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(draft.locator('blockquote').first()).toHaveCSS('font-style','italic');
+  const input = page.locator('#agentPromptInput');
+  await input.fill('正在撰写的问题\n'.repeat(16));
+  await viewport(page, 405);
+  const height = () => input.evaluate(el => el.getBoundingClientRect().height);
+  await expectUsable(page, 50, 405);
+  await expect.poll(height).toBeLessThan(405 / 3);
+  await expect.poll(() => draft.evaluate(el => el.clientHeight)).toBeGreaterThan(100);
+  const compressed = await height();
+  await draft.locator('[data-remove-quote="3"]').tap(); await expect(draft.locator('blockquote')).toHaveCount(9);
+  await draft.getByRole('button',{name:'清空'}).tap(); await expect(draft).toBeHidden();
+  await expect.poll(height).toBeGreaterThan(compressed);
+  const expanded = await height();
+  await input.blur();
+  for (let i = 0; i < 3; i++) await take(a.nth(i));
+  await expect.poll(height).toBeLessThan(expanded);
+  await expectUsable(page, 50, 405);
+  await draft.getByRole('button',{name:'清空'}).tap();
+  await viewport(page, 844);
+  await take(a.first()); await take(u.locator('p'));
+  let sent;
+  await page.route('**/api/news/*/agent/jobs',route => {
+    sent = route.request().postDataJSON();
+    return route.fulfill({json:{ok:true,session,context_available:true,
+      messages:[...messages,{id:3,role:'user',status:'complete',content:sent.question,quotes:sent.quotes}],jobs:[]}});
+  });
+  await page.locator('#agentPromptInput').fill('比较原话'); await page.locator('#agentSendBtn').tap();
+  await expect(stream.locator('[data-message-id="3"] .agent-message-quote')).toHaveCount(2);
+  expect(sent.quotes).toEqual([{text:'证据第 0 段。',source:'assistant_message',message_id:2},{text:'先问需求和成本。',source:'user_message',message_id:1}]);
+});

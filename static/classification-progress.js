@@ -7,7 +7,7 @@ export function classificationStatus(progress) {
   if (!p.total) return "当前范围暂无新闻";
   if (!p.pending && !p.running && !p.failed && p.abandoned) return `当前范围已放弃 ${p.abandoned} 条分类，其余已完成`;
   if (!p.pending && !p.running && !p.failed && !p.error) return "当前范围已全部分类完成";
-  if (p.waiting_for_service) return "两家判断服务暂不可用，等待恢复或配置密钥";
+  if (p.waiting_for_service) return "判断服务暂不可用，等待恢复或配置密钥";
   if (!p.configured) return `等待在「API 密钥与连接」中配置 ${p.provider_label || "Jev"}`;
   if (p.error) return `分类已暂停，请检查 API 连接中的 ${p.provider_label || "Jev"} 配置后重试`;
   if (throttle?.rate_limited && (p.pending || p.running)) return `限流降速 · 并发 ${throttle.effective_concurrency}/${throttle.configured_concurrency}${throttle.cooldown_seconds ? ` · ${throttle.cooldown_seconds} 秒后继续` : ""}`;

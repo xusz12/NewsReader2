@@ -18,6 +18,7 @@ import codex_client
 import model_catalogs
 import pi_models
 import dsh_models
+import antigravity_models
 import oar_client
 from settings import feature_model_config
 from oar_client import parse_event, terminate_group
@@ -70,6 +71,14 @@ def limits(context_window, max_output=32768, *, effective_percent=100, source, o
 def capacity(config):
     """Read model metadata only. This performs no inference or credential export."""
     runtime = config["runtime"]
+    if runtime == "antigravity":
+        try:
+            metadata = antigravity_models.report_metadata(config["model"])
+        except ValueError:
+            raise RuntimeError("report_model_capacity_unknown") from None
+        budget = limits(min(131072, metadata["contextWindow"]), metadata["maxTokens"],
+                        source="antigravity-report-budget")
+        return {**budget, "max_output_tokens": metadata["maxTokens"], "output_budget_version": 2}
     if runtime in {"pi", "dsh"}:
         try:
             read_metadata = dsh_models.metadata if runtime == "dsh" else pi_metadata
@@ -143,7 +152,8 @@ def capacity(config):
 
 
 def fits(config, prompt):
-    return len(prompt.encode()) <= MAX_BYTES and estimate_tokens(prompt) <= config["limits"]["input_tokens"]
+    byte_limit = antigravity_models.MAX_PROMPT_BYTES if config.get("runtime") == "antigravity" else MAX_BYTES
+    return len(prompt.encode()) <= byte_limit and estimate_tokens(prompt) <= config["limits"]["input_tokens"]
 
 
 def codex_restrictions(config, bridge=None):
@@ -159,6 +169,7 @@ def selection(settings: dict, feature="reports") -> dict:
     """Only public choices needed by the creation form, never credentials."""
     agent = feature_model_config(settings, feature)
     return {"runtime": agent.get("runtime", "pi"),
+            "antigravity": antigravity_models.normalize_config(agent.get("antigravity", {})),
             "codex": codex_client.normalize_config(agent.get("codex", {})),
             "pi": pi_models.normalize_config(agent.get("pi", {})), "dsh": dsh_models.normalize_config(agent.get("dsh", {}))}
 
@@ -172,6 +183,10 @@ def pi_metadata(request):
 
 
 def catalog(settings: dict, runtime: str, feature="reports", *, refresh=False) -> dict:
+    if runtime == "antigravity":
+        if feature == "chat":
+            return antigravity_models.catalog(refresh=refresh)
+        return antigravity_models.report_catalog(refresh=refresh)
     if runtime == "dsh":
         return dsh_models.catalog(refresh=refresh)
     if runtime == "pi":
@@ -189,7 +204,7 @@ def configuration(settings: dict, *, resolve=True, override=None, feature="repor
         if not isinstance(override, dict) or set(override) - {"runtime", "model", "provider", "reasoning_effort"}:
             raise ValueError("report_model_selection_invalid")
         runtime = override.get("runtime")
-        if runtime not in ("codex", "pi", "dsh"):
+        if runtime not in ("codex", "pi", "dsh", "antigravity"):
             raise ValueError("report_model_selection_invalid")
         for key, limit in (("model", 120), ("provider", 40), ("reasoning_effort", 20)):
             value = override.get(key, "")
@@ -214,6 +229,11 @@ def configuration(settings: dict, *, resolve=True, override=None, feature="repor
                     raise ValueError("report_model_selection_invalid")
                 if effort and effort not in entry.get("reasoning_efforts", []):
                     raise ValueError("report_reasoning_unsupported")
+        elif runtime == "antigravity":
+            choice = {key: override[key] for key in ("provider", "model", "reasoning_effort") if key in override}
+            agent[runtime] = antigravity_models.validate_effort(choice, report=feature != "chat")
+            if not agent[runtime]["model"]:
+                raise ValueError("antigravity_model_not_selected")
         else:
             agent[runtime] = {key: override.get(key, "") for key in ("provider", "model")}
             if not all(agent[runtime].values()):
@@ -246,6 +266,8 @@ def report_request(config, prompt, directory, bridge):
     if bridge:
         transport = bridge.config()
         request["nr_tools"] = {key: transport[key] for key in ("command", "args")}
+        if config["runtime"] == "antigravity":
+            request["nr_tools"]["enabled_tools"] = transport["enabled_tools"]
     if config["runtime"] == "codex":
         codex_client.require_ready()
         selected = codex_client.normalize_config(config["codex"])
@@ -261,6 +283,8 @@ def report_request(config, prompt, directory, bridge):
 
 
 def run(config: dict, prompt: str, *, timeout: int = 900) -> str:
+    if config["runtime"] == "antigravity" and not fits(config, prompt):
+        raise RuntimeError("report_input_too_large")
     proc, terminal, outcome = None, None, "interrupted"
     workspace = config.get("_workspace")
     from report_tools import Bridge
@@ -376,9 +400,14 @@ def run(config: dict, prompt: str, *, timeout: int = 900) -> str:
                                     usage = {k: v for k, v in observed.items() if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 10**15}
             if config.get("_cancelled") and config["_cancelled"]():
                 raise RuntimeError("report_interrupted")
-            if terminal and terminal.get("error") == "report_output_truncated":
+            error = (terminal or {}).get("error")
+            if error == "report_output_truncated":
                 raise RuntimeError("report_output_truncated")
-            if terminal and terminal.get("error") in {"oar_dependency_missing", "oar_node_version"}:
+            if error == "oar_input_too_large":
+                raise RuntimeError("report_input_too_large")
+            if error in {"oar_antigravity_missing", "oar_antigravity_incompatible"}:
+                raise RuntimeError("report_antigravity_unavailable")
+            if error in {"oar_dependency_missing", "oar_node_version"}:
                 raise RuntimeError("report_model_dependencies_missing")
             if proc.wait() != 0 or not terminal or terminal.get("outcome") != "completed" or not terminal.get("answer", "").strip():
                 raise RuntimeError("report_model_failed")

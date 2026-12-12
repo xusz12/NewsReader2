@@ -236,11 +236,11 @@ def generate_news_translation(settings: dict, *, title: str, source: str, conten
             failed(provider, exc)
     if config.get("pi_fallback_enabled", True):
         runtime = config.get("fallback_runtime", "pi")
-        pi = settings["agent"]["dsh"] if runtime == "dsh" else settings["llm"]["pi_chat"]
+        pi = settings["llm"]["pi_chat"] if runtime == "pi" else settings["agent"][runtime]
         try:
             result = generate_pi_fallback_translation(title=title, source=source, content=content,
                                                       pi_provider=pi["provider"], pi_model=pi["model"],
-                                                      **({"runtime": runtime} if runtime == "dsh" else {}),
+                                                      **({"runtime": runtime} if runtime != "pi" else {}),
                                                       **({"reasoning_effort": pi["reasoning_effort"]} if pi.get("reasoning_effort") else {}))
             if source == "Twitter/X":
                 result.update(key_points_zh=[], conclusion_zh="")

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from api_fixtures import _isolate_app_settings
+from api_fixtures import _isolate_app_settings, _setup_agent_api_fixture
 from legacy_news_seed import seed_news
 from nr import news_chat
 
@@ -130,3 +130,56 @@ def test_pi_archive_uses_oar_and_cleans_private_state(tmp_path, monkeypatch):
     assert result['runtime'] == 'oar-pi'
     assert result['runtime_compatibility'] == ''
     assert all(not state.exists() for state in states)
+
+def test_news_chat_quote_validation_is_scoped_to_completed_session_messages(tmp_path, monkeypatch):
+    app, client, item, *_ = _setup_agent_api_fixture(tmp_path, monkeypatch)
+    path = f"/api/news/{item['id']}/agent"
+    session = client.post(path + "/session", json={}).json["session"]["id"]
+    with app.runtime.db.agent_connect() as conn:
+        conn.execute("""INSERT INTO agent_sessions(id,item_id,url,provider,context_hash,context_json,created_at,last_activity_at,expires_at,updated_at)
+            SELECT 'other','other',url,provider,context_hash,context_json,created_at,last_activity_at,expires_at,updated_at FROM agent_sessions WHERE id=?""", (session,))
+        ids = [conn.execute("""INSERT INTO agent_messages(session_id,role,content,status,created_at,updated_at)
+            VALUES(?,?,'对话原句',?,'now','now')""", row).lastrowid for row in
+            ((session,"user","complete"),(session,"assistant","succeeded"),(session,"assistant","failed"),("other","assistant","complete"))]
+    first = {"text":"原文第一段","source":"original","paragraph":1}
+    quoted = {"text":"对话原句","source":"assistant_message","message_id":ids[1]}
+    def submit(quotes):
+        return client.post(path + "/jobs", json={"question":"比较材料","session_id":session,"quotes":quotes})
+    for invalid in (None, [first]*11, [first | {"paragraph":0}], [first | {"text":"a"*4001}],
+                    [first | {"message_id":ids[1]}], [quoted | {"paragraph":1}], [first | {"paragraph":2**31}],
+                    [first | {"text":"a"*3001}]*4, [first | {"source":"bad"}],
+                    [first,{"source":"user_message","text":"缺编号"}],
+                    [first,quoted | {"message_id":ids[0]}], [first,quoted | {"message_id":ids[2]}],
+                    [first,quoted | {"message_id":ids[3]}], [first,quoted | {"message_id":False}]):
+        assert submit(invalid).status_code == 400
+    assert client.get(path + "/session").json["jobs"] == []
+    quotes = [first, quoted, quoted | {"source":"user_message","message_id":ids[0]}]
+    created = submit(quotes)
+    assert created.status_code == 202 and created.json["job"]["quotes"] == quotes
+    job = created.json["job_id"]
+    client.post(path + f"/jobs/{job}/stop")
+    retried = client.post(path + f"/jobs/{job}/retry", json={})
+    assert retried.status_code == 202 and retried.json["job"]["quotes"] == quotes
+    data = client.get(path + "/session").json
+    user, reply = [m for m in data["messages"] if m["job_id"] == retried.json["job_id"]]
+    assert user["quote_text"] == first["text"] and user["quote_source"] == "original"
+    assert user["quotes"] == quotes and reply["quotes"] == []
+    with app.runtime.db.agent_connect() as conn:
+        for table in ("agent_jobs","agent_messages"):
+            conn.execute(f"ALTER TABLE {table} DROP COLUMN quotes_json")
+    upgraded = client.get(path + "/session").json
+    legacy = [m for m in upgraded["messages"] if m["job_id"] == job and m["role"] == "user"][0]
+    assert legacy["quotes"] == [{"text":first["text"],"source":"original"}]
+    assert next(j for j in upgraded["jobs"] if j["id"] == job)["quotes"] == legacy["quotes"]
+
+
+def test_stored_quote_metadata_matches_its_source_after_upgrade():
+    rows = [{"source":"points","text":"第一条","paragraph":2,"message_id":72},
+            {"source":"assistant_message","text":"答复","message_id":19,"paragraph":1},
+            {"source":"original","text":"段落越界","paragraph":2**31}]
+    quotes = news_chat.stored_quotes({"quotes_json":json.dumps(rows)})
+    assert quotes == [{"source":"points","text":"第一条","paragraph":2},
+                      {"source":"assistant_message","text":"答复","message_id":19},
+                      {"source":"original","text":"段落越界"}]
+    assert news_chat.normalize_agent_quotes({"quotes":quotes}) == quotes
+    assert "精读要点第 2 条" in news_chat.agent_quote_block(quotes)

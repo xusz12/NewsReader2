@@ -43,7 +43,7 @@ def _agent_session_message_rows(conn: sqlite3.Connection, session_id: str, *, jo
     params = (session_id,) if job_id is None else (session_id, job_id)
     rows = conn.execute(
         f"""
-        SELECT id, job_id, role, {news_chat.AGENT_MESSAGE_CONTENT} AS content, quote_text, quote_source, status, created_at, updated_at
+        SELECT id, job_id, role, {news_chat.AGENT_MESSAGE_CONTENT} AS content, quote_text, quote_source, quotes_json, status, created_at, updated_at
         FROM agent_messages
         WHERE {condition}
         ORDER BY created_at ASC, id ASC
@@ -51,13 +51,13 @@ def _agent_session_message_rows(conn: sqlite3.Connection, session_id: str, *, jo
         """,
         (*params, news_chat.AGENT_MAX_MESSAGES),
     ).fetchall()
-    return [dict(row) for row in rows]
+    return [_agent_quote_payload(row) for row in rows]
 
 
 def _agent_job_rows(conn: sqlite3.Connection, session_id: str) -> list[dict]:
     rows = conn.execute(
         """
-        SELECT id, session_id, item_id, provider, model, question, quote_text, quote_source,
+        SELECT id, session_id, item_id, provider, model, question, quote_text, quote_source, quotes_json,
                status, progress, CASE WHEN status='succeeded' THEN answer_text ELSE '' END AS answer_text,
                error, cancel_requested, created_at, started_at, finished_at, updated_at
         FROM agent_jobs
@@ -75,7 +75,7 @@ def _full_pi_executor_session_id(session_id: str, runtime: str = "pi") -> str:
 
 
 def _is_legacy_pi_executor_session(executor_session_id: str) -> bool:
-    return bool(executor_session_id) and not executor_session_id.startswith(("newsreader-oar-pi-", "newsreader-oar-dsh-"))
+    return bool(executor_session_id) and not executor_session_id.startswith(("newsreader-oar-pi-", "newsreader-oar-dsh-", "newsreader-oar-antigravity-"))
 
 
 def _agent_executor_settings() -> dict:
@@ -85,7 +85,7 @@ def _agent_executor_settings() -> dict:
         config = codex_client.normalize_config(settings["agent"]["codex"])
         return dict(provider="codex", model=config["model"], executor_provider="codex", executor_config=config)
     runtime = settings["agent"].get("runtime", "pi")
-    config = settings["agent"]["dsh"] if runtime == "dsh" else settings["llm"].get("pi_chat", {})
+    config = settings["llm"].get("pi_chat", {}) if runtime == "pi" else settings["agent"][runtime]
     provider = (config.get("provider") or "").strip()
     model = (config.get("model") or "").strip()
     if not provider or not model:
@@ -113,10 +113,18 @@ def _agent_job_model(session, previous=None):
             "executor_config": config}
 
 
+def _agent_quote_payload(row):
+    payload = dict(row)
+    if "quotes_json" in payload or "quote_text" in payload:
+        payload["quotes"] = news_chat.stored_quotes(payload)
+        payload.pop("quotes_json", None)
+    return payload
+
+
 def _serialize_agent_job(row: sqlite3.Row | dict | None) -> dict | None:
     if not row:
         return None
-    payload = dict(row)
+    payload = _agent_quote_payload(row)
     payload.pop("model_binding", None)
     if payload.get("answer_text") is None:
         payload.pop("answer_text", None)
@@ -154,29 +162,15 @@ def _agent_refresh_unused_session(conn: sqlite3.Connection, session: sqlite3.Row
     return conn.execute("SELECT * FROM agent_sessions WHERE id=?", (session["id"],)).fetchone()
 
 
-def _agent_request_text(body: object) -> tuple[str, str, str]:
+def _agent_request_text(body):
     if not isinstance(body, dict):
         raise ValueError("invalid_payload")
     question = str(body.get("question") or "").strip()
-    quote_text = str(body.get("quote_text") or "").strip()
-    quote_source = str(body.get("quote_source") or "").strip()[:80]
     if not question:
         raise ValueError("empty_question")
     if len(question) > AGENT_MAX_QUESTION_LENGTH:
         raise ValueError("question_too_long")
-    if len(quote_text) > news_chat.AGENT_MAX_QUOTE_LENGTH:
-        raise ValueError("quote_too_long")
-    if quote_source not in {
-        "",
-        "中文阅读引用",
-        "中文正文引用",
-        "中文要点引用",
-        "中文结论引用",
-        "英文原文引用",
-        "selection",
-    }:
-        raise ValueError("invalid_quote_source")
-    return question, quote_text, quote_source
+    return question, news_chat.normalize_agent_quotes(body)
 
 
 def _agent_error_response(error: str) -> tuple[dict, int]:
@@ -212,7 +206,8 @@ def _agent_model_choices(session=None):
 
 
 def _agent_choice_settings(choices):
-    return {"agent": {"runtime": choices["runtime"], "codex": choices["codex"], "dsh": choices.get("dsh", {})},
+    return {"agent": {"runtime": choices["runtime"], "codex": choices["codex"], "dsh": choices.get("dsh", {}),
+                      "antigravity": choices.get("antigravity", {})},
             "llm": {"pi_chat": choices["pi"]}}
 
 
@@ -332,6 +327,9 @@ class AgentSessions:
             conn.execute("ALTER TABLE agent_sessions ADD COLUMN executor_config TEXT NOT NULL DEFAULT '{}'")
         if "model_override" not in session_columns:
             conn.execute("ALTER TABLE agent_sessions ADD COLUMN model_override INTEGER NOT NULL DEFAULT 0")
+        for table in ("agent_jobs", "agent_messages"):
+            if "quotes_json" not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN quotes_json TEXT NOT NULL DEFAULT '[]'")
         job_columns = {row["name"] for row in conn.execute("PRAGMA table_info(agent_jobs)")}
         if "model_binding" not in job_columns:
             conn.execute("ALTER TABLE agent_jobs ADD COLUMN model_binding TEXT NOT NULL DEFAULT ''")
@@ -603,8 +601,7 @@ class AgentSessions:
         session: sqlite3.Row | dict,
         *,
         question: str,
-        quote_text: str = "",
-        quote_source: str = "",
+        quotes=(),
         previous=None,
     ) -> sqlite3.Row:
         session = self._agent_claim_legacy_session(conn, session)
@@ -619,14 +616,23 @@ class AgentSessions:
         ).fetchone()
         if active:
             raise ValueError("job_in_progress")
+        dialogue = {(q["message_id"], q["source"]) for q in quotes if q["source"] in ("user_message", "assistant_message")}
+        if dialogue:
+            ids = [key for key, _ in dialogue]
+            rows = conn.execute(f"""SELECT id,role FROM agent_messages WHERE session_id=? AND status IN ('complete','succeeded')
+                AND id IN ({','.join('?' for _ in ids)})""", (session["id"], *ids))
+            if dialogue != {(row["id"], row["role"] + "_message") for row in rows}:
+                raise ValueError("invalid_quote_message")
+        quote_text, quote_source = (quotes[0]["text"], quotes[0]["source"]) if quotes else ("", "")
+        encoded = json.dumps(quotes, ensure_ascii=False)
         stamp = database.now_ts()
         job_id = str(uuid.uuid4())
         conn.execute(
             """
         INSERT INTO agent_jobs
-          (id, session_id, item_id, provider, model, question, quote_text, quote_source,
+          (id, session_id, item_id, provider, model, question, quote_text, quote_source, quotes_json,
            status, answer_text, error, cancel_requested, created_at, updated_at, db_scope, notify_enabled, model_binding)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', '', '', 0, ?, ?, ?, 1, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', '', '', 0, ?, ?, ?, 1, ?)
         """,
             (
                 job_id,
@@ -637,6 +643,7 @@ class AgentSessions:
                 question,
                 quote_text,
                 quote_source,
+                encoded,
                 stamp,
                 stamp,
                 session["db_scope"],
@@ -646,10 +653,10 @@ class AgentSessions:
         conn.execute(
             """
         INSERT INTO agent_messages
-          (session_id, job_id, role, content, quote_text, quote_source, status, created_at, updated_at)
-        VALUES (?, ?, 'user', ?, ?, ?, 'complete', ?, ?)
+          (session_id, job_id, role, content, quote_text, quote_source, quotes_json, status, created_at, updated_at)
+        VALUES (?, ?, 'user', ?, ?, ?, ?, 'complete', ?, ?)
         """,
-            (session["id"], job_id, question, quote_text, quote_source, stamp, stamp),
+            (session["id"], job_id, question, quote_text, quote_source, encoded, stamp, stamp),
         )
         conn.execute(
             """
@@ -723,9 +730,9 @@ class AgentSessions:
             return jsonify(payload), status
         try:
             if retry_job_id:
-                question = quote_text = quote_source = ""
+                question, quotes = "", []
             else:
-                question, quote_text, quote_source = _agent_request_text(body)
+                question, quotes = _agent_request_text(body)
         except ValueError as exc:
             payload, status = _agent_error_response(str(exc))
             return jsonify(payload), status
@@ -757,9 +764,8 @@ class AgentSessions:
                         payload, status = _agent_error_response("job_not_retryable")
                         return jsonify(payload), status
                     question = old_job["question"]
-                    quote_text = old_job["quote_text"]
-                    quote_source = old_job["quote_source"]
-                job = self._agent_insert_job(conn, session, question=question, quote_text=quote_text, quote_source=quote_source, previous=old_job)
+                    quotes = news_chat.stored_quotes(old_job)
+                job = self._agent_insert_job(conn, session, question=question, quotes=quotes, previous=old_job)
                 session = conn.execute("SELECT * FROM agent_sessions WHERE id=?", (session["id"],)).fetchone()
                 response_payload = self._agent_session_response(conn, session, context["context_hash"])
                 response_payload["job"] = _serialize_agent_job(job)
@@ -967,8 +973,8 @@ def register(app, store, worker):
                     current = store._agent_create_session(conn, item, detail or {}, config)
                 else:
                     # A fresh native turn receives the saved transcript. Never resume a turn with changed settings.
-                    for runtime_id in {current["executor_session_id"], _full_pi_executor_session_id(current["id"]), _full_pi_executor_session_id(current["id"], "dsh"),
-                                       f"newsreader-codex-agent-{current['id']}"} - {""}:
+                    runtime_dirs = {_full_pi_executor_session_id(current["id"], rt) for rt in ("pi", "dsh", "antigravity")}
+                    for runtime_id in (runtime_dirs | {current["executor_session_id"], f"newsreader-codex-agent-{current['id']}"}) - {""}:
                         store._remove_agent_runtime_dir(runtime_id)
                 conn.execute("UPDATE agent_sessions SET provider=?, model=?, executor_provider=?, executor_config=?, "
                              "executor_session_id='', model_override=1, updated_at=? WHERE id=?",

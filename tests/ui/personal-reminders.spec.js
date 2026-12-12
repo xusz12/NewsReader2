@@ -38,7 +38,8 @@ async function settings(page) {
 }
 
 test("抽屉常开时发现提醒、显示引文队列、允许撤回并优先回复",async ({page,request}) => {
-  await page.addInitScript(quote => sessionStorage.setItem("nr_personal_assistant_draft",JSON.stringify({text:"结合引文再讲讲",quote})),quote);
+  const quotes = [quote, {...quote,quote_text:"议程中的第二项",quote_paragraph:3}];
+  await page.addInitScript(quotes => sessionStorage.setItem("nr_personal_assistant_draft",JSON.stringify({text:"结合引文再讲讲",quotes})),quotes);
   await drawer(page);
   const profile = (await (await request.get(base+"/profile")).json()).profile;
   const runtime = (await thread(request)).thread.runtime === "codex" ? "pi" : "codex";
@@ -49,6 +50,7 @@ test("抽屉常开时发现提醒、显示引文队列、允许撤回并优先�
   await expect(page.locator("#personalAssistantRuntime")).toHaveText(runtime === "codex" ? "Codex" : "Pi");
   expect((await thread(request)).job.runtime).toBe(runtime);
   const reminderBubble = stream.locator("article").filter({hasText:"提醒：会前核查"});
+  await expect(reminderBubble.locator(".agent-msg-actions")).toHaveCount(0);
   const id = await reminderBubble.getAttribute("data-message-id");
   await reminderBubble.evaluate(node => {window.observedReminder = node;});
   await expect(page.getByRole("button",{name:"停止回复",exact:true})).toHaveCount(0);
@@ -60,8 +62,8 @@ test("抽屉常开时发现提醒、显示引文队列、允许撤回并优先�
   await expect(stream.locator('[data-message-id^="pending-"]')).toHaveCount(0);
   const input = page.locator("#personalAssistantInput"), draftQuote = page.locator("#personalAssistantQuote");
   await expect(input).toHaveValue("结合引文再讲讲");
-  await expect(draftQuote).toContainText(quote.quote_text);
-  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("nr_personal_assistant_draft")).quote)).toEqual(quote);
+  await expect(draftQuote.locator("blockquote p")).toHaveText(quotes.map(q => q.quote_text));
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("nr_personal_assistant_draft")).quotes)).toEqual(quotes);
   await page.getByRole("button",{name:"发送消息",exact:true}).click();
   await expect(status).toContainText("已排队");
   await input.fill("查询完成再回复我");
@@ -74,6 +76,12 @@ test("抽屉常开时发现提醒、显示引文队列、允许撤回并优先�
   await control(request,{hold:false});
   await expect(stream.locator('[data-message-id="'+id+'"]')).toContainText("公告已公布");
   expect(await reminderBubble.evaluate(node => node === window.observedReminder)).toBe(true);
+  await page.evaluate(() => Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window.copied=text;}}}));
+  await reminderBubble.getByRole("button",{name:"复制消息"}).click();
+  expect(await page.evaluate(() => window.copied)).toContain("公告已公布");
+  await reminderBubble.getByRole("button",{name:"多选消息"}).click();
+  await page.locator("#personalMessageBar [data-copy-selected]").click();
+  expect(await page.evaluate(() => window.copied)).toContain(" · 提醒：会前核查");
   await expect(stream.locator("article").last()).toContainText("已查询 NR 库内");
   await expect(stream.locator('[data-message-id^="pending-"]')).toHaveCount(0);
   await expect.poll(async () => (await thread(request)).unread_job_id).toBeNull();

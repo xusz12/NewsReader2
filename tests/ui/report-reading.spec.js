@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {openNavigation,chooseTheme,choosePicker,contrast} from './helpers.js';
+import {openNavigation,chooseTheme,choosePicker,contrast,checkReadingAppearances} from './helpers.js';
 
 async function openReports(page) {
   await openNavigation(page); await page.locator('#navReportsBtn').click();
@@ -99,6 +99,7 @@ for(const width of [390,1440]) test('日报保留高亮与引用 Agent、独立�
   await expect(page.locator('#agentChatStream .user')).toContainText('日报草稿');
   const session=(await (await request.get('/api/news/report:report-evening/agent/session')).json());
   expect(session.messages[0].quote_text).toBe(text);
+  expect(session.messages[0].quotes).toEqual([{text,source:'original',paragraph:1}]);
   await request.post('/api/news/report:report-evening/agent/jobs/'+session.jobs[0].id+'/stop');
 });
 
@@ -333,4 +334,51 @@ test('切换 Runtime 等待目录时阻止旧模型发送，完成后使用新�
   await expect(page.locator('#agentRuntimeBadge')).toContainText('codex');
   await expect(page.locator('#agentSendBtn')).toBeEnabled();
   await expect(page.locator('#agentPromptInput')).toHaveValue('切换后再发送');
+});
+
+for (const width of [1440,1100,390]) test.describe('报告多引文 ' + width, () => {
+  test.use({viewport:{width,height:880},isMobile:width<=920,hasTouch:width<=920});
+  test('报告划词与对话划词能在同一轮引用并保留段落和消息 ID', async ({page}) => {
+    const session = {id:'report-history',runtime:'pi',model:'fixture'};
+    const messages = [{id:18,role:'assistant',status:'complete',content:'报告里的两项证据都需要交叉核实。'}];
+    await page.route('**/api/news/*/agent/session',route => route.fulfill({json:{ok:true,session,messages,jobs:[],context_available:true}}));
+    await page.goto('/'); await openReports(page);
+    const text = await selectReportText(page), quoteButton = page.locator('#quoteAgentBtn');
+    if (width <= 920) await quoteButton.tap(); else await quoteButton.click();
+    const stream = page.locator('#agentChatStream'), draft = page.locator('#agentQuote');
+    await stream.locator('.assistant p').evaluate(el => getSelection().selectAllChildren(el));
+    const followup = page.locator('#agentQuoteSelection');
+    if (width > 920) {
+      await followup.focus();
+      await followup.evaluate(() => getSelection().collapseToStart());
+      await expect(followup).toBeEnabled();
+      await followup.press('Enter');
+      await expect(page.locator('#agentPromptInput')).toBeFocused();
+    } else {
+      await followup.tap();
+      await expect(page.locator('#agentPromptInput')).not.toBeFocused();
+    }
+    await expect(draft.locator('.agent-quote-label')).toHaveText(['引用原文第 1 段','引用助手回复']);
+    await checkReadingAppearances(page, async scale => {
+      const layout = await draft.locator('blockquote').first().evaluate(node => {
+        const style = getComputedStyle(node), host = node.parentElement;
+        return [style.fontStyle, style.backgroundColor, style.borderLeftWidth, parseFloat(style.fontSize),
+          parseFloat(style.getPropertyValue('--fs-meta')), host.scrollWidth - host.clientWidth,
+          document.getElementById('agentPromptInput').getBoundingClientRect().bottom <= innerHeight];
+      });
+      expect(layout.slice(0,3)).toEqual(['italic','rgba(0, 0, 0, 0)','3px']);
+      expect(layout[3]).toBeCloseTo(layout[4] * scale, 2);
+      expect(layout[5]).toBeLessThanOrEqual(1); expect(layout[6]).toBe(true);
+    });
+    await page.route('**/api/news/*/agent/jobs', route => {
+      const data = route.request().postDataJSON();
+      return route.fulfill({json:{ok:true,session,jobs:[],context_available:true,
+        messages:[...messages,{id:19,role:'user',status:'complete',content:data.question,quotes:data.quotes}]}});
+    });
+    await page.locator('#agentPromptInput').fill('核实两项证据');
+    const sent = page.waitForRequest(req => req.url().endsWith('/agent/jobs') && req.method()==='POST');
+    await page.locator('#agentSendBtn').click();
+    expect((await sent).postDataJSON().quotes).toEqual([{text,source:'original',paragraph:1},{text:messages[0].content,source:'assistant_message',message_id:18}]);
+    await expect(stream.locator('.user .agent-quote-label')).toHaveText(['引用原文第 1 段','引用助手回复']);
+  });
 });

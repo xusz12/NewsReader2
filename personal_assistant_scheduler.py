@@ -56,9 +56,11 @@ class Scheduler:
     def promote(self, conn, queued, *, interrupted=False):
         status = "failed" if interrupted else "running"
         profile = self.service.saved_profile(conn)
-        profile.update(json.loads(queued["selection_json"]), epoch=queued["epoch"])
+        selection = json.loads(queued["selection_json"])
+        selection.pop("quotes", None)
+        profile.update(selection, epoch=queued["epoch"])
         self.service.insert_chat(conn, queued["thread_id"], queued["request_id"], queued["text"],
-                                 json.loads(queued["quote_json"]) if queued["quote_json"] else None,
+                                 rules.queued_quotes(queued),
                                  profile, status=status, created=queued["created_at"])
         conn.execute("DELETE FROM queued_chat WHERE id=1")
 
@@ -199,6 +201,7 @@ class Scheduler:
                     detail[name] = rules.display(row[name]) if row[name] else None
                 if source:
                     source["created_at"] = rules.display(source["created_at"])
+                    source.pop("quote", None)
                 detail.update(scheduled_for=rules.display(run["scheduled_for"]), actual_time=rules.display(rules.stamp(self.clock())))
                 instructions = f"""你是个人助手「{profile['name'] or '个人助手'}」。职责为 {profile['instructions']}。
 本轮是已授权的定时跟进。以下时间均为北京时间。完成本条委托，每次写一份给用户的可读汇报。核对来源和上次记录，区分未发布、无法访问和真实变化。

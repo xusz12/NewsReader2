@@ -4,7 +4,7 @@ import { test, expect } from '@playwright/test';
 const card = (page, provider) => page.locator(`[data-api-provider="${provider}"]`);
 const action = (page, provider, name) => card(page, provider).locator(`[data-api-action="${name}"]`);
 const terminal = (page, provider) => card(page, provider).locator('.terminal-box');
-const providers = ['deepseek', 'opencode-go', 'jev', 'openai-decisions'];
+const providers = ['deepseek', 'opencode-go', 'jev', 'openai-decisions', 'gemini-decisions'];
 
 async function setup(page, request, { configured = true, expand = true, configure } = {}) {
   const saved = await (await request.get('/api/settings')).json();
@@ -28,7 +28,7 @@ test('expanded provider sections, preserve independent drafts, and save only mod
   await setup(page, request, {configured: false});
   await expect(page.locator('#settingsDetailTitle')).toHaveText('API 与运行环境');
   await expect(page.getByRole('combobox', { name: 'API 服务', exact: true })).toHaveCount(0);
-  await expect(page.locator('#translationSettings [data-api-provider]')).toHaveCount(4);
+  await expect(page.locator('#translationSettings [data-api-provider]')).toHaveCount(5);
   await expect(card(page, 'jev')).toBeVisible();
   await expect(page.locator('#translationSettings [name^="classification."]')).toHaveCount(0);
   for (const provider of ['deepseek', 'jev', 'opencode-go']) {
@@ -140,6 +140,7 @@ for (const width of [1440, 390]) test(`bulk API test identifies failures and inc
   const calls = await captureProbes(page);
   await setup(page, request, {expand: false, configure(saved) {
     saved.api_status['openai-decisions'].configured = false;
+    saved.api_status['gemini-decisions'].configured = false;
     saved.api_models['opencode-go'].model = '';
   }});
   const button = page.locator('#testAllApisBtn'), report = page.locator('#apiTestSummary');
@@ -158,10 +159,10 @@ for (const width of [1440, 390]) test(`bulk API test identifies failures and inc
   expect(jev.body).toEqual({model: 'jev-saved'});
   const message = '模型测试失败（HTTP 401）。密钥鉴权失败，请检查密钥是否有效。';
   await jev.route.fulfill({status: 502, json: {ok: false, error: 'api_test_failed', reason: 'authentication_failed', message}});
-  await expect(report).toContainText('已完成 3/4');
+  await expect(report).toContainText('已完成 4/5');
   await expect(report).toContainText(message);
   await passProbe(calls.find(call => call.provider === 'deepseek'));
-  await expect(report).toContainText('共 4 项服务，1 项通过，1 项连接失败，2 项未测试。');
+  await expect(report).toContainText('共 5 项服务，1 项通过，1 项连接失败，3 项未测试。');
   await expect(report).toContainText(`Jev · 连接失败 · ${message}`);
   await expect(report).toContainText('OpenCode Go 订阅 · 未测试 · 尚未选择或填写模型');
   await expect(report).toContainText('OpenAI Decisions · 未测试 · 未配置 API 密钥');
@@ -174,7 +175,7 @@ for (const width of [1440, 390]) test(`bulk API test identifies failures and inc
   await action(page, 'jev', 'translationTestBtn').click();
   await expect.poll(() => calls.length).toBe(3);
   await passProbe(calls[2]);
-  await expect(report).toContainText('2 项通过，2 项未测试');
+  await expect(report).toContainText('2 项通过，3 项未测试');
   await expect(report).not.toContainText('连接失败');
 });
 
@@ -192,13 +193,13 @@ test('bulk API test shares in-flight requests and uses current models without sa
   await expect.poll(() => calls.length).toBe(1);
   const button = page.locator('#testAllApisBtn'), report = page.locator('#apiTestSummary');
   await button.click();
-  await expect.poll(() => calls.length).toBe(4);
+  await expect.poll(() => calls.length).toBe(5);
   expect(calls.map(call => call.provider).sort()).toEqual([...providers].sort());
-  const models = {'opencode-go': 'go-draft', deepseek: 'deepseek-saved', jev: 'jev-saved', 'openai-decisions': ''};
+  const models = {'opencode-go': 'go-draft', deepseek: 'deepseek-saved', jev: 'jev-saved', 'openai-decisions': '', 'gemini-decisions': ''};
   for (const call of calls) expect(call.body).toEqual({model: models[call.provider]});
-  await expect(report).toContainText('已完成 0/4');
+  await expect(report).toContainText('已完成 0/5');
   await Promise.all(calls.map(call => passProbe(call, call.body.model || 'gpt-6-luna')));
-  await expect(report).toHaveText('全部 4 项 API 服务连接成功。');
+  await expect(report).toHaveText('全部 5 项 API 服务连接成功。');
   await expect(report).toHaveAttribute('data-status', 'success');
   await expect(button).toBeEnabled();
   await expect(terminal(page, 'opencode-go')).toContainText('go-draft');
@@ -214,8 +215,8 @@ test('bulk API test reports every missing key and leaves unsaved credentials pri
   await page.locator('#deepseekSecret').fill('unsaved-test-key');
   const button = page.locator('#testAllApisBtn'), report = page.locator('#apiTestSummary');
   await button.click();
-  await expect(report).toContainText('共 4 项服务，0 项通过，4 项未测试。');
-  expect((await report.innerText()).match(/未配置 API 密钥/g)).toHaveLength(4);
+  await expect(report).toContainText('共 5 项服务，0 项通过，5 项未测试。');
+  expect((await report.innerText()).match(/未配置 API 密钥/g)).toHaveLength(5);
   await expect(button).toBeEnabled();
   expect(calls).toHaveLength(0);
 });
@@ -225,20 +226,21 @@ test('bulk API test reports independent transport and response errors and retrie
   await setup(page, request, {expand: false});
   const button = page.locator('#testAllApisBtn'), report = page.locator('#apiTestSummary');
   await button.click();
-  await expect.poll(() => calls.length).toBe(4);
+  await expect.poll(() => calls.length).toBe(5);
   const byId = Object.fromEntries(calls.map(call => [call.provider, call]));
   await byId.deepseek.route.abort('connectionrefused');
   await byId.jev.route.fulfill({status: 504, json: {ok: false, error: 'api_test_timeout'}});
   await byId['openai-decisions'].route.fulfill({json: {ok: true}});
   await passProbe(byId['opencode-go']);
-  await expect(report).toContainText('1 项通过，3 项连接失败');
+  await passProbe(byId['gemini-decisions'], 'gemini-decision-1');
+  await expect(report).toContainText('2 项通过，3 项连接失败');
   await expect(report).toContainText('DeepSeek · 连接失败 · 网络请求失败');
   await expect(report).toContainText('Jev · 连接失败 · 模型连接测试超时');
   await expect(report).toContainText('OpenAI Decisions · 连接失败 · 未收到完整的连接测试结果');
   await button.click();
-  await expect.poll(() => calls.length).toBe(8);
-  for (const call of calls.slice(4)) await passProbe(call, call.body.model || 'gpt-6-luna');
-  await expect(report).toHaveText('全部 4 项 API 服务连接成功。');
+  await expect.poll(() => calls.length).toBe(10);
+  for (const call of calls.slice(5)) await passProbe(call, call.body.model || 'gpt-6-luna');
+  await expect(report).toHaveText('全部 5 项 API 服务连接成功。');
 });
 
 test('bulk API test ignores obsolete responses after a model edit or page reset', async ({page, request}) => {
@@ -269,7 +271,7 @@ test('bulk API test does not reuse an earlier success after skipping a key updat
   await button.click();
   await expect.poll(() => calls.length).toBe(1);
   await passProbe(calls[0]);
-  await expect(report).toContainText('1 项通过，3 项未测试');
+  await expect(report).toContainText('1 项通过，4 项未测试');
   let saving;
   await page.route('**/api/settings/secrets/jev', route => { saving = route; });
   await expandProvider(page, 'jev');
@@ -281,7 +283,7 @@ test('bulk API test does not reuse an earlier success after skipping a key updat
   await expect(report).toContainText('Jev · 未测试 · 密钥正在更新');
   await saving.fulfill({status: 500, json: {ok: false, error: 'secret_save_failed'}});
   await expect(report).toContainText('Jev · 未测试 · 请重新测试当前配置');
-  await expect(report).toContainText('0 项通过，4 项未测试');
+  await expect(report).toContainText('0 项通过，5 项未测试');
   expect(calls).toHaveLength(1);
 });
 
@@ -394,7 +396,7 @@ test('service help and feature defaults open from API connections without saving
   await openSettingsItem(page,'help');
   await page.locator('#help-services-api').click();
   await expect(page.locator('#help-services-api-content')).toBeVisible();
-  await expect(page.locator('#help-services-api-content')).toContainText('翻译后备按所选的 Pi 或 DSH');
+  await expect(page.locator('#help-services-api-content')).toContainText('翻译后备按所选的 Pi、DSH 或 Antigravity');
   await openSettingsItem(page,'deepseek');
   await expect(page.locator('#settingsDetailTitle')).toHaveText('API 与运行环境');
   await openSettingsItem(page,'translation');

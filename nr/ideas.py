@@ -112,7 +112,8 @@ def load_idea_rows(conn: sqlite3.Connection, idea_type: str, sort_order: str, se
             FROM standalone_ideas WHERE 1=1 {restriction("id", "standalone")}
             """, selected("standalone"),
         ).fetchall()
-        ideas.extend(_serialize_standalone_idea(row) for row in standalone_rows)
+        tags = _idea_tags(conn, [row["id"] for row in standalone_rows])
+        ideas.extend(_serialize_standalone_idea(row, tags.get(row["id"], [])) for row in standalone_rows)
 
     reverse = sort_order != "reverse"
     ideas.sort(
@@ -128,7 +129,44 @@ def load_idea_rows(conn: sqlite3.Connection, idea_type: str, sort_order: str, se
 STANDALONE_IDEA_MAX_LEN = 5000
 
 
-def _serialize_standalone_idea(row) -> dict:
+def normalize_tags(raw):
+    if not isinstance(raw, list) or len(raw) > 20:
+        raise ValueError("invalid_idea_tags")
+    result, seen = [], set()
+    for value in raw:
+        if not isinstance(value, str) or re.search(r"[,，\r\n\u0085\u2028\u2029]", value):
+            raise ValueError("invalid_idea_tags")
+        tag = value.strip()
+        if not tag or len(tag) > 30:
+            raise ValueError("invalid_idea_tags")
+        if tag.lower() not in seen:
+            result.append(tag)
+            seen.add(tag.lower())
+    return result
+
+
+def _idea_tags(conn, ids):
+    tags = {}
+    for start in range(0, len(ids), 900):
+        batch = ids[start:start + 900]
+        rows = conn.execute(f"""SELECT idea_id,tag FROM standalone_idea_tags
+            WHERE idea_id IN ({','.join('?' for _ in batch)}) ORDER BY idea_id,sort_order""", batch)
+        for idea_id, tag in rows:
+            tags.setdefault(idea_id, []).append(tag)
+    return tags
+
+
+def available_tags(conn):
+    return [row[0] for row in conn.execute("""SELECT MIN(tag) FROM standalone_idea_tags
+        GROUP BY nr_lower(tag) ORDER BY COUNT(*) DESC,nr_lower(tag)""")]
+
+
+def _insert_tags(conn, idea_id, tags):
+    conn.executemany("INSERT INTO standalone_idea_tags(idea_id,tag,sort_order) VALUES(?,?,?)",
+                     ((idea_id, tag, order) for order, tag in enumerate(tags)))
+
+
+def _serialize_standalone_idea(row, tags) -> dict:
     updated_at = row["updated_at"] or ""
     date_key, date_label = reader_items.derive_ts_date_meta(updated_at)
     return {
@@ -137,6 +175,7 @@ def _serialize_standalone_idea(row) -> dict:
         "idea_type": "standalone_note",
         "idea_context_label": "独立想法",
         "standalone_id": row["id"],
+        "tags": tags,
         "title": row["title"],
         "summary": "",
         "source": "独立",
@@ -218,7 +257,11 @@ def register(app, db):
                 request_id = uuid.UUID(str(request_id)).hex
             except ValueError:
                 return jsonify(ok=False, error="invalid_request_id"), 400
-        raw_note = body.get("note")
+        try:
+            tags = normalize_tags(body.get("tags", []))
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        raw_note = body.get("note", "")
         if not isinstance(raw_note, str):
             return jsonify({"ok": False, "error": "invalid_note"}), 400
         note_text = raw_note.strip()
@@ -239,10 +282,14 @@ def register(app, db):
                         "INSERT INTO standalone_ideas(title, note, created_at, updated_at, request_id) VALUES (?, ?, ?, ?, ?)",
                         (title.strip(), note_text, ts, ts, request_id),
                     )
+                    _insert_tags(conn, cur.lastrowid, tags)
                     row = conn.execute("SELECT * FROM standalone_ideas WHERE id=?", (cur.lastrowid,)).fetchone()
+                else:
+                    tags = _idea_tags(conn, [row["id"]]).get(row["id"], [])
+                catalog = available_tags(conn)
         finally:
             conn.close()
-        return jsonify({"ok": True, "idea": _serialize_standalone_idea(row)})
+        return jsonify(ok=True, idea=_serialize_standalone_idea(row, tags), available_tags=catalog)
 
     @app.patch("/api/standalone-ideas/<int:idea_id>")
     def api_standalone_idea_update(idea_id: int):
@@ -253,28 +300,40 @@ def register(app, db):
         if "title" in body and (not isinstance(title, str) or len(title.strip()) > 200):
             return jsonify(ok=False, error="invalid_idea_title", message="标题最多 200 个字符。"), 400
         raw_note = body.get("note")
-        if ("note" in body or title is None) and not isinstance(raw_note, str):
+        if ("note" in body or (title is None and "tags" not in body)) and not isinstance(raw_note, str):
             return jsonify({"ok": False, "error": "invalid_note"}), 400
         note_text = raw_note.strip() if raw_note is not None else None
         if note_text == "" and title is None:
             return jsonify({"ok": False, "error": "empty_note"}), 400
         if note_text and len(note_text) > STANDALONE_IDEA_MAX_LEN:
             return jsonify({"ok": False, "error": "note_too_long"}), 400
+        try:
+            tags = normalize_tags(body["tags"]) if "tags" in body else None
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
         conn = db.connect()
         try:
             with conn:
-                title = title.strip() if title is not None else None
-                conn.execute(
-                    """UPDATE standalone_ideas SET title=COALESCE(?, title), note=COALESCE(?, note), updated_at=?
-                       WHERE id=? AND (title != COALESCE(?, title) OR note != COALESCE(?, note))""",
-                    (title, note_text, database.now_ts(), idea_id, title, note_text),
-                )
+                conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute("SELECT * FROM standalone_ideas WHERE id=?", (idea_id,)).fetchone()
                 if row is None:
-                    return jsonify({"ok": False, "error": "idea_not_found"}), 404
+                    return jsonify(ok=False, error="idea_not_found"), 404
+                old_tags = _idea_tags(conn, [idea_id]).get(idea_id, [])
+                tags = old_tags if tags is None else tags
+                title = row["title"] if title is None else title.strip()
+                note_text = row["note"] if note_text is None else note_text
+                if (title, note_text, tags) != (row["title"], row["note"], old_tags):
+                    if tags != old_tags:
+                        conn.execute("DELETE FROM standalone_idea_tags WHERE idea_id=?", (idea_id,))
+                        _insert_tags(conn, idea_id, tags)
+                    ts = database.now_ts()
+                    conn.execute("UPDATE standalone_ideas SET title=?,note=?,updated_at=? WHERE id=?",
+                                 (title, note_text, ts, idea_id))
+                    row = {**dict(row), "title": title, "note": note_text, "updated_at": ts}
+                catalog = available_tags(conn)
         finally:
             conn.close()
-        return jsonify({"ok": True, "idea": _serialize_standalone_idea(row)})
+        return jsonify(ok=True, idea=_serialize_standalone_idea(row, tags), available_tags=catalog)
 
     @app.delete("/api/ideas/trend/<int:idea_id>", defaults={"historical": True})
     @app.delete("/api/standalone-ideas/<int:idea_id>")
@@ -284,11 +343,12 @@ def register(app, db):
             table = "market_trend_notes" if historical else "standalone_ideas"
             with conn:
                 deleted = conn.execute(f"DELETE FROM {table} WHERE id=?", (idea_id,))
+                catalog = available_tags(conn) if not historical else None
             if not deleted.rowcount:
                 return jsonify({"ok": False, "error": "idea_not_found"}), 404
         finally:
             conn.close()
-        return jsonify({"ok": True})
+        return jsonify(ok=True) if historical else jsonify(ok=True, available_tags=catalog)
 
     @app.post("/api/news/<item_id>/notes")
     @app.delete("/api/news/<item_id>/notes/<note_id>")

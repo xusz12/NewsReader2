@@ -235,7 +235,7 @@ for (const width of [390, 1440]) test('quoted user text is posted separately and
   let sent;
   await page.route('**/api/news/*/agent/jobs', route => {
     sent = route.request().postDataJSON();
-    messages = [{ role: 'user', content: sent.question, quote_text: sent.quote_text },
+    messages = [{ role: 'user', content: sent.question, quotes: sent.quotes },
       { role: 'assistant', content: '> 引用资料中的原话，保留引用层级。\n\n这是对资料的分析。' }];
     return route.fulfill({ json: { ok: true, session, context_available: true, messages, jobs: [] } });
   });
@@ -247,14 +247,14 @@ for (const width of [390, 1440]) test('quoted user text is posted separately and
     element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
   await page.locator('#quoteAgentBtn').click();
-  await expect(page.locator('#agentQuote')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(page.locator('#agentQuote')).toHaveCSS('font-style', 'italic');
+  await expect(page.locator('#agentQuote .agent-message-quote')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(page.locator('#agentQuote .agent-message-quote')).toHaveCSS('font-style', 'italic');
   await page.locator('#agentPromptInput').fill('这段话依据是什么？');
   await page.locator('#agentSendBtn').click();
   await expect(page.locator('.agent-message-quote')).toBeVisible();
   expect(sent.question).toBe('这段话依据是什么？');
-  expect(sent.quote_text).toBeTruthy(); expect(sent.question).not.toContain(sent.quote_text);
-  await expect(page.locator('.agent-message-quote')).toContainText(sent.quote_text);
+  expect(sent.quotes[0].text).toBeTruthy(); expect(sent.question).not.toContain(sent.quotes[0].text);
+  await expect(page.locator('.agent-message-quote')).toContainText(sent.quotes[0].text);
   for (const theme of ['light', 'dark', 'system-light', 'system-dark', 'eink']) {
     for (const size of ['小（90%）', '标准（100%）', '大（115%）', '特大（130%）']) {
       await page.locator('#agentDockToggleBtn').click();

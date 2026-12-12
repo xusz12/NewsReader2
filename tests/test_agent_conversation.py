@@ -23,7 +23,10 @@ def test_native_followups_keep_session_and_only_add_new_user_input(tmp_path, mon
     turns = [
         {'question': '解释这篇新闻中的主要变化。'},
         {'question': '继续讨论上一轮的第二点。'},
-        {'question': '这段话与刚才的讨论有什么联系？', 'quote_text': '新引用第一行\n新引用第二行'},
+        {'question': '这段话与刚才的讨论有什么联系？', 'quotes': [
+            {'text':'新引用第一行\n新引用第二行','source':'translated','paragraph':2},
+            {'text':'新闻原文','source':'original'}]},
+        {'question': '继续核实这两段材料。'},
     ]
     session_id = None
     for turn in turns:
@@ -36,7 +39,7 @@ def test_native_followups_keep_session_and_only_add_new_user_input(tmp_path, mon
 
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     prompts = [call['prompt'] if runtime == 'codex' else call['effective_prompt'] for call in calls]
-    assert len(prompts) == 3
+    assert len(prompts) == 4
     # The first turn contains only labelled article material and the user's question.
     assert prompts[0] == (
         f"新闻标题：{item['title']}\n新闻来源：Reuters\n发布时间：2026-08-27 09:00:00\n"
@@ -46,7 +49,7 @@ def test_native_followups_keep_session_and_only_add_new_user_input(tmp_path, mon
     )
     assert prompts[1] == turns[1]['question']
     assert prompts[2] == (
-        '用户划线引用：\n> 新引用第一行\n> 新引用第二行\n\n'
+        '引文 1（译文第 2 段）\n> 新引用第一行\n> 新引用第二行\n\n引文 2（原文）\n> 新闻原文\n\n'
         '本轮用户问题：这段话与刚才的讨论有什么联系？'
     )
     if runtime == 'codex':
@@ -61,10 +64,13 @@ def test_native_followups_keep_session_and_only_add_new_user_input(tmp_path, mon
         assert turns[0]['question'] in calls[-1]['prompt']
         assert turns[1]['question'] in calls[-1]['prompt']
         assert '完成' in calls[-1]['prompt']
+        assert '引文 2（原文）\n> 新闻原文' in calls[-1]['prompt']
     saved = client.get(path + '/session').json
-    assert len(saved['messages']) == 6
+    assert len(saved['messages']) == 8
     assert [row['content'] for row in saved['messages'] if row['role'] == 'user'] == [turn['question'] for turn in turns]
-    assert saved['messages'][-2]['quote_text'] == turns[-1]['quote_text']
+    assert saved['messages'][-4]['quotes'] == turns[2]['quotes']
+    assert saved['messages'][-4]['quote_text'] == turns[2]['quotes'][0]['text']
+    assert prompts[3] == turns[3]['question']
 
 
 def test_two_article_workers_and_web_assistant_can_archive_third_article(tmp_path, monkeypatch, pi_runtime):

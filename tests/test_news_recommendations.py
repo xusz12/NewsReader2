@@ -226,7 +226,7 @@ def test_claim_cleans_exhausted_leases_then_takes_latest_eligible_news(api):
 def test_worker_combines_decisions_and_runs_recommendations_alone(tmp_path, monkeypatch, provider):
     module, client = classification_api(tmp_path, monkeypatch)
     service = module.runtime.jobs.classification
-    model = "jev-1.14.0" if provider == "jev" else decision_protocol.OPENAI_MODELS[0]
+    model = "jev-1.14.0" if provider == "jev" else decision_protocol.SUPPORTED_MODELS[provider][0]
     with closing(module.runtime.db.connect()) as conn:
         insert(conn, "one")
         insert(conn, "two")
@@ -239,12 +239,12 @@ def test_worker_combines_decisions_and_runs_recommendations_alone(tmp_path, monk
     def run(req, **kwargs):
         body = json.loads(req.data)
         qs = body["questions"]
-        names = set(qs) if provider == "jev" else {q["name"] for q in qs}
+        names = set(qs) if provider != "openai-decisions" else {q["name"] for q in qs}
         requests.append(names)
         base = response()
         base["model"] = model
         base["answers"]["recommended"] = {"type":"noul", "noul":.7}
-        if provider == "jev":
+        if provider != "openai-decisions":
             base["answers"] = {name:base["answers"][name] for name in names}
         else:
             preds = []

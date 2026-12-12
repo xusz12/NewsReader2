@@ -77,7 +77,7 @@ export class ReaderHighlights {
     this.onUpdate = onUpdate;
     this.popover = $("#selectionPopover");
     // Keep the selected range intact until an action consumes it, including touch taps.
-    this.popover.addEventListener("pointerdown", event => event.preventDefault());
+    this.popover.addEventListener("mousedown", event => event.preventDefault());
     this.colorButtons = $$("[data-highlight-color]", this.popover);
     for (const button of this.colorButtons) {
       button.onclick = () => busy(null, () => this.save(button.dataset.highlightColor));
@@ -273,13 +273,14 @@ export class ReaderHighlights {
     if (target === "note" && !this.allowNotes) return;
     const selection = this.selection;
     const item = this.item;
-    getSelection()?.removeAllRanges();
-    this.hide();
     if (item && selection?.itemId === item.id) {
       const quote = selection.quote;
       const text = selection.start == null ? quote.text : quote.text.trim();
-      this.onQuote(target, target === "personal" ? quote : {...quote, text:text.slice(0, 6000)}, item);
+      const accepted = this.onQuote(target, target === "note" ? {...quote, text:text.slice(0, 6000)} : quote, item);
+      if (target !== "note" && !accepted) return;
     }
+    getSelection()?.removeAllRanges();
+    this.hide();
   }
   async save(color) {
     const selected = this.selection;

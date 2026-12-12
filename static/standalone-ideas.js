@@ -1,3 +1,4 @@
+import { editIdeaTags } from "./idea-tags.js";
 import { confirmAction } from "./confirm-dialog.js";
 import { $, api, escapeHTML as e, errorText, toast, copyText, markdown, requestId } from "./ui.js";
 const saveDelay = 700, maxSaveDelay = 5000;
@@ -26,7 +27,8 @@ export const standaloneTitle = idea =>
 
 // Each editor keeps its own draft and request state when the reader is reused.
 export class StandaloneIdeas {
-  constructor({ onSaved, onDeleted, onQuote, onDraftChange }) {
+  constructor({ onSaved, onDeleted, onQuote, onDraftChange, catalog }) {
+    this.catalog = catalog;
     this.onSaved = onSaved;
     this.onDeleted = onDeleted;
     this.onDraftChange = onDraftChange;
@@ -95,11 +97,12 @@ export class StandaloneIdeas {
     this.render();
   }
   newIdea() {
-    return { idea_id: draftPrefix + requestId(), idea_type: "standalone_note", idea_context_label: "独立想法", title: "", note: "" };
+    return { idea_id: draftPrefix + requestId(), idea_type: "standalone_note", idea_context_label: "独立想法", title: "", note: "", tags: [] };
   }
   changed(draft) {
     return draft.item.idea_type === "standalone_note" &&
-      (draft.title.trim() !== (draft.item.title || "").trim() || draft.note.trim() !== (draft.item.note || "").trim());
+      (draft.title.trim() !== (draft.item.title || "").trim() || draft.note.trim() !== (draft.item.note || "").trim() ||
+       JSON.stringify(draft.tags) !== JSON.stringify(draft.item.tags || []));
   }
   edited(draft) {
     draft.error = "";
@@ -123,7 +126,7 @@ export class StandaloneIdeas {
       draft.timer = setTimeout(() => this.save(draft), Math.max(0, delay));
   }
   checkpoint() {
-    const rows = [...this.pending].map(({ item, title, note, unconfirmed }) => ({ item, title, note, unconfirmed }));
+    const rows = [...this.pending].map(({ item, title, note, tags, unconfirmed }) => ({ item, title, note, tags, unconfirmed }));
     const snapshot = rows.length ? JSON.stringify(rows) : "";
     if (snapshot === this.lastCheckpoint) return;
     try {
@@ -137,6 +140,7 @@ export class StandaloneIdeas {
       this.lastCheckpoint = sessionStorage.getItem(pendingKey) || "";
       for (const draft of JSON.parse(this.lastCheckpoint || "[]")) {
         if (draft?.item?.idea_type !== "standalone_note" || typeof draft.title !== "string" || typeof draft.note !== "string") continue;
+        draft.tags ??= draft.item.tags || [];
         this.drafts.set(draft.item.idea_id, draft);
         this.pending.add(draft);
         this.schedule(draft);
@@ -149,7 +153,7 @@ export class StandaloneIdeas {
   }
   get newDrafts() {
     return [...this.pending].filter(draft => !draft.item.standalone_id)
-      .map(({ item, title, note }) => ({ ...item, title, note, idea_context_label: "独立想法 · 待保存" }));
+      .map(({ item, title, note, tags }) => ({ ...item, title, note, tags, idea_context_label: "独立想法 · 待保存" }));
   }
   updateHelpVisibility() {
     const help = $(".standalone-markdown-help", this.element);
@@ -179,12 +183,12 @@ export class StandaloneIdeas {
     }
     let draft = this.drafts.get(idea.idea_id);
     if (!draft) {
-      draft = { item: idea, title: idea.title || "", note: idea.note || "", error: "", saving: false, deleting: false };
+      draft = { item: idea, title: idea.title || "", note: idea.note || "", tags: idea.tags || [], error: "", saving: false, deleting: false };
       if (idea.idea_type !== "trend_note") this.drafts.set(idea.idea_id, draft);
     } else if (!this.pending.has(draft) && !draft.deleting) {
       // A refreshed server body must not reuse an older ProseMirror document.
       if (draft.note !== (idea.note || "")) draft.editorState = null;
-      Object.assign(draft, { item: idea, title: idea.title || "", note: idea.note || "" });
+      Object.assign(draft, { item: idea, title: idea.title || "", note: idea.note || "", tags: idea.tags || [] });
     }
     this.current = draft;
     this.render();
@@ -233,6 +237,11 @@ export class StandaloneIdeas {
     const { item, title, note } = draft;
     this.element.innerHTML = `<article class="standalone-editor" aria-label="独立想法轻量编辑">
       <div class="standalone-meta"><time>${e(item.created_at?.slice(0, 10) || "新想法")}</time><span>个人笔记</span></div>
+      <div class="standalone-tags card-footer-left">
+        <div id="ideaTagChips" class="card-footer-left"></div>
+        <div class="idea-tag-entry"><input id="ideaTagInput" class="feed-search-input" placeholder="+ 标签" aria-label="添加标签" role="combobox" aria-autocomplete="list" aria-controls="ideaTagOptions" aria-expanded="false" autocomplete="off" ${draft.deleting ? "disabled" : ""}>
+        <div id="ideaTagOptions" role="listbox" aria-label="已有标签" class="select-menu" hidden></div></div>
+      </div>
       <div class="standalone-fields">
         <label class="sr-only" for="ideaTitle">想法标题（选填）</label>
         <input id="ideaTitle" class="standalone-title" maxlength="200" autocomplete="off" placeholder="标题（选填）" value="${e(title)}" ${draft.deleting ? "disabled" : ""}>
@@ -256,6 +265,7 @@ export class StandaloneIdeas {
     $(".standalone-markdown-help", this.element).ontoggle = event => {
       this.markdownHelpOpen = event.currentTarget.open;
     };
+    this.tagEditor = editIdeaTags(this.element, draft, this.catalog, current => this.edited(current));
     this.updateControls();
     this.mountEditor(draft);
   }
@@ -290,6 +300,8 @@ export class StandaloneIdeas {
     this.updateControls();
   }
   releaseEditor() {
+    this.tagEditor?.close();
+    this.tagEditor = null;
     if (!this.editor) return;
     if (this.current) this.current.editorState = this.editor.state;
     this.editor.destroy();
@@ -314,13 +326,19 @@ export class StandaloneIdeas {
     }
     const oldKey = draft.item.idea_id;
     const id = draft.item.standalone_id;
-    const snapshot = { title: draft.title, note: draft.note };
+    if (!id && !draft.unconfirmed && !draft.title.trim() && !draft.note.trim()) {
+      this.checkpoint();
+      return;
+    }
+    const snapshot = { title: draft.title, note: draft.note, tags: draft.tags };
     const sent = id ? {} : draft.unconfirmed || snapshot;
     if (id) {
       for (const key of ["title", "note"]) {
         if (snapshot[key].trim() !== (draft.item[key] || "").trim() || Object.hasOwn(draft.unconfirmed || {}, key))
           sent[key] = snapshot[key];
       }
+      if (JSON.stringify(snapshot.tags) !== JSON.stringify(draft.item.tags || []) || Object.hasOwn(draft.unconfirmed || {}, "tags"))
+        sent.tags = snapshot.tags;
       if (sent.note !== undefined && !sent.note.trim()) sent.title = snapshot.title;
     }
     if (sent.note && [...sent.note.trim()].length > 5000) {
@@ -353,12 +371,16 @@ export class StandaloneIdeas {
         draft.title = result.idea.title;
         if (this.current === draft) $("#ideaTitle").value = draft.title;
       }
+      if (draft.tags === snapshot.tags && JSON.stringify(draft.tags) === JSON.stringify(sent.tags ?? snapshot.tags)) {
+        draft.tags = result.idea.tags || [];
+        if (this.current === draft) this.tagEditor?.render();
+      }
       Object.assign(draft.item, result.idea);
       if (oldKey !== result.idea.idea_id) {
         this.drafts.delete(oldKey);
         this.drafts.set(result.idea.idea_id, draft);
       }
-      this.onSaved(draft.item, oldKey);
+      this.onSaved(draft.item, oldKey, result.available_tags);
       if (this.current === draft) {
         if (reloadNote) this.mountEditor(draft);
         else if (this.editor && this.editor.baseline !== result.idea.note) this.editor.setBaseline(result.idea.note);
@@ -390,7 +412,7 @@ export class StandaloneIdeas {
     const id = historical ? item.trend_note_id : item.standalone_id;
     if (!id) return;
     const label = historical ? "板块想法" : "独立想法";
-    const revision = () => JSON.stringify([draft.item.idea_id, draft.item.updated_at, draft.title, draft.note]);
+    const revision = () => JSON.stringify([draft.item.idea_id, draft.item.updated_at, draft.title, draft.note, draft.tags]);
     const stamp = revision();
     draft.confirming = true;
     clearTimeout(draft.timer);
@@ -405,9 +427,10 @@ export class StandaloneIdeas {
     draft.error = "";
     if (historical) this.drafts.set(item.idea_id, draft);
     this.render();
-    let deleteError;
+    let deleteError, catalog;
     try {
-      await api(historical ? `/api/ideas/trend/${id}` : `/api/standalone-ideas/${id}`, { method: "DELETE" });
+      const result = await api(historical ? `/api/ideas/trend/${id}` : `/api/standalone-ideas/${id}`, { method: "DELETE" });
+      catalog = result.available_tags;
     } catch (error) {
       if ((error.code || error.message) !== "idea_not_found") deleteError = error;
     }
@@ -421,7 +444,7 @@ export class StandaloneIdeas {
     }
     this.pending.delete(draft);
     this.checkpoint();
-    this.onDeleted(item);
+    this.onDeleted(item, catalog);
     toast("想法已删除");
   }
 }
