@@ -37,9 +37,23 @@ def plan_all(w):
     return w.invoke("report_plan", {"parts": [{"id": "main", "title": "跨日变化", "event_ids": [e["id"] for e in w.events()]}], "omitted_events": []})
 
 
-def final_actions(w, audit="已回读当前草稿并复核"):
+def final_actions(w, audit="已回读当前草稿并复核", highlights=None):
+    finish_args = {"revision": w.state["plan"]["revision"], "audit": audit}
+    if highlights is not None:
+        finish_args["highlights"] = highlights
+    elif w.snapshot["kind"] in gen.HIGHLIGHTS_KINDS:
+        refs = []
+        for draft in w.state["drafts"].values():
+            for section in draft.get("sections", []):
+                for paragraph in section.get("paragraphs", []):
+                    refs.extend(paragraph.get("refs", []))
+            for brief in draft.get("briefs", []):
+                refs.extend(brief.get("refs", []))
+        current = [ref for ref in dict.fromkeys(refs) if ref not in w.background]
+        if current:
+            finish_args["highlights"] = [{"text": "全期主要变化。", "refs": current[:1]}]
     return {"actions": [{"tool": "report_draft", "arguments": {"part_id": p["id"]}} for p in w.state["plan"]["parts"]] + [
-        {"tool": "report_finish", "arguments": {"revision": w.state["plan"]["revision"], "audit": audit}}]}
+        {"tool": "report_finish", "arguments": finish_args}]}
 
 
 def test_paging_exposes_every_source_and_large_fields_are_explicitly_continued(workspace):
@@ -102,7 +116,7 @@ def test_preliminary_omissions_can_be_reconsidered_using_titles_before_plan(work
         {"title": "月内变化", "paragraphs": [{"text": "起点、转折和结果。", "refs": refs}]}]})
     assert result["saved"] == "main"
     workspace.invoke("report_draft", {"part_id": "main"})
-    assert workspace.invoke("report_finish", {"revision": plan["revision"], "audit": "复核时间、引用与反证"})["finished"]
+    assert workspace.invoke("report_finish", {"revision": plan["revision"], "audit": "复核时间、引用与反证", "highlights": [{"text": "全月主线变化。", "refs": refs[:1]}]})["finished"]
     assert len(workspace.state["final"]["sources"]) == 5
 
 
@@ -124,7 +138,7 @@ def test_finish_requires_reading_each_latest_draft_and_preserves_old_work(worksp
     plan = plan_all(workspace)
     args = {"part_id": "main", "revision": plan["revision"], "briefs": [{"text": "完整正文", "refs": list(workspace.sources)}]}
     workspace.invoke("report_draft", args)
-    finish = {"revision": plan["revision"], "audit": "已复核"}
+    finish = {"revision": plan["revision"], "audit": "已复核", "highlights": [{"text": "全月主线。", "refs": [next(iter(workspace.sources))]}]}
     assert "main" in workspace.invoke("report_finish", finish)["error"]
     workspace.invoke("report_draft", {"part_id": "main"})
     workspace.invoke("report_draft", {**args, "briefs": [{"text": "更新后的正文", "refs": list(workspace.sources)}]})
@@ -258,7 +272,7 @@ def test_native_editor_continues_partial_turn_without_losing_valid_work(workspac
         plan = plan_all(w)
         w.invoke("report_draft", {"part_id": "main", "revision": plan["revision"], "briefs": [{"text": "完成跨日比较", "refs": list(w.sources)}]})
         w.invoke("report_draft", {"part_id": "main"})
-        w.invoke("report_finish", {"revision": plan["revision"], "audit": "已复核"})
+        w.invoke("report_finish", {"revision": plan["revision"], "audit": "已复核", "highlights": [{"text": "跨日主线。", "refs": [next(iter(w.sources))]}]})
         return "已完成"
     result = rw.generate_workspace(workspace.snapshot, {**workspace.config, "runtime": runtime, "codex": {}}, call, Checkpoints(), lambda *a, **kw: None)
     assert len(calls) == 2 and result["briefs"][0]["text"] == "完成跨日比较"
@@ -277,7 +291,7 @@ def test_pi_truncation_expands_budget_once_without_changing_model_or_effort(work
         plan = plan_all(w)
         w.invoke("report_draft", {"part_id": "main", "revision": plan["revision"], "briefs": [{"text": "完整报告", "refs": list(w.sources)}]})
         w.invoke("report_draft", {"part_id": "main"})
-        w.invoke("report_finish", {"revision": plan["revision"], "audit": "已复核"})
+        w.invoke("report_finish", {"revision": plan["revision"], "audit": "已复核", "highlights": [{"text": "月度主线。", "refs": [next(iter(w.sources))]}]})
         return "complete"
     rw.generate_workspace(workspace.snapshot, config, model, Checkpoints(), lambda *a, **kw: None)
     assert [c["limits"]["output_tokens"] for c in seen] == [65536, 131072]
@@ -297,7 +311,7 @@ def test_failed_root_turn_requires_coordinator_acknowledgement_on_retry(workspac
             plan = plan_all(w)
             w.invoke("report_draft", {"part_id": "main", "revision": plan["revision"], "briefs": [{"text": "已经保存的完整章节", "refs": list(w.sources)}]})
             w.invoke("report_draft", {"part_id": "main"})
-            w.invoke("report_finish", {"revision": plan["revision"], "audit": "已复核"})
+            w.invoke("report_finish", {"revision": plan["revision"], "audit": "已复核", "highlights": [{"text": "主线总结。", "refs": [next(iter(w.sources))]}]})
             raise RuntimeError("report_model_timeout")
         assert w.state["final"] and not w.state["accepted"]
         return "主编辑确认完成"
@@ -306,3 +320,30 @@ def test_failed_root_turn_requires_coordinator_acknowledgement_on_retry(workspac
     result = rw.generate_workspace(workspace.snapshot, config, call, Checkpoints(), lambda *a, **kw: None, journal)
     assert result["briefs"][0]["text"] == "已经保存的完整章节" and len(calls) == 2
     rw.generate_workspace(workspace.snapshot, config, lambda *_: pytest.fail("Accepted result is reusable"), Checkpoints(), lambda *a, **kw: None, journal)
+
+
+def test_workspace_finish_enforces_highlights_for_weekly_monthly_only(monkeypatch):
+    monkeypatch.setattr(rw.report_model, "estimate_tokens", len)
+    sources = [source(1, "关键变化"), source(2, "未入选消息")]
+    config = {"runtime": "pi", "model": "fixture", "limits": {"input_tokens": 40000}}
+
+    weekly = rw.Workspace({"kind": "weekly", "sources": sources}, config, state_store=Journal())
+    batch = next(iter(weekly.batches))
+    weekly.invoke("report_review", {"batch_id": batch, "events": [{"text": "主线", "refs": ["N00001"]}], "omitted": ["N00002"]})
+    plan = weekly.invoke("report_plan", {"parts": [{"id": "main", "title": "主线", "event_ids": [weekly.events()[0]["id"]]}], "omitted_events": []})
+    weekly.invoke("report_draft", {"part_id": "main", "revision": plan["revision"], "briefs": [{"text": "芯片：产线推进。", "emphasis": "芯片", "refs": ["N00001"]}]})
+    weekly.invoke("report_draft", {"part_id": "main"})
+    assert "error" in weekly.invoke("report_finish", {"revision": plan["revision"], "audit": "复核"})
+    assert "error" in weekly.invoke("report_finish", {"revision": plan["revision"], "audit": "复核", "highlights": [{"text": "未引来源", "refs": ["N00002"]}]})
+    assert weekly.invoke("report_finish", {"revision": plan["revision"], "audit": "复核", "highlights": [{"text": "芯片产线推进。", "refs": ["N00001"]}]})["finished"]
+    assert weekly.state["final"]["highlights"] == [{"text": "芯片产线推进。", "refs": ["N00001"]}]
+    assert weekly.state["final"]["briefs"] == [{"text": "芯片：产线推进。", "emphasis": "芯片", "refs": ["N00001"]}]
+
+    evening = rw.Workspace({"kind": "evening", "sources": sources}, config, state_store=Journal())
+    batch = next(iter(evening.batches))
+    evening.invoke("report_review", {"batch_id": batch, "events": [{"text": "主线", "refs": ["N00001"]}], "omitted": ["N00002"]})
+    plan = evening.invoke("report_plan", {"parts": [{"id": "main", "title": "主线", "event_ids": [evening.events()[0]["id"]]}], "omitted_events": []})
+    evening.invoke("report_draft", {"part_id": "main", "revision": plan["revision"], "briefs": [{"text": "芯片：产线推进。", "emphasis": "芯片", "refs": ["N00001"]}]})
+    evening.invoke("report_draft", {"part_id": "main"})
+    assert evening.invoke("report_finish", {"revision": plan["revision"], "audit": "复核"})["finished"]
+    assert "highlights" not in evening.state["final"]

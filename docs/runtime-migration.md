@@ -6,7 +6,7 @@ OAR 负责管理底层 runtime。底层仍需要 Pi RPC 进程和 Codex app-serv
 
 ## Antigravity 与 Gemini（2026-12-11）
 
-NewsReader 使用 OAR 0.150.0 的 Antigravity 适配器调用本机 `agy acp`。安装并登录 Antigravity CLI 后，在「研读与助手 → 文章问答」等功能的运行时菜单选择「Antigravity (AGY)」，点击「刷新模型目录」，选定模型和推理强度后保存。也可以用 `OAR_ANTIGRAVITY_BIN` 指定 CLI。模型 ID 和推理档位来自当前账户。打开设置只读取本地缓存，点击「测试连接」会发送一条固定的模型请求。[OAR Antigravity 运行时](https://github.com/botiverse/oar/blob/v0.150.0/docs/runtimes/antigravity.md)
+NewsReader 使用 OAR 0.153.0 的 Antigravity 适配器调用本机 `agy acp`。安装并登录 Antigravity CLI 后，在「研读与助手 → 文章问答」等功能的运行时菜单选择「Antigravity (AGY)」，点击「刷新模型目录」，选定模型和推理强度后保存。也可以用 `OAR_ANTIGRAVITY_BIN` 指定 CLI。模型 ID 和推理档位来自当前账户。打开设置只读取本地缓存，点击「测试连接」会发送一条固定的模型请求。[OAR Antigravity 运行时](https://github.com/botiverse/oar/blob/v0.153.0/docs/runtimes/antigravity.md)
 
 文章与报告正文问答、对话归档、个人助手、新闻总结、主题追踪、推荐规则学习和翻译后备支持 AGY。文章问答和个人助手每轮在临时工作目录中启动，通过 NR 保存的对话重建上下文。问答与联网研究可使用 NR 的网页搜索和抓取，个人助手还可使用新闻库、讨论、提醒和记忆工具。材料总结、翻译、归档、推荐规则学习和连接测试使用独立的无业务工具会话。新闻总结按 AGY 的 185,000 字节单次输入上限预检材料。
 
@@ -16,9 +16,9 @@ NewsReader 使用 OAR 0.150.0 的 Antigravity 适配器调用本机 `agy acp`。
 
 ## 外置 DSH 与 DeepSeek 联网工具（2026-11-20）
 
-NewsReader 通过 OAR 0.150.0 调用本机 DSH。探测时优先使用 `OAR_DSH_BIN` 指定的可执行文件，其次使用 `PATH` 中可用的 `dsh`。macOS 还会在个人与系统「应用程序」目录查找官方 DeepSeek Harness 桌面版，并通过系统注册的应用标识 `com.deepseek.dsh` 查找移到其他位置的安装。OAR 直接调用应用包内的 `Contents/Resources/runtime/cli/bin/dsh`，设置页显示识别出的桌面版本和模型数量。另装 CLI 的方式是 `npm install -g @deepseek-ai/dsh`。[官方桌面版说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)
+NewsReader 通过 OAR 0.153.0 调用本机 DSH。探测时优先使用 `OAR_DSH_BIN` 指定的可执行文件，其次使用 `PATH` 中可用的 `dsh`。macOS 还会在个人与系统「应用程序」目录查找官方 DeepSeek Harness 桌面版，并通过系统注册的应用标识 `com.deepseek.dsh` 查找移到其他位置的安装。OAR 直接调用应用包内的 `Contents/Resources/runtime/cli/bin/dsh`，设置页显示识别出的桌面版本和模型数量。另装 CLI 的方式是 `npm install -g @deepseek-ai/dsh`。[官方桌面版说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)
 
-设置中选择 DSH 后才探测安装并读取目录，成功的目录缓存两分钟，可手动刷新。各功能分别保存服务商、模型和推理档位。先读取 DSH 的 ACP 与全局模型配置；仅有旧桌面或 Web 配置时，优先读取桌面配置中的模型路由。[OAR DSH 适配器](https://github.com/botiverse/oar/blob/v0.150.0/docs/runtimes/dsh.md)
+设置中选择 DSH 后才探测安装并读取目录，成功的目录缓存两分钟，可手动刷新。各功能分别保存服务商、模型和推理档位。先读取 DSH 的 ACP 与全局模型配置；仅有旧桌面或 Web 配置时，优先读取桌面配置中的模型路由。[OAR DSH 适配器](https://github.com/botiverse/oar/blob/v0.153.0/docs/runtimes/dsh.md)
 
 报告预检从 DSH 读取所选模型的上下文长度，优先采用该模型显式配置的输出上限。若服务商在 DSH 内置模型目录中，预检可按同一服务商和模型 ID 补全输出上限。只提供上下文长度时，报告最多预留 32,768 个输出 token，且不超过上下文的四分之一。缺少有效上下文长度时，预检会提示检查模型配置。
 
@@ -296,3 +296,7 @@ OAR 从 0.145.0 升至 0.147.0，继续共用 Pi 1.8.0。0.146.0 新增实验性
 ### 2026-12-12　原生 Codex 临时会话
 
 OAR 由 0.147.0 升至 0.150.0，与项目共享 Pi 1.9.0。移除本地加载补丁，临时任务使用上游会话选项。原生 Codex 0.174.0 和 0.177.1 对接本机模拟服务验证了归档、续接、工具隔离和会话清理。0.177.1 将内置的 `request_user_input` 放在 `message_user` 命名空间中。隔离测试只接受包含这一项的分组，报告工作区仍逐项核对专用工具，连接和规则学习不开放外部 MCP。模拟旧版 0.167.2 及不确认临时属性的服务均在发送正文前停止。[0.148.0](https://github.com/botiverse/oar/releases/tag/v0.148.0) · [0.149.0](https://github.com/botiverse/oar/releases/tag/v0.149.0) · [0.150.0](https://github.com/botiverse/oar/releases/tag/v0.150.0)
+
+### 2026-12-14　v0.7.9 运行时更新
+
+OAR 由 0.150.0 升至 0.153.0，继续与项目共享 Pi 1.9.0。0.152.0 在 `agy` 1.5.19+ 默认配置下自动清理模型目录查询创建的临时会话，0.153.0 优化长会话状态增量读取，无破坏性接口变化。[0.151.0](https://github.com/botiverse/oar/releases/tag/v0.151.0) · [0.152.0](https://github.com/botiverse/oar/releases/tag/v0.152.0) · [0.153.0](https://github.com/botiverse/oar/releases/tag/v0.153.0)

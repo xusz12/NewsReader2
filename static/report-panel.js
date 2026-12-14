@@ -1,5 +1,5 @@
 import { bindSourceGroups, readerSources, sourceURL, updateSourceState } from "./reader-sources.js?v=0.5.18";
-import { readerText } from "./reader-highlights.js?v=0.6.16";
+import { readerText } from "./reader-highlights.js?v=0.7.9";
 import { $, api, escapeHTML as e, downloadMarkdown, singlePane, toast, busy, copyText, icon, renderDisclosureChevron, updateMarkup } from "./ui.js";
 import { confirmAction } from "./confirm-dialog.js";
 import { AnchoredPopover } from "./anchored-popover.js";
@@ -344,21 +344,57 @@ export class ReportPanel {
       dateLabel:source => dateText(source.published_at),
     });
     let cursor = 0, paragraph = 0;
+    const lineDatePattern = /^(\d{4}-\d{2}-\d{2}|报道日期不明)(?=[，,：:、\s]|$)/;
     const textMarkup = (text, emphasis = "") => {
       const start = report.reader.body.indexOf(text, cursor);
       cursor = start + text.length;
-      const at = emphasis ? text.indexOf(emphasis) : -1;
-      return at < 0 ? readerText(text,start) : readerText(text.slice(0,at),start) +
-        "<strong>" + readerText(emphasis,start+at) + "</strong>" + readerText(text.slice(at+emphasis.length),start+at+emphasis.length);
+      const empStart = emphasis ? text.indexOf(emphasis) : -1;
+      const empEnd = empStart >= 0 ? empStart + emphasis.length : -1;
+      const lines = [];
+      let offset = 0;
+      while (offset <= text.length) {
+        const breakMatch = /\r?\n/.exec(text.slice(offset));
+        const lineEnd = breakMatch ? offset + breakMatch.index : text.length;
+        const line = text.slice(offset, lineEnd);
+        const dateMatch = lineDatePattern.exec(line);
+        const dateEnd = dateMatch ? offset + dateMatch[1].length : offset;
+        const lineEmpStart = empStart >= 0 ? Math.max(offset, empStart) : -1;
+        const lineEmpEnd = empStart >= 0 ? Math.min(lineEnd, empEnd) : -1;
+        const points = new Set([offset, lineEnd]);
+        if (dateEnd > offset) points.add(dateEnd);
+        if (lineEmpStart >= 0 && lineEmpStart < lineEmpEnd) { points.add(lineEmpStart); points.add(lineEmpEnd); }
+        const stops = [...points].sort((a, b) => a - b);
+        let html = "";
+        for (let index = 0; index < stops.length - 1; index++) {
+          const a = stops[index], b = stops[index + 1];
+          if (a >= b) continue;
+          let segment = readerText(text.slice(a, b), start + a);
+          if (lineEmpStart >= 0 && a >= lineEmpStart && b <= lineEmpEnd) segment = `<strong>${segment}</strong>`;
+          if (a >= offset && b <= dateEnd) {
+            const label = text.slice(offset, dateEnd);
+            segment = /^\d{4}-\d{2}-\d{2}$/.test(label)
+              ? `<time class="prose-date" datetime="${label}">${segment}</time>`
+              : `<span class="prose-date">${segment}</span>`;
+          }
+          html += segment;
+        }
+        lines.push(html);
+        if (!breakMatch) break;
+        offset = lineEnd + breakMatch[0].length;
+      }
+      return lines.join("<br>");
     };
+    const highlights = content.highlights || [];
     const briefs = content.briefs || [];
-    const hasContent = content.sections.length || briefs.length;
+    const hasContent = highlights.length || content.sections.length || briefs.length;
     const metadata = [content.sections.length ? `${content.sections.length}个主题` : "", briefs.length ? `${briefs.length}条简讯` : "", hasContent ? `约${content.reading_minutes}分钟` : ""].filter(Boolean).join(" · ");
     this.content.innerHTML = `<header class="article-header report-masthead"><div class="article-meta-top"><span class="meta-source-box"><span class="report-edition">${e(report.kind_label)}${originText(report)}</span>${this.readBadge(report)}</span><span>${e(metadata)}</span></div><h1 class="article-title">${e(report.title)}</h1><div class="article-meta-bottom"><span>${e(dateText(report.period_start))} — ${e(dateText(report.period_end))}</span><span>北京时间</span></div>${this.modelMarkup(report)}</header>` +
-      '<div id="reportProse" data-highlight-kind="original">' + content.sections.map((section,index) => {
+      '<div id="reportProse" data-highlight-kind="original">' +
+      (highlights.length ? `<section class="report-section report-highlights" aria-labelledby="report-highlights"><div class="report-heading"><h2 class="reader-section-heading" id="report-highlights">${textMarkup("本期主线")}</h2></div><div class="article-body"><ul>${highlights.map(item=>`<li data-quote-paragraph="${++paragraph}">${textMarkup(item.text)}</li>`).join("")}</ul></div>${sourceMarkup([...new Set(highlights.flatMap(item=>item.refs))])}</section>` : "") +
+      content.sections.map((section,index) => {
         const refs = [...new Set(section.paragraphs.flatMap(p => p.refs))];
         return `<section class="report-section" aria-labelledby="report-section-${index}"><div class="report-heading"><span class="report-number" aria-hidden="true">${String(index+1).padStart(2,"0")}</span><h2 class="reader-section-heading ${index === 0 ? "reader-section-heading--lead" : ""}" id="report-section-${index}">${textMarkup(section.title)}</h2></div><div class="article-body">${section.paragraphs.map(p => `<p data-quote-paragraph="${++paragraph}">${textMarkup(p.text,p.emphasis)}</p>`).join("")}</div>${sourceMarkup(refs)}</section>`;
-      }).join("") + (briefs.length ? `<section class="report-section" aria-labelledby="report-briefs"><div class="report-heading"><h2 class="reader-section-heading" id="report-briefs">${textMarkup("简讯")}</h2></div><div class="article-body"><ul>${briefs.map(brief=>`<li data-quote-paragraph="${++paragraph}">${textMarkup(brief.text)}</li>`).join("")}</ul></div>${sourceMarkup([...new Set(briefs.flatMap(brief=>brief.refs))])}</section>` : "") +
+      }).join("") + (briefs.length ? `<section class="report-section" aria-labelledby="report-briefs"><div class="report-heading"><h2 class="reader-section-heading" id="report-briefs">${textMarkup("简讯")}</h2></div><div class="article-body"><ul>${briefs.map(brief=>`<li data-quote-paragraph="${++paragraph}">${textMarkup(brief.text,brief.emphasis)}</li>`).join("")}</ul></div>${sourceMarkup([...new Set(briefs.flatMap(brief=>brief.refs))])}</section>` : "") +
       (!hasContent ? '<div class="reader-empty"><p>本期暂无符合条件的新闻。</p></div>' : "") + '</div><footer class="report-end">本期完</footer>';
     if (this.isVisible() && !this.reading) this.onRead(report, true);
   }
@@ -375,7 +411,8 @@ export class ReportPanel {
     const report = this.details;
     if (report?.status !== "done") return [];
     const refs = new Set([...report.content.sections.flatMap(section=>section.paragraphs.flatMap(p=>p.refs)),
-      ...(report.content.briefs || []).flatMap(brief=>brief.refs)]);
+      ...(report.content.briefs || []).flatMap(brief=>brief.refs),
+      ...(report.content.highlights || []).flatMap(item=>item.refs)]);
     const items = [...refs].map(ref=>report.source_items?.[ref]).filter(Boolean);
     return [...new Map(items.map(item=>[item.id,item])).values()];
   }
@@ -435,21 +472,27 @@ export class ReportPanel {
     }
   }
   reportText(report, {full, markdown}) {
-    const {sections, briefs = [], sources = []} = report.content;
+    const {highlights = [], sections, briefs = [], sources = []} = report.content;
     const text = markdown ? escapeMarkdownText : value => value;
     const heading = (value, level) => (markdown ? "#".repeat(level) + " " : "") + text(value);
     const blocks = [heading(report.title, 1)];
     if (full) blocks.push(report.kind_label + originText(report));
     blocks.push(`${dateText(report.period_start, true)} — ${dateText(report.period_end, true)} · 北京时间`);
     if (full) blocks.push(text(this.modelMetadata(report, true).join(" · ")));
+    if (highlights.length) {
+      blocks.push(heading("本期主线", 2), highlights.map(item => (markdown ? "- " : "• ") + text(item.text)).join(markdown ? "\n" : "\n\n"));
+    }
     for (const [index, section] of sections.entries()) {
       blocks.push(heading(`${String(index + 1).padStart(2, "0")} ${section.title}`, 2));
-      for (const paragraph of section.paragraphs) blocks.push(text(paragraph.text));
+      for (const paragraph of section.paragraphs) {
+        const value = text(paragraph.text);
+        blocks.push(markdown ? value.replace(/\r?\n/g, "  \n") : value);
+      }
     }
     if (briefs.length) {
       blocks.push(heading("简讯", 2), briefs.map(brief => (markdown ? "- " : "• ") + text(brief.text)).join(markdown ? "\n" : "\n\n"));
     }
-    if (!sections.length && !briefs.length) blocks.push("本期暂无符合条件的新闻。");
+    if (!highlights.length && !sections.length && !briefs.length) blocks.push("本期暂无符合条件的新闻。");
     if (full && sources.length) {
       blocks.push(heading("来源", 2));
       for (const [index, source] of sources.entries()) {

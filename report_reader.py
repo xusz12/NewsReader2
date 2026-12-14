@@ -22,7 +22,7 @@ def complete_reading(conn, report_id, token, visible_sql="1"):
         return {"id": report_id, "read_completed_at": row["read_completed_at"]}
     content = json.loads(row["result_json"] or "{}")
     paragraphs = [p for section in content.get("sections", []) for p in section["paragraphs"]]
-    refs = {ref for p in paragraphs + content.get("briefs", []) for ref in p["refs"]}
+    refs = {ref for p in paragraphs + content.get("briefs", []) + content.get("highlights", []) for ref in p["refs"]}
     sources = [source for source in content.get("sources", []) if source["ref"] in refs]
     items = reader_sources.source_items(conn, sources, visible_sql)
     if any(not item["read_at"] for item in items.values()):
@@ -41,6 +41,9 @@ def subject(conn, item_id):
         return None
     content = json.loads(row["result_json"] or "{}")
     blocks = []
+    if content.get("highlights"):
+        blocks.append("本期主线")
+        blocks.extend(item["text"] for item in content["highlights"])
     for section in content.get("sections", []):
         blocks.append(section["title"])
         blocks.extend(p["text"] for p in section["paragraphs"])

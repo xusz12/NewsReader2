@@ -57,11 +57,11 @@ def test_oar_workspace_selects_with_titles_then_writes_only_selected_details(run
         assert w.status()["context"]["period_focus"] == gen.PERIOD_FOCUS[kind]
         assert gen.PERIOD_FOCUS[kind] in prompt
         if kind in {"morning", "noon", "evening"}:
-            assert gen.WORKFLOW_VERSION == "title-first-v3" and w.workflow == "workspace-title-first-v3"
-            assert gen.DAILY_FOCUS in prompt and "允许短于 5 分钟" in gen.DAILY_FOCUS
-            assert "可以没有简讯" in gen.DAILY_FOCUS
+            assert gen.WORKFLOW_VERSION == "title-first-v4" and w.workflow == "workspace-title-first-v4"
+            assert gen.DAILY_FOCUS in prompt and "10 分钟" not in gen.DAILY_FOCUS and "5 分钟" not in gen.DAILY_FOCUS
+            assert "可以没有简讯" in gen.DAILY_FOCUS and "按重要性从高到低排序" in gen.EDITION_RULES
         if kind == "weekly":
-            assert "阅读复盘" in prompt and "可以没有简讯" in prompt
+            assert "阅读复盘" in prompt and "可以没有简讯" in prompt and "highlights" in prompt
             assert w.workflow != rw.VERSION and "monthly_rules" not in w.status()["context"]
         assert "不该被读到" not in prompt and "被选正文" not in prompt
         material = w.invoke("report_sources", {})["items"]
@@ -81,7 +81,11 @@ def test_oar_workspace_selects_with_titles_then_writes_only_selected_details(run
     result = rw.generate_workspace(snapshot, config, model, Checkpoints(), lambda *a, **kw: None)
     assert {s["ref"] for s in result["sources"]} == {"N00001", "N00002"}
     if kind == "weekly":
-        assert result["sections"][0]["title"] == "跨日进展" and result["briefs"] == []
+        assert result["sections"][0]["title"] == "跨日进展" and result["briefs"] == [] and result["highlights"]
+    if kind == "monthly":
+        assert result["highlights"]
+    if kind in {"morning", "noon", "evening"}:
+        assert "highlights" not in result
 
 
 @pytest.mark.parametrize("with_section", [False, True])

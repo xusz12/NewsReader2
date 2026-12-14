@@ -46,7 +46,10 @@ def runner(config, prompt):
     material = json.loads(prompt.rsplit("\n新闻资料：", 1)[1])
     if "本批仅做选材" in prompt:
         return pr.encoded({"events":[{"text":item.get("title",item.get("text")),"refs":item["refs"]} for item in material],"omitted":[]})
-    return pr.encoded({"overview":[],"sections":[{"title":"试产取得进展","paragraphs":[{"text":item.get("title",item.get("text")),"emphasis":"", "refs":item["refs"]} for item in material]}],"briefs":[],"omitted":[]})
+    payload = {"overview":[],"sections":[{"title":"试产取得进展","paragraphs":[{"text":item.get("title",item.get("text")),"emphasis":"", "refs":item["refs"]} for item in material]}],"briefs":[],"omitted":[]}
+    if '"highlights"' in prompt and material:
+        payload["highlights"] = [{"text": "本期主线进展。", "refs": material[0]["refs"][:1]}]
+    return pr.encoded(payload)
 
 
 SETTINGS = {"agent":{"runtime":"pi"},"llm":{"pi_chat":{"provider":"test","model":"test"}}}

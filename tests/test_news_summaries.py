@@ -1447,3 +1447,15 @@ def test_feed_sql_functions_stay_deterministic_across_summary_queries(setup, mon
                 WHERE name IN ('feed_source_subkey','is_bloomberg_video_url')"""))
             assert len(flags) == 2 and all(value & 0x800 for value in flags.values())
             assert active.fetchall()
+
+
+def test_summary_policy_requires_multiline_date_layout_without_markdown_dates(setup):
+    _, _, service, *_ = setup
+    assert "禁止用分号把多个日期连成一整段长文字" in ns.POLICY
+    assert "同一段落内用单换行按日期逐行展开" in ns.POLICY
+    assert "日期不加星号或反引号" in ns.POLICY
+    assert ns.POLICY.count("N0001") == 1
+    with service.transaction(service.path_getter()) as conn:
+        snap = ns.snapshot(conn)
+    prompt = ns.draft_prompt(snap)
+    assert "[[N0001]]" in prompt and "同一段落内用单换行按日期逐行展开" in prompt

@@ -179,7 +179,19 @@ def fixture_summary(config, prompt, cancel, diagnostics):
         time.sleep(.02)
     if mode == "fail":
         raise RuntimeError("summary_runtime_failed")
-    ref = re.search(r"^(N\d+) \|", prompt, re.M).group(1)
+    refs = re.findall(r"^(N\d+) \|", prompt, re.M)
+    ref = refs[0]
+    if mode == "multiline":
+        second = refs[1] if len(refs) > 1 else ref
+        return (
+            "## 本期主要变化\n\n"
+            "2026-10-14，算力基建投资与数据中心交易持续落地。[[" + ref + "]]\n\n"
+            "## 算力与数据中心\n\n"
+            "**其他算力与数据中心交易在2026-10-13至2026-10-14持续落地**：\n"
+            "2026-10-13，示例公司签约AI数据中心初步协议，推进算力部署；[[" + ref + "]]\n"
+            "2026-10-14，另一基建商增持数据中心资产并谈判收购；[[" + second + "]]\n"
+            "报道日期不明，配套冷却与供电方案同步扩展。[[" + second + "]]"
+        )
     return ("## 本期主要变化\n\n准备金变化、先进制程与开源推理模型构成本期关注的三条线索。[[" + ref + "]]\n\n"
             "## 科技与流动性的发展脉络\n\n- **宏观政策**：材料讨论了准备金水平及短期融资压力。[[" + ref + "]]\n"
             "- **科技产业**：报道涉及先进制程试产与推理模型部署。[[" + ref + "]]\n\n"
@@ -610,8 +622,11 @@ antigravity_models.report_capacities = lambda: {
 def fixture_report_model(config, prompt):
     materials = json.loads(prompt.rsplit('\n新闻资料：', 1)[1])
     refs = [ref for item in materials for ref in item['refs']]
-    return json.dumps({'overview': [], 'sections': [{'title': '合成试生成完成', 'paragraphs': [
-        {'text': '这是隔离测试服务器生成的合成内容。', 'refs': refs[:1]}]}], 'briefs': [], 'omitted': refs[1:]}, ensure_ascii=False)
+    payload = {'overview': [], 'sections': [{'title': '合成试生成完成', 'paragraphs': [
+        {'text': '这是隔离测试服务器生成的合成内容。', 'refs': refs[:1]}]}], 'briefs': [], 'omitted': refs[1:]}
+    if '"highlights"' in prompt and refs:
+        payload['highlights'] = [{'text': '合成主线变化。', 'refs': refs[:1]}]
+    return json.dumps(payload, ensure_ascii=False)
 
 
 module.runtime.jobs.reports.runner = fixture_report_model
@@ -654,8 +669,16 @@ def fixture_reports():
                 for source in sources:
                     source['url'] = conn.execute('SELECT url FROM items WHERE id=?', (source['id'],)).fetchone()[0]
             if body.get('briefs') or body.get('briefs_only'):
-                content['briefs'] = [{'text': '次重点：新产线进入验证阶段，交付时间尚未确定。', 'refs': ['N2']},
+                content['briefs'] = [{'text': '次重点：新产线进入验证阶段，交付时间尚未确定。', 'emphasis': '次重点', 'refs': ['N2']},
                                      {'text': '合成资料 <script>window.reportInjected=true</script>', 'refs': ['N1']}]
+            if body.get('highlights') and kind in ('weekly', 'monthly'):
+                content['highlights'] = [{'text': '全期主线聚焦存储试产与算力基建落地。', 'refs': ['N1']},
+                                         {'text': '规模交付节奏仍存在分歧。', 'refs': ['N2']}]
+                content['sections'][0]['paragraphs'].append({
+                    'text': '其他算力与数据中心交易持续落地：\n2026-10-20，迪拜伙伴签约AI数据中心协议；\n2026-10-22，数据中心运营商增持资产。',
+                    'emphasis': '其他算力与数据中心交易持续落地',
+                    'refs': ['N1', 'N2'],
+                })
             if body.get('briefs_only'):
                 content['sections'] = []
                 content['overview'] = []

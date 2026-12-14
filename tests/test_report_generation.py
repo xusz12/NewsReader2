@@ -14,9 +14,12 @@ def source(number, title="关键进展", **extra):
             "body": "", "body_excerpt": False, "url": "", **extra}
 
 
-def edition(refs):
-    return {"sections": [{"title": "主要变化", "paragraphs": [
+def edition(refs, *, highlights=None):
+    result = {"sections": [{"title": "主要变化", "paragraphs": [
         {"text": "本期关键进展。", "emphasis": "", "refs": refs}]}], "briefs": [], "omitted": []}
+    if highlights is not None:
+        result["highlights"] = highlights
+    return result
 
 
 class Checkpoints:
@@ -64,7 +67,8 @@ def test_over_capacity_splits_but_65000_characters_do_not_force_another_merge(bu
             calls.append("extract")
             return gen.encoded({"events": [{"text": "证据" * 9000, "refs": item["refs"]} for item in material for _ in range(2)], "omitted": []})
         calls.append("edition")
-        return gen.encoded(edition([ref for item in material for ref in item["refs"]]))
+        refs = [ref for item in material for ref in item["refs"]]
+        return gen.encoded(edition(refs, highlights=[{"text": "全月关键主线。", "refs": refs[:1]}]))
     progress = []
     result = gen.generate({"kind": "monthly", "sources": sources}, budget, model, Checkpoints(),
                           progress=lambda stage, **details: progress.append((stage, details)))
@@ -151,15 +155,17 @@ def test_weekly_review_supplements_the_same_theme_during_selection_and_writing(b
                source(3, "港口例行报价持平", published_at="2026-11-26")]
     title = "港口恢复了哪些航线？"
     opening = {"text": "周一港口预计周五全面复航。", "refs": ["N00001"]}
-    def draft(paragraph, omitted=None):
+    def draft(paragraph, omitted=None, highlights=None):
         result = {"sections": [{"title": title, "paragraphs": [paragraph]}], "briefs": []}
+        if highlights is not None:
+            result["highlights"] = highlights
         if omitted is not None:
             result["omitted"] = omitted
         return gen.encoded(result)
 
     calls, cache = [], Checkpoints()
     cache.saved[f"{gen.WORKFLOW_VERSION}:v2:direct:checked"] = {
-        "report": gen.validate_report(edition(["N00003"]), sources, "weekly"), "omitted": ["N00001", "N00002"]}
+        "report": gen.validate_report(edition(["N00003"], highlights=[{"text": "旧主线", "refs": ["N00003"]}]), sources, "weekly"), "omitted": ["N00001", "N00002"]}
     def model(config, prompt):
         assert "阅读复盘" in prompt and "可以没有简讯" in prompt
         assert gen.encoded(selection_policy) in prompt and gen.DAILY_FOCUS not in prompt
@@ -169,7 +175,7 @@ def test_weekly_review_supplements_the_same_theme_during_selection_and_writing(b
         supplement = "只补写本批来源" in prompt
         calls.append((writing, supplement, refs))
         if not supplement:
-            return draft(opening, None if writing else [])
+            return draft(opening, None if writing else [], [{"text": "港口航线进入复航评估。", "refs": ["N00001"]}])
         assert title in prompt and "港口预计周五全面复航" not in prompt
         if writing:
             assert "货运仍待安全检查" in prompt
@@ -193,7 +199,7 @@ def test_weekly_selection_repair_can_add_a_theme_and_an_independent_brief(budget
     brief = {"text": "港口已恢复通关。", "refs": ["N00003"]}
     def model(config, prompt):
         if "只补写本批来源" not in prompt:
-            return gen.encoded(edition(["N00001"]))
+            return gen.encoded(edition(["N00001"], highlights=[{"text": "铁路复运推进。", "refs": ["N00001"]}]))
         section = {"title": "哪些企业可以进入市场？", "paragraphs": [
             {"text": "法院撤销禁令，开放市场准入。", "refs": ["N00002"]}]}
         return gen.encoded({"sections": [section], "briefs": [brief], "omitted": ["N00004"]})
@@ -335,12 +341,14 @@ def test_selection_never_sees_details_and_writing_only_sees_selected_news(budget
         if len(prompts) == 1:
             assert all(set(s) == {"title", "source_name", "published_at", "refs"} for s in material)
             assert all(s["summary"] not in prompt and s["body"] not in prompt for s in sources if s["body"])
-            return gen.encoded({**edition(["N00001", "N00002"]), "omitted": ["N00003"]})
+            highlights = [{"text": "全期主线变化。", "refs": ["N00001"]}] if kind in gen.HIGHLIGHTS_KINDS else None
+            return gen.encoded({**edition(["N00001", "N00002"], highlights=highlights), "omitted": ["N00003"]})
         assert {s["ref"] for s in material} == {"N00001", "N00002"}
         assert "入选正文细节" in prompt and "入选摘要" in prompt
         assert "不应泄漏" not in prompt and "标题价值不足" not in prompt
         assert material[1]["body_excerpt"] is True
-        value = edition(["N00001", "N00002"])
+        highlights = [{"text": "全期主线变化。", "refs": ["N00001", "N00002"]}] if kind in gen.HIGHLIGHTS_KINDS else None
+        value = edition(["N00001", "N00002"], highlights=highlights)
         value["sections"][0]["paragraphs"][0]["text"] = "标题事实及入选正文细节。"
         return gen.encoded(value)
     snapshot = {"kind": kind, "sources": sources}
@@ -434,3 +442,70 @@ def test_selected_bodies_over_capacity_keep_title_choices_in_paged_workspace(bud
         return "完成"
     result = gen.generate(snapshot, config, model, Checkpoints())
     assert len(calls) == 2 and {s["ref"] for s in result["sources"]} == {"N00001", "N00002"}
+
+
+def test_daily_focus_omits_reading_time_cap_and_briefs_preserve_valid_emphasis():
+    assert "10 分钟" not in gen.DAILY_FOCUS and "5 分钟" not in gen.DAILY_FOCUS
+    assert "按重要性从高到低排序" in gen.EDITION_RULES
+    sources = [source(1, "半导体突破"), source(2, "能源变化")]
+    value = {
+        "highlights": [{"text": "日报不应保留主线", "refs": ["N00001"]}],
+        "sections": [],
+        "briefs": [
+            {"text": "半导体：先进封装良率提升。", "emphasis": "半导体", "refs": ["N00001"]},
+            {"text": "能源：核电项目获批。", "emphasis": "不在原文中的词", "refs": ["N00002"]},
+        ],
+        "omitted": [],
+    }
+    report = gen.validate_edition(value, sources, "evening")["report"]
+    assert "highlights" not in report
+    assert report["briefs"] == [
+        {"text": "半导体：先进封装良率提升。", "emphasis": "半导体", "refs": ["N00001"]},
+        {"text": "能源：核电项目获批。", "refs": ["N00002"]},
+    ]
+
+
+@pytest.mark.parametrize("kind", ["weekly", "monthly"])
+def test_weekly_and_monthly_require_backed_highlights_and_repair_missing_highlights(budget, kind):
+    sources = [source(1, "主线变化一"), source(2, "未入选新闻")]
+    calls = []
+
+    def model(config, prompt):
+        calls.append(prompt)
+        if len(calls) == 1:
+            return gen.encoded({**edition(["N00001"]), "omitted": ["N00002"]})
+        assert "本次仅修复" in prompt and '"/highlights"' in prompt and "主线变化一" in prompt
+        return gen.encoded({"repairs": [{"path": "/highlights", "value": [{"text": "全期主线变化。", "refs": ["N00001"]}]}]})
+
+    result = gen.generate({"kind": kind, "sources": sources}, budget, model, Checkpoints())
+    assert len(calls) == 2
+    assert result["highlights"] == [{"text": "全期主线变化。", "refs": ["N00001"]}]
+
+    unbacked = {**edition(["N00001"], highlights=[{"text": "引用了未写进正文的来源", "refs": ["N00002"]}]), "omitted": ["N00002"]}
+    with pytest.raises(gen.InvalidReport):
+        gen.validate_edition(unbacked, sources, kind)
+
+    empty = gen.validate_edition({"sections": [], "briefs": [], "highlights": [], "omitted": ["N00001", "N00002"]}, sources, kind)["report"]
+    assert empty["highlights"] == [] and empty["reading_minutes"] == 0
+    assert gen.reading_minutes([], [], [{"text": "字" * 350, "refs": ["N00001"]}]) == 2
+
+
+def test_section_error_does_not_falsely_flag_valid_highlights():
+    sources = [source(1, "主线一"), source(2, "主线二")]
+    broken = {
+        "highlights": [{"text": "主线二推进。", "refs": ["N00002"]}],
+        "sections": [
+            {"title": "主线一", "paragraphs": [{"text": "进展一。", "refs": ["N00001"]}]},
+            {"title": "主线二", "paragraphs": [{"text": "缺少引用段落", "refs": []}]},
+        ],
+        "briefs": [],
+        "omitted": [],
+    }
+    with pytest.raises(gen.InvalidReport) as error:
+        gen.validate_edition(broken, sources, "monthly")
+    assert [issue["path"] for issue in error.value.issues] == ["/sections/1"]
+
+    broken["highlights"].append({"text": "非法引用", "refs": ["invented"]})
+    with pytest.raises(gen.InvalidReport) as error:
+        gen.validate_edition(broken, sources, "monthly")
+    assert [issue["path"] for issue in error.value.issues] == ["/sections/1", "/highlights/1"]

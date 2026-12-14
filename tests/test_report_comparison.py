@@ -188,7 +188,7 @@ def test_cross_version_retry_and_same_window_reuse_keep_original_policy(service,
             assert [s['id'] for s in json.loads(saved['result_json'])['sources']] == ['original']
         assert conn.execute('SELECT snapshot_json FROM periodic_reports WHERE id=?', (original,)).fetchone()[0] == frozen
         keys = {row[0] for row in conn.execute('SELECT step_key FROM periodic_report_steps WHERE report_id=?', (original,))}
-        assert {'title-first-v2:v2:direct:checked', 'title-first-v3:v2:direct:checked'} <= keys
+        assert {'title-first-v2:v2:direct:checked', f'{gen.WORKFLOW_VERSION}:v2:direct:checked'} <= keys
 
 
 def test_fresh_report_includes_late_news_and_keeps_its_material_on_retry(service, db):

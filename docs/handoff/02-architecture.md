@@ -40,7 +40,7 @@
 
 ### Runtime 依赖与调用边界（2026-11-16）
 
-- 项目锁定 `@botiverse/oar@0.150.0`、`@earendil-works/pi-coding-agent@1.9.0` 和 `@earendil-works/pi-ai@1.9.0`。OAR 与直接 SDK 调用共用同一套 Pi 依赖。模型选项只列出 NR 已接入的运行时。各入口的升级步骤和验证记录见[统一调用迁移清单](../runtime-migration.md)。
+- 项目锁定 `@botiverse/oar@0.153.0`、`@earendil-works/pi-coding-agent@1.9.0` 和 `@earendil-works/pi-ai@1.9.0`。OAR 与直接 SDK 调用共用同一套 Pi 依赖。模型选项只列出 NR 已接入的运行时。各入口的升级步骤和验证记录见[统一调用迁移清单](../runtime-migration.md)。
 - 第一批新闻 Chat／文章 Agent／对话归档摘要的 Pi、Codex 均固定经过 `oar_client.py` → `scripts/oar_bridge.mjs` → OAR，不保留这批功能的 CLI 回退。当前新闻面板通过后台 Agent 任务提问，对话归档仍使用共享的 `/chat/archive`。
 - Pi、Codex、外置 DSH 经 OAR 执行文章问答、个人助手、总结、主题和报告任务。Pi 使用私有配置，DSH 在私有目录恢复原生会话，两者按任务注册 NR 工具。Codex 使用本机 app-server 和原生搜索。
 - 外置 Antigravity CLI 经 OAR 执行问答、归档、个人助手、总结、主题追踪、推荐规则学习、翻译后备和定期报告。`antigravity_models.py` 提供按需刷新的本地模型目录，`scripts/antigravity_runtime.mjs` 负责每轮独立的原生会话与任务工具。[Gemini 设置与适用范围](../runtime-migration.md#antigravity-与-gemini2026-12-11)

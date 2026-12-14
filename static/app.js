@@ -20,10 +20,10 @@ import {
   clipDateGroupHeaders,
   ListSearch,
 } from "./ui.js";
-import { SettingsPanel } from "./settings-panel.js?v=0.6.15";
-import { SummaryPanel } from "./summary-panel.js?v=0.6.12";
+import { SettingsPanel } from "./settings-panel.js?v=0.7.9";
+import { SummaryPanel } from "./summary-panel.js?v=0.7.9";
 import { TopicPanel } from "./topic-panel.js?v=0.6.16";
-import { ReportPanel } from "./report-panel.js?v=0.6.16";
+import { ReportPanel } from "./report-panel.js?v=0.7.9";
 import { ReminderCalendar } from "./reminder-calendar.js";
 import { SelectControls } from "./select-control.js?v=report-layout-1";
 import { AgentPanel } from "./agent-panel.js?v=0.6.16";
@@ -34,7 +34,7 @@ import { ClassificationProgress } from "./classification-progress.js?v=0.6.4";
 import { TaskProgress } from "./task-progress.js?v=0.6.8";
 import { ResearchNotes } from "./research-notes.js?v=0.6.15";
 import { StandaloneIdeas, standaloneTitle } from "./standalone-ideas.js?v=0.7.8";
-import { ReaderHighlights, readerInline, readerMarkdown, readerBilingual } from "./reader-highlights.js?v=0.6.16";
+import { ReaderHighlights, readerInline, readerMarkdown, readerBilingual } from "./reader-highlights.js?v=0.7.9";
 import { UpstreamErrors } from "./upstream-errors.js?v=0.6.19";
 import { ItemStateQueue, ReadBatchWriter } from "./item-state.js";
 import { readLaterPending, readLaterState } from "./read-later.js";

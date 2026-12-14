@@ -30,7 +30,10 @@ def mark(conn, *ids):
 
 def all_refs_model(config, prompt):
     material = json.loads(prompt.rsplit('\n新闻资料：', 1)[1])
-    return gen.encoded(edition([ref for item in material for ref in item['refs']]))
+    refs = [ref for item in material for ref in item['refs']]
+    current = [ref for item in material if item.get('monthly_role') != 'background' for ref in item['refs']]
+    highlights = [{'text': '本期主要变化。', 'refs': current[:1] or refs[:1]}] if refs else []
+    return gen.encoded(edition(refs, highlights=highlights))
 
 
 def test_capture_uses_publication_window_and_flags_without_mutating_shared_base(db):
@@ -173,7 +176,7 @@ def test_direct_monthly_repairs_missing_important_and_only_enriches_title_select
             phases.append('writing')
             assert {item['ref'] for item in material} == {'N00001', 'N00002', 'N00003'}
             assert '相关历史正文' in prompt and '入选纠正正文' in prompt
-            result = edition(['N00002', 'N00003'])
+            result = edition(['N00002', 'N00003'], highlights=[{'text': '本月公告纠正原定试产安排。', 'refs': ['N00002']}])
             result['briefs'] = [{'text': sources[0]['title'], 'refs': ['N00001']}]
             return gen.encoded(result)
         assert '正文' not in gen.encoded(material)
@@ -183,7 +186,7 @@ def test_direct_monthly_repairs_missing_important_and_only_enriches_title_select
                 {'text': sources[0]['title'], 'refs': ['N00001']},
                 {'text': '本月公告纠正此前安排', 'refs': ['N00002', 'N00003']}]}]})
         phases.append('selection')
-        return gen.encoded({**edition(['N00002']), 'omitted': ['N00001', 'N00003-N00005']})
+        return gen.encoded({**edition(['N00002'], highlights=[{'text': '本月公告纠正原定安排。', 'refs': ['N00002']}]), 'omitted': ['N00001', 'N00003-N00005']})
     snapshot = {'kind': 'monthly', 'sources': sources, 'policy': selection_policy}
     result = gen.generate(snapshot, {'limits': {'input_tokens': 100000}}, model, cache)
     assert phases == ['selection', 'repair', 'writing']
@@ -195,8 +198,8 @@ def test_direct_monthly_repairs_missing_important_and_only_enriches_title_select
 @pytest.mark.parametrize('kind', ['monthly', 'evening', 'weekly'])
 def test_only_monthly_requires_important_sources_and_disallows_standalone_history(kind):
     sources = monthly_sources()
-    omitted_important = {**edition(['N00002']), 'omitted': ['N00001', 'N00003-N00005']}
-    standalone_history = {**edition(['N00001']), 'briefs': [{'text': '历史安排', 'refs': ['N00003']}],
+    omitted_important = {**edition(['N00002'], highlights=[{'text': '主线', 'refs': ['N00002']}]), 'omitted': ['N00001', 'N00003-N00005']}
+    standalone_history = {**edition(['N00001'], highlights=[{'text': '主线', 'refs': ['N00001']}]), 'briefs': [{'text': '历史安排', 'refs': ['N00003']}],
                           'omitted': ['N00002', 'N00004-N00005']}
     for value in [omitted_important, standalone_history]:
         if kind == 'monthly':
@@ -237,7 +240,8 @@ def test_workspace_enforces_monthly_review_plan_writing_and_history_boundaries(r
         {'text': '相较9月安排，本月计划随后被公告纠正。', 'refs': ['N00001', 'N00002', 'N00003']}]})
     assert saved['saved'] == 'main'
     restored.invoke('report_draft', {'part_id': 'main'})
-    assert restored.invoke('report_finish', {'revision': plan['revision'], 'audit': '已复核月内进展、历史日期与纠正'})['finished']
+    assert restored.invoke('report_finish', {'revision': plan['revision'], 'audit': '已复核月内进展、历史日期与纠正',
+        'highlights': [{'text': '试产计划本月出现关键纠正。', 'refs': ['N00001', 'N00002']}]})['finished']
     assert monthly.VERSION in restored.state['final']['generation']['workflow']
 
 
@@ -289,7 +293,7 @@ def test_capacity_batches_keep_importance_signals_during_merge(monkeypatch):
             return gen.encoded({'events': [{'text': '标题事实'+'甲'*14000, 'refs': item['refs']} for item in material], 'omitted': []})
         phases.append('edition')
         assert any(item.get('important_refs') == ['N00001'] for item in material)
-        return gen.encoded(edition(['N00001', 'N00002']))
+        return gen.encoded(edition(['N00001', 'N00002'], highlights=[{'text': '当月重要事项推进。', 'refs': ['N00001']}]))
     result = gen.generate({'kind': 'monthly', 'sources': sources}, {'limits': {'input_tokens': 24000}}, model, Checkpoints())
     assert 'merge' in phases and 'repair' in phases
     assert {s['ref'] for s in result['sources']} == {'N00001', 'N00002'}
@@ -361,3 +365,20 @@ def test_monthly_api_returns_current_and_background_citations_and_durable_counts
     assert {item['id'] for item in report['source_items'].values()} == {'original', 'history'}
     with closing(db()) as conn:
         assert [tuple(row) for row in conn.execute('SELECT * FROM item_state ORDER BY item_id')] == states
+
+
+def test_monthly_highlights_cannot_substitute_important_body_or_cite_history_alone():
+    sources = monthly_sources()
+    important_only_in_highlights = {
+        **edition(['N00002'], highlights=[{'text': '仅在主线提到重要新闻', 'refs': ['N00001', 'N00002']}]),
+        'omitted': ['N00001', 'N00003-N00005'],
+    }
+    with pytest.raises(gen.InvalidReport):
+        gen.validate_edition(important_only_in_highlights, sources, 'monthly')
+
+    history_only_highlight = {
+        **edition(['N00001', 'N00002', 'N00003'], highlights=[{'text': '只引历史背景', 'refs': ['N00003']}]),
+        'omitted': ['N00004', 'N00005'],
+    }
+    with pytest.raises(gen.InvalidReport):
+        gen.validate_edition(history_only_highlight, sources, 'monthly')

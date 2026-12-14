@@ -4,7 +4,7 @@ import { selectField as select, runtimeOptions, timePickers } from "./form-contr
 import { confirmAction } from "./confirm-dialog.js";
 import { Accordion, disclosureChevron } from "./accordion.js?v=0.6.4";
 import { ReleaseNotes } from "./release-notes.js";
-import { loadReportPolicyHelp, settingsHelpHTML } from "./settings-help.js?v=0.6.15";
+import { loadReportPolicyHelp, settingsHelpHTML } from "./settings-help.js?v=0.7.9";
 import { CollectionEnvironment } from "./collection-environment.js?v=0.6.4";
 import { XAccountSettings } from "./x-account-settings.js?v=0.6.4";
 import { browserPush } from "./browser-push.js?v=0.6.11";
@@ -12,7 +12,7 @@ import { AccessAddress } from "./access-address.js?v=0.6.10";
 import { $, $$, api, escapeHTML as e, errorText, toast, busy, singlePane, mobileViewport, formatBytes, storage, persist, resizeAutoFields } from "./ui.js";
 
 import { UpdatePanel } from "./update-panel.js?v=0.3.0";
-import { visibilityText } from "./summary-panel.js?v=0.6.12";
+import { visibilityText } from "./summary-panel.js?v=0.7.9";
 import { classificationStatus } from "./classification-progress.js?v=0.6.4";
 import { ScheduleObserver } from "./schedule-observer.js?v=0.6.6";
 import { defaultReportWindows, windowError } from "./report-windows.js";

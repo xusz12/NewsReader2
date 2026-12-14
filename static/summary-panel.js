@@ -12,6 +12,18 @@ function requestUUID() {
   const hex = Array.from(data, b => b.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+function exportMarkdownBody(raw = "") {
+  const blocks = String(raw || "").replace(/\r\n/g, "\n").split(/\n{2,}/);
+  let inCode = false;
+  return blocks.map(block => {
+    if (block.startsWith("```") || inCode) {
+      inCode = !block.endsWith("```");
+      return block;
+    }
+    if (/^(?:#{1,6} |>|(?:[-*]|\d+\.) )/.test(block)) return block;
+    return block.replace(/ *\n/g, "  \n");
+  }).join("\n\n");
+}
 export function visibilityText(scope) {
   return `新闻流可见未读 ${count(scope.feed_visible_unread_count ?? scope.locked_count)} 条；总结候选未读 ${count(scope.locked_count)} 条，其中含已关闭信源 ${count(scope.hidden_source_unread_count)} 条。关闭信源仍参与总结候选及成功后标读；Bloomberg 视频不在本次范围。`;
 }
@@ -217,6 +229,31 @@ export class SummaryPanel {
       // A disclosure belongs inside a list item, and after a prose paragraph.
       passage.insertAdjacentHTML(passage.matches("li") ? "beforeend" : "afterend", html);
     }
+    const lineDatePattern = /^(\s*)(\d{4}-\d{2}-\d{2}|报道日期不明)(?=[，,：:、\s]|$)/;
+    for (const block of $("#summaryProse").querySelectorAll("p,li,blockquote")) {
+      let atLineStart = true;
+      for (const child of [...block.childNodes]) {
+        if (child.nodeName === "BR") { atLineStart = true; continue; }
+        if (child.nodeType === Node.ELEMENT_NODE) {
+          if (child.matches("details.reader-sources")) break;
+          atLineStart = false;
+          continue;
+        }
+        if (!atLineStart || child.nodeType !== Node.TEXT_NODE || !child.textContent) continue;
+        const match = lineDatePattern.exec(child.textContent);
+        atLineStart = false;
+        if (!match) continue;
+        const fragment = document.createDocumentFragment();
+        if (match[1]) fragment.append(match[1]);
+        const label = match[2];
+        const tag = document.createElement(/^\d{4}-\d{2}-\d{2}$/.test(label) ? "time" : "span");
+        tag.className = "prose-date";
+        if (tag.tagName === "TIME") tag.dateTime = label;
+        tag.textContent = label;
+        fragment.append(tag, child.textContent.slice(match[0].length));
+        child.replaceWith(fragment);
+      }
+    }
   }
   findSourceItem(id) { return Object.values(this.detail?.source_items || {}).find(item=>item.id === id); }
   updateItemState(id, patch) {
@@ -347,7 +384,7 @@ export class SummaryPanel {
   export() {
     if (!this.detail) return;
     const s = this.detail;
-    const text = `# ${s.title}\n\n${s.created_at} · ${s.item_count} 篇\n\n${s.body}\n\n## 本次范围\n\n${s.validation?.scope ? scopeText(s.validation.scope) : ""}\n\n## 引用来源\n\n${s.sources.map(i => `- [${i.ref}] ${i.date || "报道日期不明"} · ${i.source_name || i.source} · ${i.title}${sourceURL(i.url) ? `\n  ${sourceURL(i.url)}` : ""}`).join("\n")}\n`;
+    const text = `# ${s.title}\n\n${s.created_at} · ${s.item_count} 篇\n\n${exportMarkdownBody(s.body)}\n\n## 本次范围\n\n${s.validation?.scope ? scopeText(s.validation.scope) : ""}\n\n## 引用来源\n\n${s.sources.map(i => `- [${i.ref}] ${i.date || "报道日期不明"} · ${i.source_name || i.source} · ${i.title}${sourceURL(i.url) ? `\n  ${sourceURL(i.url)}` : ""}`).join("\n")}\n`;
     downloadMarkdown(text, `新闻总结-${s.id}.md`);
   }
 }

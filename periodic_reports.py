@@ -420,7 +420,7 @@ def serialize(row, detail=False):
     result = json.loads(row["result_json"]) if row["result_json"] else None
     if result:
         result.pop("overview", None)
-        result["reading_minutes"] = reading_minutes(result["sections"], result.get("briefs", []))
+        result["reading_minutes"] = reading_minutes(result["sections"], result.get("briefs", []), result.get("highlights", []))
     value = {key:row[key] for key in ("id", "kind", "title", "period_start", "period_end", "scheduled_at", "status", "error", "created_at", "updated_at")}
     value["kind_label"] = REPORT_KINDS[row["kind"]]
     value["is_preview"] = row["edition_key"].startswith(PREVIEW_PREFIX)
@@ -432,6 +432,7 @@ def serialize(row, detail=False):
     if result is not None and row["status"] == "done":
         refs = {ref for section in result.get("sections", []) for paragraph in section["paragraphs"] for ref in paragraph["refs"]}
         refs.update(ref for brief in result.get("briefs", []) for ref in brief["refs"])
+        refs.update(ref for item in result.get("highlights", []) for ref in item["refs"])
         value["selected_source_count"] = len({source["ref"] for source in result.get("sources", []) if source["ref"] in refs})
     value.update({key:row[key] for key in ("model_label", "snapshot_id", "snapshot_captured_at", "generation_seconds", "read_completed_at")})
     value["attempts"] = row["attempts"]

@@ -200,3 +200,35 @@ def test_existing_reports_migrate_without_inventing_reading_completion(fixture):
         periodic_reports.initialize(conn)
         rows = conn.execute('SELECT read_completed_at FROM periodic_reports').fetchall()
     assert len(rows) == 2 and all(row[0] is None for row in rows)
+
+
+def test_report_highlights_and_multiline_dates_align_with_reader_subject_and_completion(fixture):
+    app, client, item = fixture
+    content = {
+        "overview": [{"text": "旧版导读应被忽略", "refs": ["N1"]}],
+        "highlights": [{"text": "本月算力基建持续扩张。", "refs": ["N1"]}],
+        "sections": [{"title": "AI 与算力基建", "paragraphs": [
+            {"text": "其他算力与数据中心交易持续落地：\n2026-12-09，项目一签约；\n2026-12-10，项目二增持。",
+             "emphasis": "其他算力与数据中心交易持续落地", "refs": ["N1"]}]}],
+        "briefs": [{"text": "能源：核电项目获批。", "emphasis": "能源", "refs": ["N1"]}],
+        "sources": [{"ref": "N1", "id": "stale-id", "url": item["url"], "title": "存档标题",
+                     "source_name": "媒体", "published_at": "2026-12-09T12:00:00+08:00"}],
+        "reading_minutes": 1,
+    }
+    with app.runtime.db.connect() as conn:
+        conn.execute("""INSERT INTO periodic_reports(id,edition_key,kind,title,period_start,period_end,scheduled_at,status,result_json,created_at,updated_at)
+            VALUES ('monthly-one','monthly-one','monthly','2026年12月月报','2026-12-01T00:00:00+08:00','2027-01-01T00:00:00+08:00','2027-01-01T08:30:00+08:00','done',?,'2027-01-01','2027-01-01')""",
+            (json.dumps(content, ensure_ascii=False),))
+    data = client.get('/api/reports/monthly-one').json
+    report = data['report']
+    body = report['reader']['body']
+    assert 'overview' not in report['content']
+    assert report['content']['highlights'] == content['highlights']
+    assert body.startswith('本期主线\n\n本月算力基建持续扩张。\n\nAI 与算力基建')
+    target = '2026-12-09，项目一签约；\n2026-12-10，项目二增持。'
+    start = body.index(target)
+    created = client.post('/api/news/report:monthly-one/highlights', json={
+        'body_kind': 'original', 'start_offset': start, 'end_offset': start + len(target), 'selected_text': target})
+    assert created.status_code == 201 and created.json['highlight']['resolved_start_offset'] == start
+    client.patch('/api/news/' + item['id'] + '/state', json={'read': True})
+    assert client.post('/api/reports/monthly-one/read', json={'database_token': data['database_token']}).status_code == 200

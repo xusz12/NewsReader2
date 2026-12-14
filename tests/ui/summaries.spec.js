@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 import { chooseTheme, openNavigation } from './helpers.js';
 
@@ -456,4 +457,33 @@ test('closed sources stay in preview and summary markdown cannot run HTML', asyn
   await expect(page.locator('#summaryProse')).toContainText('<img src=x');
   expect(await page.locator('#summaryProse img, #summaryContent a[href^="javascript:"]').count()).toBe(0);
   expect(await page.evaluate(() => window.summaryInjected)).toBeUndefined();
+});
+
+test('multiline date roundup renders weak monospace dates and keeps one source disclosure', async ({ page, request }) => {
+  await request.post('/__test/summary-mode', { data: { mode: 'multiline' } });
+  await open(page);
+  await complete(page);
+  const roundup = page.locator('#summaryProse p').nth(1);
+  await expect(roundup.locator('strong')).toHaveText('其他算力与数据中心交易在2026-10-13至2026-10-14持续落地');
+  await expect(roundup.locator('br')).toHaveCount(3);
+  await expect(roundup.locator('time.prose-date')).toHaveText(['2026-10-13', '2026-10-14']);
+  await expect(roundup.locator('span.prose-date')).toHaveText(['报道日期不明']);
+  await expect(roundup.locator('+ .summary-sources summary')).toContainText('2');
+  const [exported] = await Promise.all([page.waitForEvent('download'), page.locator('#exportSummaryBtn').click()]);
+  const exportedText = await readFile(await exported.path(), 'utf8');
+  expect(exportedText).toContain('**其他算力与数据中心交易在2026-10-13至2026-10-14持续落地**：  \n2026-10-13，');
+  expect(exportedText).toContain('## 算力与数据中心\n\n');
+  for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [1024, 'eink'], [390, 'light']]) {
+    await page.setViewportSize({ width, height: 900 });
+    await chooseTheme(page, theme);
+    if (width <= 920) await page.locator('#summaryCardList .news-card').first().click();
+    const styles = await roundup.locator('time.prose-date').first().evaluate(node => {
+      const css = getComputedStyle(node), body = getComputedStyle(node.parentElement);
+      return { color: css.color, bodyColor: body.color, variants: css.fontVariantNumeric, family: css.fontFamily };
+    });
+    expect(styles.color).not.toBe(styles.bodyColor);
+    expect(styles.variants).toContain('tabular-nums');
+    expect(await page.locator('#summaryContent').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (width <= 920) await page.locator('#mobileReaderBackBtn').click();
+  }
 });

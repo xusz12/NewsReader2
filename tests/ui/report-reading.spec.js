@@ -382,3 +382,73 @@ for (const width of [1440,1100,390]) test.describe('报告多引文 ' + width, (
     await expect(stream.locator('.user .agent-quote-label')).toHaveText(['引用原文第 1 段','引用助手回复']);
   });
 });
+
+for (const width of [390, 1440]) test('周月报本期主线、按日换行综述与简讯领起词支持高亮和分享 ' + width, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await request.post('/__test/reports', { data: { linked_sources: true, briefs: true, highlights: true, source_count: 120, generation_seconds: 125 } });
+  const existing = (await (await request.get('/api/reports/report-monthly')).json()).report.reader;
+  for (const row of existing.highlight_surfaces.original.highlights) await request.delete('/api/news/report:report-monthly/highlights/' + row.id);
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copiedMonthly = text; } } }));
+  await page.goto('/');
+  await openNavigation(page);
+  await page.locator('#navReportsBtn').click();
+  await page.locator('[data-report-id="report-evening"]').click();
+  await expect(page.locator('#reportProse .report-highlights')).toHaveCount(0);
+  await expect(page.locator('section[aria-labelledby="report-briefs"] strong').first()).toHaveText('次重点');
+  if (width <= 920) await page.locator('#mobileReaderBackBtn').click();
+  await page.locator('[data-report-kind="monthly"]').click();
+  await page.locator('[data-report-id="report-monthly"]').click();
+  const highlights = page.locator('#reportProse .report-highlights');
+  await expect(highlights).toBeVisible();
+  await expect(highlights.locator('.article-body li')).toHaveCount(2);
+  const roundup = page.locator('#reportProse .report-section').nth(1).locator('p').nth(1);
+  await expect(roundup.locator('strong')).toHaveText('其他算力与数据中心交易持续落地');
+  await expect(roundup.locator('time.prose-date')).toHaveText(['2026-10-20', '2026-10-22']);
+  await expect(roundup.locator('br')).toHaveCount(2);
+  await roundup.scrollIntoViewIfNeeded();
+  await roundup.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.getByRole('button', { name: '黄色高亮', exact: true }).click();
+  await expect(roundup.locator('mark')).not.toHaveCount(0);
+  const saved = (await (await request.get('/api/reports/report-monthly')).json()).report.reader;
+  expect(saved.highlight_surfaces.original.highlights[0].selected_text).toBe(
+    '其他算力与数据中心交易持续落地：\n2026-10-20，迪拜伙伴签约AI数据中心协议；\n2026-10-22，数据中心运营商增持资产。'
+  );
+  await page.reload();
+  await openNavigation(page);
+  await page.locator('#navReportsBtn').click();
+  await page.locator('[data-report-kind="monthly"]').click();
+  await page.locator('[data-report-id="report-monthly"]').click();
+  await expect(page.locator('#reportProse .report-section').nth(1).locator('p').nth(1).locator('mark')).not.toHaveCount(0);
+  const reloadedRoundup = page.locator('#reportProse .report-section').nth(1).locator('p').nth(1);
+  const expectedMultiline = '其他算力与数据中心交易持续落地：\n2026-10-20，迪拜伙伴签约AI数据中心协议；\n2026-10-22，数据中心运营商增持资产。';
+  await reloadedRoundup.locator('mark').first().click();
+  await page.locator('#quoteAgentBtn').click();
+  await expect(page.locator('#agentQuote blockquote').first()).toContainText(expectedMultiline);
+  await page.locator('#agentDockToggleBtn').click();
+  await reloadedRoundup.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.getByRole('button', { name: '递给个人助手' }).click();
+  await expect(page.locator('#personalAssistantQuote p').last()).toHaveText(expectedMultiline);
+  await page.locator('#personalAssistantBtn').click();
+  await page.getByRole('button', { name: '分享', exact: true }).click();
+  await page.getByRole('dialog', { name: '分享报告' }).getByRole('button', { name: '复制全文' }).click();
+  const copied = await page.evaluate(() => window.copiedMonthly);
+  expect(copied).toContain('本期主线');
+  expect(copied).toContain('全期主线聚焦存储试产与算力基建落地。');
+  expect(copied).toContain('2026-10-20，迪拜伙伴签约AI数据中心协议；\n2026-10-22，数据中心运营商增持资产。');
+  for (const theme of ['light', 'dark', 'system', 'eink']) {
+    await chooseTheme(page, theme);
+    expect(await page.locator('#reportContent').evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  }
+});

@@ -204,8 +204,13 @@ export class ReaderHighlights {
     }
     if (!portions.length) return;
     const first = portions[0], last = portions.at(-1);
-    let text = "", previous;
-    for (const part of portions) { text += (previous && previous !== part.block ? "\n" : "") + part.text; previous = part.block; }
+    let text = "", previous, previousEnd = null;
+    for (const part of portions) {
+      const gap = previousEnd !== null && part.start > previousEnd ? raw.slice(previousEnd, part.start) : "";
+      text += (previous && (previous !== part.block || gap.includes("\n")) ? "\n" : "") + part.text;
+      previous = part.block;
+      previousEnd = part.start + part.text.length;
+    }
     const start = codePointOffset(raw, first.start), end = codePointOffset(raw, last.start + last.text.length);
     const existing = (this.surfaces[kind]?.highlights || []).find(row => row.status === "active" && row.resolved_start_offset <= start && row.resolved_end_offset >= end);
     this.selection = { itemId: this.itemId, kind, start, end, selected_text: raw.slice(first.start, last.start + last.text.length), existing: existing?.id,
@@ -215,14 +220,25 @@ export class ReaderHighlights {
   }
   selectMark(mark) {
     const root = mark.closest("[data-highlight-kind]"), kind = root.dataset.highlightKind;
+    const raw = this.bodies[kind] || "";
     const entry = (this.surfaces[kind]?.highlights || []).find(row => String(row.id) === mark.dataset.highlightId);
     if (!entry) return;
     const marks = $$(`[data-highlight-kind="${kind}"] [data-highlight-id="${entry.id}"]`, this.root);
-    let text = "", previous;
+    let text = "", previous, previousEnd = null;
     for (const node of marks) {
+      const span = node.closest("[data-reader-start]");
+      let start = null;
+      if (span) {
+        const before = document.createRange();
+        before.selectNodeContents(span);
+        before.setEndBefore(node);
+        start = Number(span.dataset.readerStart) + before.toString().length;
+      }
       const block = node.closest("[data-quote-paragraph]");
-      text += (previous && block !== previous ? "\n" : "") + node.textContent;
+      const gap = previousEnd !== null && start !== null && start > previousEnd ? raw.slice(previousEnd, start) : "";
+      text += (previous && (block !== previous || gap.includes("\n")) ? "\n" : "") + node.textContent;
       previous = block;
+      previousEnd = start !== null ? start + node.textContent.length : null;
     }
     this.selection = { itemId: this.itemId, kind, existing: entry.id,
       quote: { text, source: sourceName(kind), paragraph: Number(marks[0]?.closest("[data-quote-paragraph]")?.dataset.quoteParagraph) || null } };
